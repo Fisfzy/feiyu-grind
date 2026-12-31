@@ -1,0 +1,88 @@
+/** Icons shared by the whole plugin: a 20-unit canvas, 1.6-wide round strokes that follow the text color. */
+import type { DesignIconName } from './contracts';
+
+const NS = 'http://www.w3.org/2000/svg';
+
+const PATHS = {
+  back: 'M12 4.5 6.5 10l5.5 5.5',
+  forward: 'M8 4.5 13.5 10 8 15.5',
+  plus: 'M10 4.5v11M4.5 10h11',
+  board: 'M3 4.5h14v8.5H3zM7 16.5l1.3-3.5M13 16.5 11.7 13M6 10c1.5-3 2.5 1 4-1.5S13 7 14 7',
+  quiz: 'M7.3 7.6a2.8 2.8 0 1 1 4 2.5c-.9.4-1.3 1-1.3 1.9M10 14.7v.05M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15z',
+  hand: 'M7 10.5V5a1.2 1.2 0 0 1 2.4 0v4M9.4 9V3.7a1.2 1.2 0 0 1 2.4 0V9M11.8 9V4.8a1.2 1.2 0 0 1 2.4 0v6.7c0 3.5-1.9 6-5 6-2.3 0-3.5-1-4.6-3l-1.7-3.2c-.7-1.4 1-2.3 1.9-1.2L7 12.5',
+  circle: 'M12.6 3.6c-1.2-.4-2.6-.6-3.9-.5-4 .2-6.7 2.4-6.5 5.4.2 2.9 3.2 5 7.2 4.8 4.4-.2 7.6-2.4 7.4-5.6-.1-2.2-1.9-3.9-4.6-4.5M6.9 13c-.9 1.3-.6 2.6.8 3 1.3.4 2.3-.3 3.6.5',
+  chat: 'M4 4h12a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 16 14h-5.5L6.5 17v-3H4a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 4 4z',
+  exit: 'M8 3.5H4.5A1.5 1.5 0 0 0 3 5v10a1.5 1.5 0 0 0 1.5 1.5H8M12.5 6.5 16 10l-3.5 3.5M16 10H8',
+  close: 'M5 5l10 10M15 5 5 15',
+  check: 'M4.5 10.5l3.5 3.5 7.5-8',
+  send: 'M10 16V4.5M5 9.2 10 4.3l5 4.9',
+  sound: 'M3.5 8v4h2.8L10 15V5L6.3 8zM13 7.5a3.5 3.5 0 0 1 0 5M15 5.2a6.8 6.8 0 0 1 0 9.6',
+  mic: 'M10 12.5a2.6 2.6 0 0 0 2.6-2.6V5.6a2.6 2.6 0 0 0-5.2 0v4.3a2.6 2.6 0 0 0 2.6 2.6zM4.8 9.6a5.2 5.2 0 0 0 10.4 0M10 14.8v2.7M7.4 17.5h5.2',
+  keys: 'M3.2 5.5h13.6a.7.7 0 0 1 .7.7v7.6a.7.7 0 0 1-.7.7H3.2a.7.7 0 0 1-.7-.7V6.2a.7.7 0 0 1 .7-.7zM5.5 8.4h.05M8.5 8.4h.05M11.5 8.4h.05M14.5 8.4h.05M7 11.7h6',
+  mute: 'M3.5 8v4h2.8L10 15V5L6.3 8zM13.5 8l4 4M17.5 8l-4 4',
+  tune: 'M3.5 6.5h7M14.5 6.5h2M3.5 13.5h2M9.5 13.5h7M12.5 8.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM7.5 15.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  share: 'M10 12.5V3.6M6.6 6.9 10 3.5l3.4 3.4M6.5 9.5H4.7v7h10.6v-7h-1.8',
+  up: 'M10 15.5v-11M5.5 9 10 4.5 14.5 9',
+  down: 'M10 4.5v11M5.5 11l4.5 4.5 4.5-4.5',
+  trash: 'M4 5.5h12M8 5.5V4h4v1.5M5.5 5.5l.7 10.5h7.6l.7-10.5M8.5 8.5v4.5M11.5 8.5v4.5',
+  edit: 'M4 16l.8-3.3L13 4.5a1.5 1.5 0 0 1 2.1 0l.4.4a1.5 1.5 0 0 1 0 2.1l-8.2 8.2z',
+  refresh: 'M16 10a6 6 0 1 1-1.8-4.3L16 7.5M16 4v3.5h-3.5',
+  split: 'M3 4.5h14v11H3zM12 4.5v11',
+  clock: 'M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 6.2V10l2.6 1.8',
+  route: 'M5.5 16.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM14.5 7.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM7.5 14.5h5a2.5 2.5 0 0 0 0-5h-5a2.5 2.5 0 0 1 0-5h5',
+  alert: 'M10 3.5 17.5 16.5h-15zM10 8.5v3.5M10 14.2v.05',
+  list: 'M7.5 5.5h9M7.5 10h9M7.5 14.5h9M3.5 5.5h.05M3.5 10h.05M3.5 14.5h.05',
+  more: 'M5 10h.05M10 10h.05M15 10h.05',
+  pin: 'M7.2 3.5h5.6l-.6 4.6 2.6 2.9H5.2l2.6-2.9zM10 11v5.5',
+  box: 'M3.5 4.5h13v3.2h-13zM4.7 7.7v7.8h10.6V7.7M8 10.8h4',
+  globe: 'M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM3.2 10h13.6M10 3c2.2 2 3 4.4 3 7s-.8 5-3 7c-2.2-2-3-4.4-3-7s.8-5 3-7z',
+  search: 'M9 14.5a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11zM13 13l3.8 3.8',
+  eye: 'M2.5 10S5.3 5 10 5s7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5zM10 12.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z',
+  hide: 'M4 4l12 12M8 5.3A8 8 0 0 1 10 5c4.7 0 7.5 5 7.5 5a13 13 0 0 1-2.1 2.6M5.4 6.6A13 13 0 0 0 2.5 10s2.8 5 7.5 5c1.2 0 2.3-.3 3.2-.8',
+  copy: 'M7.5 7.5h8.5v8.5H7.5zM12.5 7.5V4H4v8.5h3.5',
+  folder: 'M3 15.5v-10h4.7l1.7 2H17v8z',
+  book: 'M10 5.6C8.3 4.3 5.8 3.8 3 4v11.3c2.8-.2 5.3.2 7 1.5 1.7-1.3 4.2-1.7 7-1.5V4c-2.8-.2-5.3.3-7 1.6zM10 5.6v11.2',
+  file: 'M5 3h6.5L15 6.5V17H5zM11.2 3v3.8H15',
+  note: 'M4 4h12v8.5L12.5 16H4zM16 12.5h-3.5V16M7 7.5h6M7 10.5h3.5',
+  move: 'M10 3v14M3 10h14M7.8 5.2 10 3l2.2 2.2M7.8 14.8 10 17l2.2-2.2M5.2 7.8 3 10l2.2 2.2M14.8 7.8 17 10l-2.2 2.2',
+  marker: 'M7.4 12.9 6 11.5a1.2 1.2 0 0 1 0-1.7l6.4-6.1 4.2 4.2-6.1 6.4a1.2 1.2 0 0 1-1.7 0zM7.4 12.9 4.6 15.4h3.1l1.1-1.1M3.5 17.6h13',
+  eraser: 'M7.6 16 3.9 12.3a1.3 1.3 0 0 1 0-1.8l6.6-6.6a1.3 1.3 0 0 1 1.8 0l3.8 3.8a1.3 1.3 0 0 1 0 1.8L9.6 16zM7.2 7.2l5.6 5.6M7.6 16h8.9',
+  type: 'M4.5 6.2V4.3h11v1.9M10 4.3v11.4M7.6 15.7h4.8',
+  undo: 'M7.2 4.2 3.8 7.6 7.2 11M3.8 7.6h7.4a4.3 4.3 0 0 1 0 8.6H7.5',
+  cut: 'M6.3 8.1a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6zM6.3 16.5a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6zM8.2 7.2 16.8 14M8.2 12.8 16.8 6',
+  spark: 'M10 3l1.7 5.3L17 10l-5.3 1.7L10 17l-1.7-5.3L3 10l5.3-1.7z',
+} as const
+const SOLID = {
+  play: 'M6.5 4.3c0-.8.8-1.2 1.5-.8l8 5.3c.6.4.6 1.2 0 1.6l-8 5.3c-.7.4-1.5 0-1.5-.8z',
+  pause: 'M6 4h2.5c.3 0 .5.2.5.5v11c0 .3-.2.5-.5.5H6a.5.5 0 0 1-.5-.5v-11c0-.3.2-.5.5-.5zM11.5 4H14c.3 0 .5.2.5.5v11c0 .3-.2.5-.5.5h-2.5a.5.5 0 0 1-.5-.5v-11c0-.3.2-.5.5-.5z',
+  prev: 'M5 4.5h1.6v11H5zM15 5.2v9.6c0 .6-.7 1-1.2.6L7.6 10.6a.8.8 0 0 1 0-1.2l6.2-4.8c.5-.4 1.2 0 1.2.6z',
+  next: 'M13.4 4.5H15v11h-1.6zM5 5.2v9.6c0 .6.7 1 1.2.6l6.2-4.8a.8.8 0 0 0 0-1.2L6.2 4.6C5.7 4.2 5 4.6 5 5.2z',
+} as const
+
+/** Every icon name from the frozen contract, so a missing or extra path fails the type check. */
+const ALL: Record<DesignIconName, string> = { ...PATHS, ...SOLID };
+
+/** Stroked icons. */
+export const LINE_ICON_NAMES: readonly DesignIconName[] = Object.keys(PATHS) as readonly DesignIconName[];
+/** Filled icons (playback). */
+export const SOLID_ICON_NAMES: readonly DesignIconName[] = Object.keys(SOLID) as readonly DesignIconName[];
+
+export function createIcon(doc: Document, name: DesignIconName, size = 18): SVGSVGElement {
+  const solidIcon = name in SOLID;
+  const d = ALL[name];
+  if (d === undefined) throw new Error(`Unknown design icon: ${String(name)}`);
+  const svg = doc.createElementNS(NS, 'svg');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('viewBox', '0 0 20 20');
+  svg.setAttribute('fill', solidIcon ? 'currentColor' : 'none');
+  svg.setAttribute('stroke', solidIcon ? 'none' : 'currentColor');
+  svg.setAttribute('stroke-width', '1.6');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = doc.createElementNS(NS, 'path');
+  path.setAttribute('d', d);
+  svg.appendChild(path);
+  return svg;
+}
