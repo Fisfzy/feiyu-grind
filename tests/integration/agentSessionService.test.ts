@@ -2,12 +2,14 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import type { Stream } from '@agentclientprotocol/sdk';
 import { promptTextOf } from '@test/fakes/FakeACPAgent';
 import { CustomAcpServer } from '@test/fakes/ProviderTestServer';
 import type { App } from 'obsidian';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  ClaudeACPAdapter,
   CourseAgentSessionService,
   createModelDomainController,
   createVaultSessionBindingStore,
@@ -64,6 +66,28 @@ function buildServerService(options: {
   });
   cleanups.push(() => service.dispose());
   return service;
+}
+
+function recordingServerTransport(server: CustomAcpServer, sentSessionNew: Record<string, unknown>[]) {
+  return () => {
+    const base = server.transportFactory()();
+    const stream: Stream = {
+      readable: base.stream.readable,
+      writable: new WritableStream({
+        write: async (msg) => {
+          const rec = msg as unknown as Record<string, unknown>;
+          if (rec.method === 'session/new') sentSessionNew.push(structuredClone(rec));
+          const writer = base.stream.writable.getWriter();
+          try {
+            await writer.write(msg);
+          } finally {
+            writer.releaseLock();
+          }
+        },
+      }),
+    };
+    return { ...base, stream };
+  };
 }
 
 describe('CourseAgentSessionService over real ACP client/agent streams', () => {
@@ -181,43 +205,72 @@ describe('CourseAgentSessionService over real ACP client/agent streams', () => {
     expect(promptTextOf(server.promptRequests[0]?.prompt ?? [])).toContain('继续上课');
   });
 
-  it('delivers systemPrompt.append via session/new _meta when negotiated and first-prompt prefix otherwise', async () => {
+  it('reads sessionCapabilities.systemPrompt over wire and sends official systemPrompt payload on session/new', async () => {
     const systemPromptServer = new CustomAcpServer({
-      initMeta: { systemPromptAppend: true, workspaceInstructions: false },
+      supportsSystemPrompt: true,
+      supportsOptions: true,
       flatModels: ['m1'],
     });
     cleanups.push(() => systemPromptServer.closeAll());
     const workspaceAbs = tempDir('sp-ws');
+    const sentNew: Record<string, unknown>[] = [];
     const serviceA = new CourseAgentSessionService({
-      adapter: new GenericACPAdapter({ extraSearchDirs: [] }),
-      getSettings: () => makeSettings({ model: '' }),
-      transportFactory: () => systemPromptServer.transportFactory()(),
+      adapter: new ClaudeACPAdapter({ extraSearchDirs: [] }),
+      getSettings: () => makeSettings({ model: '', cliPath: process.execPath }),
+      transportFactory: recordingServerTransport(systemPromptServer, sentNew),
     });
     cleanups.push(() => serviceA.dispose());
-    const s = await serviceA.openCourseSession({ courseId: asCourseId('c-sp'), workspaceDir: workspaceAbs, mcpServers: [] });
+    const s = await serviceA.openCourseSession({ courseId: asCourseId('c-sp'), workspaceDir: workspaceAbs, mcpServers: [], protocolText: '官方系统提示协议' });
     expect(s.state).toBe('idle');
-    const meta = systemPromptServer.sessionNewRequests[0]?._meta as Record<string, unknown> | undefined;
-    expect(meta?.systemPrompt).toBeDefined();
-    expect(typeof (meta?.systemPrompt as Record<string, unknown>).append).toBe('string');
-    expect(existsSync(join(workspaceAbs, 'AGENTS.md'))).toBe(false);
+    expect(sentNew).toHaveLength(1);
+    const params = sentNew[0]?.params as Record<string, unknown>;
+    const payload = params.systemPrompt as {
+      readonly mode?: unknown;
+      readonly content?: readonly { readonly type?: unknown; readonly text?: unknown }[];
+    } | undefined;
+    expect(payload?.mode).toBe('append');
+    expect(payload?.content?.[0]?.type).toBe('text');
+    expect(String(payload?.content?.[0]?.text)).toContain('官方系统提示协议');
+    expect(payload?.content).toHaveLength(1);
+    expect(existsSync(join(workspaceAbs, 'CLAUDE.md'))).toBe(false);
 
-    const firstPromptServer = new CustomAcpServer({
-      initMeta: { systemPromptAppend: false, workspaceInstructions: false },
-      flatModels: ['m1'],
-    });
-    cleanups.push(() => firstPromptServer.closeAll());
+    // Incapable response: no sessionCapabilities.systemPrompt -> local CLAUDE.md fallback and no systemPrompt on session/new.
+    const noSystemServer = new CustomAcpServer({ supportsSystemPrompt: false, flatModels: ['m1'] });
+    cleanups.push(() => noSystemServer.closeAll());
+    const noSystemWorkspace = tempDir('no-sp-ws');
+    const sentNoSpNew: Record<string, unknown>[] = [];
     const serviceB = new CourseAgentSessionService({
-      adapter: new GenericACPAdapter({ extraSearchDirs: [] }),
+      adapter: new ClaudeACPAdapter({ extraSearchDirs: [] }),
+      getSettings: () => makeSettings({ model: '', cliPath: process.execPath }),
+      transportFactory: recordingServerTransport(noSystemServer, sentNoSpNew),
+    });
+    cleanups.push(() => serviceB.dispose());
+    await serviceB.openCourseSession({ courseId: asCourseId('c-no-sp'), workspaceDir: noSystemWorkspace, mcpServers: [] });
+    expect(sentNoSpNew).toHaveLength(1);
+    expect((sentNoSpNew[0]?.params as Record<string, unknown>).systemPrompt).toBeUndefined();
+    expect(existsSync(join(noSystemWorkspace, 'CLAUDE.md'))).toBe(true);
+  });
+
+  it('falls back to first-prompt prefix when local workspace file policy is disabled by adapter', async () => {
+    class FirstPromptOnlyAdapter extends GenericACPAdapter {
+      protected override computeCapabilities(response: import('@/contracts/agent').ACPInitializeResponse) {
+        return { ...super.computeCapabilities(response), workspaceInstructions: false };
+      }
+    }
+    const server = new CustomAcpServer({ supportsSystemPrompt: false, flatModels: ['m1'] });
+    cleanups.push(() => server.closeAll());
+    const serviceB = new CourseAgentSessionService({
+      adapter: new FirstPromptOnlyAdapter({ extraSearchDirs: [] }),
       getSettings: () => makeSettings({ model: '' }),
-      transportFactory: () => firstPromptServer.transportFactory()(),
+      transportFactory: () => server.transportFactory()(),
     });
     cleanups.push(() => serviceB.dispose());
     const sessionB = await serviceB.openCourseSession({ courseId: asCourseId('c-fp'), workspaceDir: tempDir('fp-ws'), mcpServers: [] });
     await sessionB.prompt('第一问');
     await sessionB.prompt('第二问');
-    expect(firstPromptServer.promptRequests).toHaveLength(2);
-    expect(promptTextOf(firstPromptServer.promptRequests[0]?.prompt ?? [])).toContain('第一问');
-    expect(promptTextOf(firstPromptServer.promptRequests[1]?.prompt ?? [])).toBe('第二问');
+    expect(server.promptRequests).toHaveLength(2);
+    expect(promptTextOf(server.promptRequests[0]?.prompt ?? [])).toContain('第一问');
+    expect(promptTextOf(server.promptRequests[1]?.prompt ?? [])).toBe('第二问');
   });
 
   it('cleans up failed sessions and surfaces native model-unavailable health when model is invalid', async () => {
@@ -264,7 +317,7 @@ describe('CourseAgentSessionService over real ACP client/agent streams', () => {
       backend: 'custom',
       customCommand: process.execPath,
       customArgs: ['--no-warnings', scriptPath],
-      model: 'fake-model-b',
+      model: '',
       effort: 'default',
     });
     const service = new CourseAgentSessionService({

@@ -164,7 +164,7 @@ describe('AgentSettingsComponent native states and SecretStorage integration', (
   it('renders real deep-probe results: ready banner, negotiated capability matrix and model choices', async () => {
     const binDir = tempDir('custom-bin');
     const fakeBin = createFakeExecutable(binDir, 'custom-agent');
-    const server = new CustomAcpServer({ flatModels: ['m-alpha', 'm-beta'], mcpHttp: true, images: true });
+    const server = new CustomAcpServer({ flatModels: ['m-alpha', 'm-beta'], mcpHttp: true, images: true, supportsSystemPrompt: true });
     cleanups.push(() => server.closeAll());
     const storage = new MockSecretStorage();
     const registry = new AgentProviderRegistry({ envPath: '', homeDir: tempDir('home'), extraSearchDirs: [binDir], secretStorage: storage });
@@ -182,6 +182,8 @@ describe('AgentSettingsComponent native states and SecretStorage integration', (
     expect(statusCard(root).dataset.providerState).toBe('ready');
     expect(root.querySelector<HTMLElement>('[data-capability="mcp.http"]')?.dataset.supported).toBe('true');
     expect(root.querySelector<HTMLElement>('[data-capability="images"]')?.dataset.supported).toBe('true');
+    expect(root.querySelector<HTMLElement>('[data-capability="systemPromptAppend"]')?.dataset.supported).toBe('true');
+    expect(root.querySelector<HTMLElement>('[data-capability="configOptions"]')?.dataset.supported).toBe('true');
     expect(root.textContent).toContain('StudyData/workspaces/<courseId>');
     const modelOptions = [...root.querySelectorAll<HTMLSelectElement>('[data-setting-key="model"] select')[0]?.options ?? []].map((o) => o.value);
     expect(modelOptions).toContain('m-alpha');

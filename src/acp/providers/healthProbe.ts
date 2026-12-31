@@ -252,7 +252,7 @@ export async function probeProviderHealth(options: ProbeProviderHealthOptions): 
       });
     }
 
-    if (requestedModel && models.length > 0) {
+    if (requestedModel && models.length > 0 && capabilities.configOptions) {
       const modelOption = configOptions.find((o) => o.type === 'select' && (o.category === 'model' || o.id === 'model'));
       if (modelOption && modelOption.type === 'select') {
         const resolvedValue = resolveModelConfigValue(modelOption, requestedModel, adapter.modelValueStyle);

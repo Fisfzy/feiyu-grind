@@ -1,8 +1,8 @@
-import { assertACPProtocolV1 } from '@/acp/core';
 import type { ACPInitializeResponse, AgentCapabilities } from '@/contracts/agent';
 import type { AgentBackendKind, GrindSettings } from '@/contracts/settings';
 
 import { BaseACPAdapter } from './BaseACPAdapter';
+import { readStandardSessionCapabilities } from './capabilities';
 import type { ModelValueStyle } from './modelConfig';
 
 export class CodexACPAdapter extends BaseACPAdapter {
@@ -31,28 +31,11 @@ export class CodexACPAdapter extends BaseACPAdapter {
       images: false,
       systemPromptAppend: false,
       workspaceInstructions: true,
-      configOptions: true,
+      configOptions: false,
     };
   }
 
   protected override computeCapabilities(response: ACPInitializeResponse): AgentCapabilities {
-    assertACPProtocolV1(response);
-    const agent = response.agentCapabilities;
-    const sessions = agent?.sessionCapabilities;
-    return {
-      protocolVersion: 1,
-      mcp: {
-        stdio: true,
-        http: agent?.mcpCapabilities?.http === true,
-      },
-      load: agent?.loadSession === true,
-      resume: sessions?.resume != null,
-      list: sessions?.list != null,
-      close: sessions?.close != null,
-      images: agent?.promptCapabilities?.image === true,
-      systemPromptAppend: agent?._meta?.systemPromptAppend === true,
-      workspaceInstructions: agent?._meta?.workspaceInstructions !== false,
-      configOptions: agent?._meta?.configOptions !== false,
-    };
+    return readStandardSessionCapabilities(response, true);
   }
 }
