@@ -11,6 +11,7 @@ import { PREPARED } from './lesson.js'
 import { lessons } from './shelf-lessons.js'
 
 const planned = (title: string): [PlanLesson, string] => {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- migrated reference test binding
   const { topic, want: _, ...one } = lessons.find((each) => each.title === title)!
   return [{ id: 'l1', kind: 'lesson', goal: '', minutes: 20, day: 1, ...one, points: [...one.points ?? []] } as PlanLesson, topic!]
 }

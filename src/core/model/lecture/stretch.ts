@@ -9,6 +9,7 @@ const ENGLISH = 'if|is|in|to|or|of|an|as|at|be|by|do|go|he|it|me|my|no|on|so|up|
 /** 夹在里面的英文单词，把一条切开。后面接着 _ ^ ( 的可能是代码里的名字，不切。 */
 const WORDS = new RegExp(`((?<![\\w^\\\\.-]|[_^][({])(?:(?!(?:${FUNCTIONS})(?![a-zA-Z]))[a-zA-Z]{3,}|${ENGLISH})(?![\\w^(]|\\.[a-zA-Z]))`, 'gi')
 const LETTER = 'a-zA-Zα-ωΑ-Ω'
+  // eslint-disable-next-line no-misleading-character-class -- intentional grapheme character class in text model
 const SCRIPT = new RegExp(`[\\d${LETTER})\\]}|!'∞∫∑∏\\u0300-\\u036f][_^]`)
 /** 代码、网址、正则。两个字母以上的名字带下划线的也是，只有 `cR_i`、`Au_k` 这种一大一小的算两个量相乘。 */
 const CODE = /(?<![a-zA-Z_])(?![a-z][A-Z]_|[A-Z][a-z]_)[a-zA-Z]{2,}_|[a-zA-Z]{3,}_|_[a-zA-Z\d]{3,}_|__|^[a-z]_[a-z]\w*\([^()_]*\)$|\.[a-zA-Z]{2,}|[@#"&;?~%\\]|:\/|\/\/|[=!<>]=|=>|\w\(\)|[a-z]\[[^\]]*\]\s*\^/

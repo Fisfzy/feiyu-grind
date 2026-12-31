@@ -47,7 +47,7 @@ const Cuts = z.array(z.object({ page: Sheet, x: z.number(), y: z.number(), w: z.
 const CourseBookSchema: z.ZodType<CourseBook> = z.object({
   id: z.string().regex(BOOK_ID), name: z.string(), kind: BookKindSchema, pages: Sheet, shift: z.number().int().nonnegative().optional(),
   chapters: z.array(z.object({ title: z.string(), level: z.union([z.literal(1), z.literal(2)]), from: Sheet, to: Sheet })), picks: z.array(z.tuple([Sheet, Sheet])).min(1),
-  source: z.object({ url: z.string().url(), by: z.enum(['direct', 'deepseek']), from: Sheet }).optional(),
+  source: z.object({ url: z.url(), by: z.enum(['direct', 'deepseek']), from: Sheet }).optional(),
   // 这里不挑编号的写法：读存着的课时有一处不合格，整门课都会被当成坏记录收走
   article: z.object({ title: z.string().optional(), parts: z.array(z.object({ id: z.string(), kind: z.enum(['figure', 'table', 'formula']), no: z.string(), text: z.string(), cuts: Cuts })) }).optional(),
 })
@@ -101,7 +101,7 @@ const clean = <T extends z.ZodType>(schema: T) => z.preprocess((text) => (typeof
 const ForeignBook = z.object({
   id: z.string().regex(BOOK_ID), name: clean(z.string().trim().min(1).max(200)), kind: BookKindSchema, pages: Sheet, shift: z.number().int().nonnegative().optional(),
   chapters: z.array(z.object({ title: clean(z.string().trim().max(200)), level: z.union([z.literal(1), z.literal(2)]), from: Sheet, to: Sheet })).max(1000),
-  picks: z.array(Span).min(1).max(300), article: z.literal(true).optional(), url: z.string().url().regex(/^https?:\/\//).max(2000).optional(),
+  picks: z.array(Span).min(1).max(300), article: z.literal(true).optional(), url: z.url().regex(/^https?:\/\//).max(2000).optional(),
 })
 const ForeignLesson = z.object({
   kind: lessonFields.kind, minutes: Minutes, day: Day,
@@ -144,7 +144,7 @@ export const CourseSchema: z.ZodType<Course> = z.object({
 })
 const LabFigureSchema = z.strictObject({
   model: z.enum(quizModels),
-  params: z.array(z.strictObject({ key: z.string().trim().min(1).max(40), value: z.number().finite() })).max(16).optional(),
+  params: z.array(z.strictObject({ key: z.string().trim().min(1).max(40), value: z.number() })).max(16).optional(),
 })
 
 export const QuizSchema: z.ZodType<Quiz> = z.object({

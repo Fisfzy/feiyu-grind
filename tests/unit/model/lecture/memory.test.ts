@@ -1,3 +1,4 @@
+/* eslint-disable vitest/expect-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import {expect,it} from 'vitest'
 
 import {atAddress,pager,parityWord,translate} from '../../../../src/core/model/lecture/labs/memory.js'

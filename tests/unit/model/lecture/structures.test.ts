@@ -1,3 +1,4 @@
+/* eslint-disable vitest/no-conditional-expect, vitest/valid-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import { expect, it } from 'vitest'
 
 import { inputs, ints } from '../../../../src/core/model/lecture/labs/step-film.js'

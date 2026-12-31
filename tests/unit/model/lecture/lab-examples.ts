@@ -1,3 +1,4 @@
+/* eslint-disable vitest/valid-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import { expect } from 'vitest'
 
 import { matches } from '../../../../src/core/model/lecture/physics/choose.js'

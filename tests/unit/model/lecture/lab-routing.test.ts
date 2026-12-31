@@ -1,3 +1,4 @@
+/* eslint-disable vitest/valid-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import { expect,it } from 'vitest'
 
 import { branches } from '../../../../src/core/model/lecture/labs/topic-groups.js'

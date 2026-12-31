@@ -1,3 +1,4 @@
+/* eslint-disable vitest/no-conditional-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import { describe, expect, it, vi } from 'vitest'
 
 import { applyLearnerOps, blueprintView, checkBlueprint, fallbackBlueprint } from '../../../src/core/model/blueprint.js'

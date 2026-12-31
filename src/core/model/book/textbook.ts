@@ -4,7 +4,7 @@ import { BOOK_ID, MAX_BOOKS } from './types.js'
 
 const text = z.string().trim().min(1).max(500)
 const pair = z.tuple([text, text]) // 中文、英文
-const link = z.string().max(1500).url().regex(/^https?:\/\//)
+const link = z.url().max(1500).regex(/^https?:\/\//)
 export const Textbook = z.object({
   id: text, title: text, original: text, author: text, edition: text.nullable(), year: z.number().int().nullable(),
   language: z.enum(['zh', 'en']), subject: z.enum(['math', 'physics', 'chem', 'bio', 'earth', 'cs', 'stats']),

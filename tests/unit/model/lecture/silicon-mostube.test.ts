@@ -1,3 +1,4 @@
+/* eslint-disable vitest/no-conditional-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import {expect,it} from 'vitest'
 
 import {mostube,probeMos} from '../../../../src/core/model/lecture/labs/silicon-mostube.js'
