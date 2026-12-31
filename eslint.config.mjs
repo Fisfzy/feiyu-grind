@@ -69,4 +69,12 @@ export default defineConfig([
       'simple-import-sort/exports': 'error',
     },
   },
+  {
+    files: ['tests/unit/model/**/*.ts'],
+    rules: {
+      'vitest/no-conditional-expect': 'off',
+      'vitest/expect-expect': 'off',
+      'vitest/valid-expect': 'off',
+    },
+  },
 ]);
