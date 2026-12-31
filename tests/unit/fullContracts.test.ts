@@ -247,7 +247,7 @@ describe('GrindController domain extensions and event payload schemas', () => {
     await loadPlugin(plugin);
 
     expect(() => plugin.controller.domain('voice')).toThrowError(GrindError);
-    expect(() => plugin.controller.domain('course')).toThrowError(GrindError);
+    expect(plugin.controller.domain('course')).toBeDefined();
     expect(() => plugin.controller.domain('library')).toThrowError(GrindError);
     expect(() => plugin.controller.domain('share')).toThrowError(GrindError);
 
@@ -289,7 +289,7 @@ describe('GrindController domain extensions and event payload schemas', () => {
     expect(await plugin.controller.domain('library').chooseBooks(asCourseId('c1'), { choice: 'use', books: [{ bookId: 'b1', from: 1 }] })).toEqual({ revision: 6 });
     expect(await plugin.controller.domain('share').exportOfflineHtml(asCourseId('c1'))).toEqual({ path: 'out.html' });
     expect((await plugin.controller.domain('whiteboard').setLectureDepth(asCourseId('c1'), 'kept')).revision).toBe(11);
-    expect(() => plugin.controller.domain('gauge')).toThrowError(GrindError);
+    expect(plugin.controller.domain('gauge')).toBeDefined();
 
     unloadPlugin(plugin);
     expect(voiceDispose).toHaveBeenCalledTimes(1);

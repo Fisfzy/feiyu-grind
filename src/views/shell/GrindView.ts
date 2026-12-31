@@ -73,15 +73,15 @@ export class GrindView extends ItemView {
   }
 
   override getViewType(): string {
-    return this.options.viewType ?? GRIND_VIEW_TYPE;
+    return this.options?.viewType ?? GRIND_VIEW_TYPE;
   }
 
   override getDisplayText(): string {
-    return this.i18n.t('view.title');
+    return this.i18n ? this.i18n.t('view.title') : 'DSH Grind';
   }
 
   override getIcon(): string {
-    return this.options.icon ?? GRIND_VIEW_ICON;
+    return this.options?.icon ?? GRIND_VIEW_ICON;
   }
 
   override getState(): Record<string, unknown> {

@@ -7,6 +7,8 @@ import type {
   RequestPermissionResponse,
 } from '@agentclientprotocol/sdk';
 
+import type { TeachingToolRegistry } from './TeachingToolRegistry';
+
 export type PermissionUserDecision = 'allow' | 'reject' | 'cancel';
 
 export interface PermissionConfirmationPrompt {
@@ -22,6 +24,8 @@ export interface ToolPermissionPolicyOptions {
   readonly allowedReadRoots?: readonly string[];
   readonly autoAllowToolNames?: readonly string[];
   readonly autoAllowTeachingTools?: boolean;
+  /** Defaults to true; set false so read-only non-teaching calls also require confirmation. */
+  readonly autoAllowReadOnly?: boolean;
   readonly isInternalTeachingTool?: (request: RequestPermissionRequest) => boolean;
 }
 
@@ -75,10 +79,35 @@ export function classifyToolPermission(
   if (options.autoAllowTeachingTools && options.isInternalTeachingTool?.(request)) {
     return { action: 'auto-allow', reason: 'Internal teaching tool is covered by the auto-allow policy.' };
   }
-  if (READ_ONLY_KINDS.has(kind)) {
+  if (options.autoAllowReadOnly !== false && READ_ONLY_KINDS.has(kind)) {
     return { action: 'auto-allow', reason: 'Read-only tool call.' };
   }
   return { action: 'ask', reason: 'Tool may modify state and requires learner confirmation.' };
+}
+
+/**
+ * Matches ONLY an explicit programmatic tool name (toolCall.name or tracked
+ * session tool-call name) against tools actually registered in this course's
+ * registry. Never inspects toolCall.title.
+ */
+export function matchRegisteredTeachingToolName(
+  candidate: string | null | undefined,
+  registry: Pick<TeachingToolRegistry, 'get'>,
+  serverNames: readonly string[],
+): string | null {
+  if (typeof candidate !== 'string' || candidate.length === 0) return null;
+  if (registry.get(candidate) !== undefined) return candidate;
+  for (const server of serverNames) {
+    if (!server) continue;
+    const prefixes = [`mcp__${server}__`, `${server}: `, `${server}/`];
+    for (const prefix of prefixes) {
+      if (candidate.startsWith(prefix)) {
+        const toolName = candidate.slice(prefix.length);
+        if (toolName.length > 0 && registry.get(toolName) !== undefined) return toolName;
+      }
+    }
+  }
+  return null;
 }
 
 function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | typeof ABORTED> {

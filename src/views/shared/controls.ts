@@ -111,11 +111,13 @@ function withAriaLabel(el: HTMLElement, label: string | undefined): void {
 export function createShellControls(): ShellControlFactory {
   return {
     button(parent, owner, options) {
-      const extraClass = options.className ? `${grindClass('button')} ${options.className}` : grindClass('button');
+      const extraClasses = (options.className ? [grindClass('button'), options.className] : [grindClass('button')])
+        .flatMap((part) => part.split(/\s+/).filter(Boolean));
+      const extraClass = extraClasses.join(' ');
       if (NativeControls.ButtonComponent) {
         const component = new NativeControls.ButtonComponent(parent);
         component.setButtonText(options.text);
-        component.setClass(extraClass);
+        component.buttonEl.classList.add(...extraClasses);
         if (options.cta) component.setCta();
         if (options.destructive) component.setDestructive();
         if (options.disabled) component.setDisabled(true);
@@ -265,7 +267,7 @@ export function createShellControls(): ShellControlFactory {
         const setting = new NativeControls.Setting(parent);
         setting.setName(options.name);
         if (options.description !== undefined) setting.setDesc(options.description);
-        setting.setClass(options.className ? `${grindClass('setting')} ${options.className}` : grindClass('setting'));
+        setting.settingEl.classList.add(...(options.className ? [grindClass('setting'), options.className] : [grindClass('setting')]).flatMap((part) => part.split(/\s+/).filter(Boolean)));
         return {
           el: setting.settingEl,
           nameEl: setting.nameEl,

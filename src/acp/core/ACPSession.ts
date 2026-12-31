@@ -1,6 +1,7 @@
 import type {
   ClientContext,
   ContentBlock,
+  McpServer,
   PromptResponse,
   RequestPermissionRequest,
   RequestPermissionResponse,
@@ -25,9 +26,24 @@ import { createLogger, type Logger, redactText } from '@/contracts/logger';
 import { ACPEventNormalizer, type NormalizedACPEvent } from './ACPEventNormalizer';
 import { cancelledPermissionResponse, delay, mapACPError, withDeadline } from './utils';
 
+type PermissionToolKind = NonNullable<RequestPermissionRequest['toolCall']['kind']>;
+
+export interface TrackedToolPermissionMetadata {
+  readonly toolCallId: string;
+  readonly name?: string | undefined;
+  readonly kind?: PermissionToolKind | undefined;
+}
+
+export interface PermissionHandlerContext {
+  readonly courseId: CourseId;
+  readonly signal: AbortSignal;
+  readonly mcpServers?: readonly McpServer[] | undefined;
+  readonly trackedTool?: TrackedToolPermissionMetadata | undefined;
+}
+
 export type SessionPermissionHandler = (
   request: RequestPermissionRequest,
-  context: { readonly courseId: CourseId; readonly signal: AbortSignal },
+  context: PermissionHandlerContext,
 ) => Promise<RequestPermissionResponse>;
 
 export interface PromptOptions {
@@ -71,6 +87,7 @@ export interface ACPSessionOptions {
   readonly agent: ClientContext;
   readonly connectionSignal: AbortSignal;
   readonly capabilities: AgentCapabilities;
+  readonly mcpServers?: readonly McpServer[] | undefined;
   readonly logger?: Logger;
   readonly events?: GrindEventBus;
   readonly permissionHandler?: SessionPermissionHandler;
@@ -101,6 +118,7 @@ export class ACPSession implements ACPSessionContract {
   private readonly events: GrindEventBus | undefined;
   private readonly options: ACPSessionOptions;
   private readonly normalizer = new ACPEventNormalizer();
+  private readonly trackedToolMeta = new Map<string, { name: string | null; kind: PermissionToolKind | null }>();
   private readonly listeners = new Set<(event: NormalizedACPEvent) => void>();
   private readonly queue: PromptEntry[] = [];
   private readonly pendingPermissions = new Map<string, PendingPermission>();
@@ -270,6 +288,7 @@ export class ACPSession implements ACPSessionContract {
     this.closedIntentionally = true;
     this.cancelQueuedEntries(new GrindError('cancelled', '会话已关闭'));
     this.cancelPendingPermissions();
+    this.trackedToolMeta.clear();
 
     const active = this.active;
     if (active && !active.rpcSettled) this.sendCancelForEntry(active);
@@ -325,6 +344,17 @@ export class ACPSession implements ACPSessionContract {
   receiveUpdate(notification: SessionNotification): void {
     if (this.closedIntentionally || this.currentState === 'closed') return;
     try {
+      const update = notification.update;
+      if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+        const previous = this.trackedToolMeta.get(update.toolCallId);
+        const nextName = typeof update.name === 'string' && update.name.length > 0 ? update.name : (previous?.name ?? null);
+        const nextKind = update.kind ?? previous?.kind ?? null;
+        this.trackedToolMeta.set(update.toolCallId, { name: nextName, kind: nextKind });
+        if (this.trackedToolMeta.size > 2048) {
+          const oldest = this.trackedToolMeta.keys().next().value;
+          if (oldest !== undefined) this.trackedToolMeta.delete(oldest);
+        }
+      }
       const replay = this.replaying;
       const normalized = this.normalizer.normalize(notification.update, { replay });
       if (normalized.kind === 'config_options') {
@@ -373,6 +403,18 @@ export class ACPSession implements ACPSessionContract {
     const permissionHandler = this.options.permissionHandler;
     if (!permissionHandler) return Promise.resolve(cancelledPermissionResponse());
 
+    const tracked = this.trackedToolMeta.get(request.toolCall.toolCallId);
+    const mergedName = request.toolCall.name ?? tracked?.name ?? undefined;
+    const mergedKind = request.toolCall.kind ?? tracked?.kind ?? undefined;
+    const effectiveRequest: RequestPermissionRequest = {
+      ...request,
+      toolCall: {
+        ...request.toolCall,
+        ...(mergedName !== undefined ? { name: mergedName } : {}),
+        ...(mergedKind !== undefined ? { kind: mergedKind } : {}),
+      },
+    };
+
     const controller = new AbortController();
     let settleOuter!: (response: RequestPermissionResponse) => void;
     const outer = new Promise<RequestPermissionResponse>((resolve) => {
@@ -403,7 +445,20 @@ export class ACPSession implements ACPSessionContract {
     }
 
     const handlerPromise = Promise.resolve().then(() =>
-      permissionHandler(request, { courseId: this.courseId, signal: controller.signal }),
+      permissionHandler(effectiveRequest, {
+        courseId: this.courseId,
+        signal: controller.signal,
+        ...(this.options.mcpServers !== undefined ? { mcpServers: this.options.mcpServers } : {}),
+        ...(tracked
+          ? {
+              trackedTool: {
+                toolCallId: request.toolCall.toolCallId,
+                ...(tracked.name !== null ? { name: tracked.name } : {}),
+                ...(tracked.kind !== null ? { kind: tracked.kind } : {}),
+              },
+            }
+          : {}),
+      }),
     );
     handlerPromise.then(
       (response) => {

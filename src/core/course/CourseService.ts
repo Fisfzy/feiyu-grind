@@ -437,6 +437,11 @@ export class CourseService {
 
   private async writeNotesFile(_courseId: CourseId, topic: string, locale: Locale, markdown: string): Promise<ExportLessonNotesResult> {
     const folder = locale === 'zh' ? `${this.paths.root}/学习笔记` : `${this.paths.root}/Study notes`;
+    if (!this.vault.getAbstractFileByPath(folder)) {
+      await this.vault.createFolder(folder).catch((error: unknown) => {
+        if (!this.vault.getAbstractFileByPath(folder)) throw error;
+      });
+    }
     const baseName = topic
       .replace(/[\\/:*?"<>|\p{Cc}]+/gu, ' ')
       .replace(/\s+/g, ' ')

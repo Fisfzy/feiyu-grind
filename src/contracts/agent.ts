@@ -74,6 +74,8 @@ export interface OpenSessionRequest {
   /** Absolute per-course workspace directory; never the Vault root. */
   readonly cwd: string;
   readonly mcpServers: readonly McpServer[];
+  /** Resolves MCP servers after initialize using negotiated capabilities (e.g. HTTP vs stdio bridge). */
+  readonly resolveMcpServers?: ((capabilities: AgentCapabilities) => readonly McpServer[]) | undefined;
   readonly model?: string | undefined;
   readonly effort?: ReasoningEffort | undefined;
   /** Persisted binding from a previous run when restoring after restart. */

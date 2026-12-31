@@ -61,6 +61,7 @@ export interface OpenCourseSessionInput {
   readonly courseId: CourseId;
   readonly workspaceDir: string;
   readonly mcpServers: readonly McpServer[];
+  readonly resolveMcpServers?: ((capabilities: AgentCapabilities) => readonly McpServer[]) | undefined;
   readonly model?: string | undefined;
   readonly effort?: ReasoningEffort | undefined;
   readonly locale?: GrindLocale | undefined;
@@ -193,6 +194,7 @@ export class CourseAgentSessionService {
           agentId: this.adapter.id,
           cwd: input.workspaceDir,
           mcpServers: [...input.mcpServers],
+          ...(input.resolveMcpServers ? { resolveMcpServers: input.resolveMcpServers } : {}),
           ...(previousBinding ? { previousBinding } : {}),
           ...(input.courseSummary !== undefined ? { courseSummary: input.courseSummary } : {}),
         },
@@ -290,6 +292,7 @@ export class CourseAgentSessionService {
       courseId,
       workspaceDir,
       mcpServers: [...mcpServers],
+      ...((overrides.resolveMcpServers ?? base?.resolveMcpServers) ? { resolveMcpServers: overrides.resolveMcpServers ?? base?.resolveMcpServers } : {}),
       ...(overrides.model !== undefined ? { model: overrides.model } : base?.model !== undefined ? { model: base.model } : {}),
       ...(overrides.effort !== undefined ? { effort: overrides.effort } : base?.effort !== undefined ? { effort: base.effort } : {}),
       ...(overrides.locale !== undefined ? { locale: overrides.locale } : base?.locale !== undefined ? { locale: base.locale } : {}),

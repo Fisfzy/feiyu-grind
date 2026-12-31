@@ -31,7 +31,8 @@ describe('registerGrindShell composition-root integration', () => {
     expect(handle.viewType).toBe(GRIND_VIEW_TYPE);
     expect(mp.registeredViews.get(GRIND_VIEW_TYPE)).toBeTypeOf('function');
     expect(mp.ribbonIcons).toHaveLength(1);
-    expect(mp.commands).toHaveLength(3);
+    expect(mp.commands).toHaveLength(4);
+    expect(mp.commands.map((command) => command.id)).toContain('learn-from-current-note');
     for (const command of mp.commands) {
       expect(Object.keys(command).every((key) => ['id', 'name', 'callback'].includes(key))).toBe(true);
       expect('hotkeys' in command).toBe(false);
@@ -49,12 +50,12 @@ describe('registerGrindShell composition-root integration', () => {
     const view = factory(new MockWorkspaceLeaf() as unknown as WorkspaceLeaf);
     expect(view).toBeInstanceOf(GrindView);
     expect(view.getViewType()).toBe(GRIND_VIEW_TYPE);
-    expect(plugin.events.listenerCount()).toBe(0);
+    const baselineListeners = plugin.events.listenerCount();
     view.load();
     await view.whenIdle();
-    expect(plugin.events.listenerCount()).toBeGreaterThan(0);
+    expect(plugin.events.listenerCount()).toBeGreaterThan(baselineListeners);
     view.unload();
-    expect(plugin.events.listenerCount()).toBe(0);
+    expect(plugin.events.listenerCount()).toBe(baselineListeners);
 
     unloadPlugin(plugin);
     expect(mp.commands).toHaveLength(0);
@@ -193,8 +194,10 @@ describe('registerGrindShell composition-root integration', () => {
     await view.whenIdle();
     await view.onClose();
     expect(disposeSpy).toHaveBeenCalledTimes(2);
+    const baselineListeners = plugin.events.listenerCount();
     view.unload();
-    expect(plugin.events.listenerCount()).toBe(0);
+    expect(plugin.events.listenerCount()).toBeLessThanOrEqual(baselineListeners);
     unloadPlugin(plugin);
+    expect(plugin.events.listenerCount()).toBe(0);
   });
 });

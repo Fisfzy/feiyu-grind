@@ -23,8 +23,10 @@ export function sourceWikiLink(source: { readonly kind: 'file' | 'chat'; readonl
   if (!source) return null;
   const raw = source.path ?? (source.kind === 'file' ? source.name : undefined);
   if (!raw) return null;
-  const base = raw.split('/').at(-1)?.replace(/\.md$/i, '').trim();
-  return base ? `[[${base}]]` : null;
+  const pathNoExt = raw.replace(/\.md$/i, '');
+  const base = pathNoExt.split('/').at(-1)?.trim();
+  if (!base) return null;
+  return pathNoExt !== base ? `[[${pathNoExt}|${base}]]` : `[[${base}]]`;
 }
 
 export function buildCourseCheatSheet(

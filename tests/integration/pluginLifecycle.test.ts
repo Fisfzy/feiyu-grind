@@ -20,7 +20,12 @@ describe('GrindPlugin load / settings / unload lifecycle', () => {
     const mock = plugin as unknown as MockPlugin;
     expect(mock.registeredViews.has(GRIND_VIEW_TYPE)).toBe(true);
     expect(mock.ribbonIcons).toHaveLength(1);
-    expect(mock.commands.map((command) => command.id)).toEqual(['open-home', 'continue-study', 'open-review']);
+    expect(mock.commands.map((command) => command.id)).toEqual([
+      'open-home',
+      'continue-study',
+      'open-review',
+      'learn-from-current-note',
+    ]);
     const tab = tabs[0]!;
     expect(tab.getSettingDefinitions().length).toBeGreaterThanOrEqual(8);
 
@@ -128,7 +133,7 @@ describe('GrindPlugin load / settings / unload lifecycle', () => {
       const plugin = new GrindPlugin(app, createPluginManifest());
       await loadPlugin(plugin);
       expect(settingTabsOf(plugin)).toHaveLength(1);
-      expect(plugin.events.listenerCount()).toBe(0);
+      expect(plugin.events.listenerCount()).toBe(3);
       plugin.registerInterval(window.setInterval(() => undefined, 500));
       await plugin.updateSettings({ model: `cycle-model-${i}` });
       unloadPlugin(plugin);
