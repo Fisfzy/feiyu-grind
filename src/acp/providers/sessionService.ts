@@ -563,16 +563,16 @@ async function maybeApplySessionSetup(
   const pending = startSetup();
   if (!pending) return chunk;
   const directives = await pending;
-  if (record.method !== 'session/new' || !directives.systemPromptAppend) return chunk;
+  if (record.method !== 'session/new' || !directives.systemPromptAppend || !directives.systemPromptAppend.trim()) return chunk;
   const params = record.params as Record<string, unknown>;
-  const meta = params._meta && typeof params._meta === 'object' && !Array.isArray(params._meta)
-    ? (params._meta as Record<string, unknown>)
-    : {};
   return {
     ...chunk,
     params: {
       ...params,
-      _meta: { ...meta, systemPrompt: { append: directives.systemPromptAppend } },
+      systemPrompt: {
+        mode: 'append',
+        content: [{ type: 'text', text: directives.systemPromptAppend }],
+      },
     },
   };
 }

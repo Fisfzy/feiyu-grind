@@ -7,6 +7,7 @@ export {
   sessionBindingToRecord,
   type VaultBindingRepositoryLike,
 } from './bindings';
+export { isCapabilityObject, readStandardSessionCapabilities } from './capabilities';
 export { ClaudeACPAdapter } from './ClaudeACPAdapter';
 export {
   type CliResolution,

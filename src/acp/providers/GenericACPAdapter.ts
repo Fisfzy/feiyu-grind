@@ -1,9 +1,9 @@
-import { readACPAgentCapabilities } from '@/acp/core';
 import type { ACPInitializeResponse, AgentCapabilities, AgentLaunchSpec } from '@/contracts/agent';
 import type { AgentBackendKind, GrindSettings } from '@/contracts/settings';
 import { validateCustomBackend } from '@/contracts/settings';
 
 import { BaseACPAdapter } from './BaseACPAdapter';
+import { readStandardSessionCapabilities } from './capabilities';
 import { BackendUnavailableError } from './errors';
 import type { ModelValueStyle } from './modelConfig';
 import type { ProviderAdapterOptions } from './types';
@@ -79,11 +79,11 @@ export class GenericACPAdapter extends BaseACPAdapter {
       images: false,
       systemPromptAppend: false,
       workspaceInstructions: true,
-      configOptions: true,
+      configOptions: false,
     };
   }
 
   protected override computeCapabilities(response: ACPInitializeResponse): AgentCapabilities {
-    return readACPAgentCapabilities(response);
+    return readStandardSessionCapabilities(response, true);
   }
 }

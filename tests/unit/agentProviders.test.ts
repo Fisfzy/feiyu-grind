@@ -13,6 +13,7 @@ import {
   AgentUnauthenticatedError,
   assertCourseWorkspaceCwd,
   BackendUnavailableError,
+  buildInstructionPlan,
   buildProviderSecretEnv,
   classifyProviderIssue,
   ClaudeACPAdapter,
@@ -251,20 +252,71 @@ describe('Capability matrices against official and negotiated responses', () => 
     expect(() => dsh.readCapabilities({ ...dshInitResponse, protocolVersion: 2 })).toThrowError(GrindError);
   });
 
-  it('Claude/Codex read negotiated capabilities and Generic uses core mapping', () => {
-    const response: ACPInitializeResponse = {
-      protocolVersion: 1,
-      agentCapabilities: {
+function sessionCapsInit(sessionCaps: Record<string, unknown>, meta?: Record<string, unknown>): ACPInitializeResponse {
+  const extraCaps: Record<string, unknown> = { sessionCapabilities: sessionCaps };
+  return {
+    protocolVersion: 1,
+    agentCapabilities: {
+      ...(meta ? { _meta: meta } : {}),
+      ...extraCaps,
+    },
+  };
+}
+
+  it('Claude/Codex/Generic read sessionCapabilities.systemPrompt and options (capable {} and override variants)', () => {
+    for (const systemPromptCap of [{}, { mode: { override: {} } }]) {
+      const response = sessionCapsInit(
+        { resume: {}, close: {}, list: {}, systemPrompt: systemPromptCap, options: {} },
+        { workspaceInstructions: false },
+      );
+      response.agentCapabilities = {
+        ...response.agentCapabilities,
         loadSession: true,
         mcpCapabilities: { http: false },
         promptCapabilities: { image: true },
-        sessionCapabilities: { resume: {}, close: {}, list: {} },
-        _meta: { systemPromptAppend: true },
-      },
-    };
-    expect(new ClaudeACPAdapter().readCapabilities(response)).toMatchObject({ load: true, resume: true, close: true, list: true, images: true, systemPromptAppend: true, workspaceInstructions: true });
-    expect(new CodexACPAdapter().readCapabilities(response)).toMatchObject({ load: true, images: true, mcp: { stdio: true, http: false } });
-    expect(new GenericACPAdapter().readCapabilities(response)).toMatchObject({ systemPromptAppend: true, load: true });
+      };
+      for (const adapter of [new ClaudeACPAdapter(), new CodexACPAdapter(), new GenericACPAdapter()]) {
+        const caps = adapter.readCapabilities(response);
+        expect(caps.systemPromptAppend).toBe(true);
+        expect(caps.configOptions).toBe(true);
+        expect(caps.load).toBe(true);
+        expect(caps.resume).toBe(true);
+        expect(caps.close).toBe(true);
+        expect(caps.images).toBe(true);
+        // workspaceInstructions is local desktop fallback policy, never a negotiated _meta flag.
+        expect(caps.workspaceInstructions).toBe(true);
+      }
+    }
+  });
+
+  it('Claude/Codex/Generic report false when systemPrompt or options are omitted or null and never fall back to _meta', () => {
+    const withoutSystemPrompt = sessionCapsInit(
+      { resume: {}, options: {}, systemPrompt: null },
+      { systemPromptAppend: true, configOptions: true, workspaceInstructions: false },
+    );
+    const withoutOptions = sessionCapsInit({ resume: {}, systemPrompt: {} });
+    const emptySessionCaps = sessionCapsInit({}, { systemPromptAppend: true, configOptions: true });
+
+    const claudeWithoutSp = new ClaudeACPAdapter().readCapabilities(withoutSystemPrompt);
+    expect(claudeWithoutSp.systemPromptAppend).toBe(false);
+    expect(claudeWithoutSp.configOptions).toBe(true);
+    expect(claudeWithoutSp.workspaceInstructions).toBe(true);
+
+    const codexWithoutOpts = new CodexACPAdapter().readCapabilities(withoutOptions);
+    expect(codexWithoutOpts.systemPromptAppend).toBe(true);
+    expect(codexWithoutOpts.configOptions).toBe(false);
+
+    expect(new GenericACPAdapter().readCapabilities(emptySessionCaps)).toMatchObject({
+      systemPromptAppend: false,
+      configOptions: false,
+      workspaceInstructions: true,
+    });
+    expect(new ClaudeACPAdapter().readCapabilities({ protocolVersion: 1 })).toMatchObject({
+      systemPromptAppend: false,
+      configOptions: false,
+      load: false,
+      resume: false,
+    });
   });
 
   it('prepareInstructions picks systemPrompt, CLAUDE.md, AGENTS.md or first-prompt by capabilities', async () => {
@@ -278,17 +330,17 @@ describe('Capability matrices against official and negotiated responses', () => 
 
     const claude = new ClaudeACPAdapter();
     expect((await claude.prepareInstructions({ ...context, locale: 'en' })).workspaceInstructions?.relativePath).toBe('CLAUDE.md');
-    claude.readCapabilities({
-      protocolVersion: 1,
-      agentCapabilities: { _meta: { systemPromptAppend: true, workspaceInstructions: false } },
-    });
+    claude.readCapabilities(sessionCapsInit({ systemPrompt: {} }));
     const claudePlan = await claude.prepareInstructions({ ...context, locale: 'en' });
     expect(claudePlan.systemPromptAppend).toContain('自定义教学协议');
     expect(claudePlan.workspaceInstructions).toBeUndefined();
 
-    const generic = new GenericACPAdapter();
-    generic.readCapabilities({ protocolVersion: 1, agentCapabilities: { _meta: { systemPromptAppend: false, workspaceInstructions: false } } });
-    expect((await generic.prepareInstructions(context)).initialPromptPrefix).toContain('自定义教学协议');
+    const fallback = buildInstructionPlan(
+      { ...dsh.readCapabilities(dshInitResponse), systemPromptAppend: false, workspaceInstructions: false },
+      context,
+      'AGENTS.md',
+    );
+    expect(fallback.initialPromptPrefix).toContain('自定义教学协议');
   });
 });
 

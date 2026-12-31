@@ -35,6 +35,9 @@ export interface CustomAcpServerOptions {
   readonly mcpHttp?: boolean;
   readonly images?: boolean;
   readonly initMeta?: Record<string, unknown>;
+  readonly supportsSystemPrompt?: boolean;
+  readonly systemPromptWithOverride?: boolean;
+  readonly supportsOptions?: boolean;
   readonly failNewMessage?: string | null;
   readonly failNewCode?: number;
   readonly failResume?: boolean;
@@ -173,6 +176,10 @@ export class CustomAcpServer {
       }
       return out;
     };
+    const extraSessionCaps: Record<string, unknown> = {
+      ...(options.supportsSystemPrompt ? { systemPrompt: options.systemPromptWithOverride ? { mode: { override: {} } } : {} } : {}),
+      ...(options.supportsOptions !== false ? { options: {} } : {}),
+    };
 
     return agent({ name: 'provider-test-server' })
       .onRequest(methods.agent.initialize, () => ({
@@ -186,6 +193,7 @@ export class CustomAcpServer {
             ...(options.supportsList !== false ? { list: {} } : {}),
             ...(options.supportsResume !== false ? { resume: {} } : {}),
             ...(options.supportsClose !== false ? { close: {} } : {}),
+            ...extraSessionCaps,
           },
           ...(options.initMeta ? { _meta: options.initMeta } : {}),
         },
