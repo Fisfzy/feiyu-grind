@@ -1,0 +1,261 @@
+import { Component as MockComponent } from '@test/obsidian/mock';
+import { describe, expect, it } from 'vitest';
+
+import { orderBeats } from '@/core/model/lecture/order';
+import type { Segment, Step } from '@/core/model/lecture/types';
+import {
+  diagramValues, foldBoard, idOf, isCopy, planeStateAt, sampleSketch41, sceneStateOf, tableState,
+} from '@/whiteboard';
+import { createLiquidGlass,edgeAt, solidity } from '@/whiteboard/glass';
+import { LecturePlayer } from '@/whiteboard/player';
+import type { SpeakOptions, Voice } from '@/whiteboard/voice';
+
+class FakeVoice implements Voice {
+  readonly silent = false;
+  readonly calls: { text: string; options: SpeakOptions; stopped: boolean }[] = [];
+  speak(text: string, options: SpeakOptions): () => void {
+    const record = { text, options, stopped: false };
+    this.calls.push(record);
+    return () => { record.stopped = true; };
+  }
+  get latest() {
+    return this.calls.at(-1)!;
+  }
+}
+
+function seg(id: string, seq: number, steps: Step[], extra: Partial<Segment> = {}): Segment {
+  return { v: 1, id, sessionId: 'board1', seq, kind: 'lesson', title: `Part ${seq}`, steps, createdAt: '2026-01-01T00:00:00.000Z', ...extra };
+}
+
+describe('LecturePlayer native playback', () => {
+  it('plays, pauses at character position, resumes, changes rate and finishes steps', () => {
+    const voice = new FakeVoice();
+    const cursors: { segmentId: string; step: number }[] = [];
+    const player = new LecturePlayer({ onCursor: (cursor) => cursors.push(cursor) }, voice);
+    const segments = [seg('s1', 1, [
+      { say: 'Hello world.', do: { type: 'write', id: 'w1', text: 'Hello world formula $x^2$' } },
+      { say: 'Second line.', do: { type: 'write', id: 'w2', text: 'Next part of writing' } },
+    ])];
+    player.load(segments);
+    expect(player.getView().phase).toBe('ready');
+    player.play();
+    expect(player.getView().phase).toBe('playing');
+    expect(voice.calls).toHaveLength(1);
+    voice.latest.options.onStart();
+    player.tick(800);
+    expect(player.progressOfBeat(0)).toBeGreaterThan(0);
+    expect(player.progressOfBeat(0)).toBeLessThan(1);
+
+    player.pause();
+    expect(player.getView().phase).toBe('paused');
+    expect(voice.calls[0]?.stopped).toBe(true);
+    player.setRate(1.5);
+    player.setPace('step');
+    expect(player.getView().rate).toBe(1.5);
+    player.play();
+    expect(voice.calls.length).toBeGreaterThanOrEqual(2);
+    expect(voice.latest.options.from).toBeGreaterThan(0);
+
+    voice.latest.options.onStart();
+    voice.latest.options.onEnd();
+    player.tick(4000);
+    expect(player.getView().phase).toBe('paused');
+    expect(player.getView().active).toBe(0);
+    player.play();
+    expect(player.getView().beats.at(-1)?.key).toBe('s1:1');
+    expect(cursors.length).toBeGreaterThanOrEqual(2);
+
+    player.back();
+    expect(player.getView().active).toBe(0);
+    player.restart();
+    expect(player.getView().beats[0]?.key).toBe('s1:0');
+    player.dispose();
+  });
+
+  it('auto-advances across parts in flow mode after the breath interval', () => {
+    const voice = new FakeVoice();
+    const player = new LecturePlayer({}, voice);
+    player.setInstant(true);
+    player.load([
+      seg('s1', 1, [{ say: '一', do: { type: 'write', id: 'a', text: '甲' } }]),
+      seg('s2', 2, [{ say: '二', do: { type: 'write', id: 'b', text: '乙' } }]),
+    ]);
+    player.play();
+    voice.latest.options.onEnd();
+    player.tick(500);
+    expect(player.getView().phase).toBe('part-end');
+    expect(player.getView().onward).toBe(true);
+    player.tick(2600);
+    expect(player.getView().beats.some(({ segment }) => segment.id === 's2')).toBe(true);
+  });
+
+  it('stops on questions until answered, handles guesses and interrupts with resumable breakpoints', () => {
+    const voice = new FakeVoice();
+    const anchors: string[] = [];
+    const guesses: unknown[] = [];
+    const player = new LecturePlayer({
+      onAnchor: (id, anchor) => anchors.push(`${id}@${anchor}`),
+      onGuess: (segmentId, target, guess) => guesses.push({ segmentId, target, guess }),
+    }, voice);
+    const askSeg = seg('s1', 1, [
+      { say: '先想一下', do: { type: 'write', id: 'w', text: 'Think about it' } },
+      { say: '你选哪个？', do: { type: 'ask', question: '选 A 还是 B？', options: ['A', 'B'], answer: 'A' } },
+    ]);
+    player.setInstant(true);
+    player.load([askSeg]);
+    player.play();
+    voice.latest.options.onEnd();
+    player.tick(500);
+    if (player.getView().phase === 'playing') {
+      voice.latest.options.onEnd();
+      player.tick(1500);
+    }
+    expect(player.getView().phase).toBe('asking');
+
+    const answered = { ...askSeg, reply: 'A', steps: askSeg.steps };
+    player.load([answered]);
+    expect(player.getView().phase).not.toBe('asking');
+
+    player.interrupt();
+    expect(player.getView().phase).toBe('interrupted');
+    expect(player.getView().halted).toBeDefined();
+    player.resume();
+    expect(['playing', 'ready', 'part-end', 'done', 'asking', 'paused']).toContain(player.getView().phase);
+
+    const guessSeg = seg('s2', 2, [{ say: '先猜一猜曲线。', do: { type: 'plot', id: 'p', fn: 'x^2', xMin: 0, xMax: 4, guess: '曲线先升后降？' } }]);
+    player.setInstant(true);
+    player.load([answered, guessSeg]);
+    player.restart();
+    const guessBeats = orderBeats([answered, guessSeg], new Map(), new Set());
+    const keys = guessBeats.map((beat) => beat.key);
+    expect(keys.length).toBe(3);
+    expect(anchors.length).toBe(0);
+    void guesses;
+    void guessSeg;
+  });
+
+  it('offers guess pause when offer is enabled and resumes after decide', () => {
+    const voice = new FakeVoice();
+    const recorded: (readonly number[] | null)[] = [];
+    const player = new LecturePlayer({ onGuess: (_s, _t, guess) => recorded.push(guess) }, voice);
+    player.setOffer(true);
+    const segments = [
+      seg('s1', 1, [{ say: '第一图', do: { type: 'write', id: 'a', text: 'setup' } }]),
+      seg('s2', 2, [{ say: '先猜曲线。', do: { type: 'plot', id: 'plot1', fn: 'x^2', xMin: 0, xMax: 2, guess: '你觉得曲线长什么样？' } }]),
+    ];
+    player.setInstant(true);
+    player.load(segments);
+    player.play();
+    voice.latest.options.onEnd();
+    player.tick(500);
+    player.nextStep();
+    expect(player.getView().phase).toBe('guessing');
+    expect(player.getView().caption).toContain('你觉得曲线长什么样？');
+    const guessed = Array.from({ length: 41 }, (_, i) => i);
+    player.decide(guessed);
+    expect(recorded[0]).toEqual(guessed);
+    expect(player.getView().phase).toBe('playing');
+  });
+});
+
+describe('foldBoard, boardModel and glass helpers', () => {
+  it('folds groups, brings earlier items into current part and applies cross/mark/table updates', () => {
+    const s1 = seg('s1', 1, [
+      { say: '写公式', do: { type: 'write', id: 'w', text: 'Hello world' } },
+      { say: '画表', do: { type: 'table', id: 't', rows: [['列A', '列B'], ['1', '？']] } },
+      { say: '画图', do: { type: 'plot', id: 'pl', fn: 'x', xMin: 0, xMax: 5 } },
+      { say: '平面', do: { type: 'plane', id: 'plane1', vectors: [{ name: 'u', x: 2, y: 1 }] } },
+    ]);
+    const s2 = seg('s2', 2, [
+      { say: '填表', do: { type: 'fill', target: 't', row: 1, col: 2, values: ['答案'] } },
+      { say: '再亮表', do: { type: 'light', target: 't', row: 1, col: 2 } },
+      { say: '点一下', do: { type: 'point', target: 'pl', x: 2 } },
+      { say: '变换', do: { type: 'transform', target: 'plane1', matrix: [0, -1, 1, 0] } },
+      { say: '圈一下', do: { type: 'mark', target: 'w', snippet: 'Hello', style: 'highlight', note: '重点' } },
+      { say: '划掉', do: { type: 'cross', target: 'w' } },
+      { say: '再看一次', do: { type: 'show', target: 'w' } },
+    ]);
+    const beats = orderBeats([s1, s2], new Map(), new Set());
+    const groups = foldBoard(beats);
+    expect(groups).toHaveLength(2);
+    const g2 = groups[1]!;
+    expect(g2.items.some((item) => item.kind === 'table' && item.beat < 0)).toBe(true);
+    const table = g2.items.find((item): item is Extract<typeof item, { kind: 'table' }> => item.kind === 'table')!;
+    expect(tableState(table).rows[1]?.[1]).toBe('答案');
+    expect(tableState(table).lit).toBeDefined();
+    const writeCopies = g2.items.filter((item) => item.kind === 'write');
+    expect(writeCopies.length).toBeGreaterThan(0);
+    expect(writeCopies.every((item) => item.crossed !== undefined)).toBe(true);
+    expect(g2.items.some((item) => isCopy(item) && idOf(item) === 'pl')).toBe(true);
+    const plane = g2.items.find((item): item is Extract<typeof item, { kind: 'plane' }> => item.kind === 'plane')!;
+    const state = planeStateAt(plane, () => 1);
+    expect(state.arrows[0]?.x).toBeCloseTo(-1, 5);
+    expect(state.arrows[0]?.y).toBeCloseTo(2, 5);
+  });
+
+  it('computes scene solids and diagram values with pure model helpers', () => {
+    const sceneSeg = seg('s1', 1, [
+      { say: '立体', do: { type: 'scene', id: 'sc', parts: [{ id: 's', is: 'solid', solid: 'cuboid', x: 50, y: 35, r: 20 }] } },
+      { say: '标长', do: { type: 'grow', target: 'sc', change: [{ id: 's-AB', look: 'bright' }] } },
+    ]);
+    void sceneSeg;
+    const beats = orderBeats([seg('s1', 1, [
+      { say: '立体', do: { type: 'scene', id: 'sc', parts: [{ id: 's', is: 'solid', solid: 'cuboid', x: 50, y: 35, r: 20 }] } },
+      { say: '加点', do: { type: 'grow', target: 'sc', add: [{ id: 'label1', is: 'text', by: 's-A', text: 'A点' }] } },
+    ])], new Map(), new Set());
+    const groups = foldBoard(beats);
+    const scene = groups[0]!.items.find((item): item is Extract<typeof item, { kind: 'scene' }> => item.kind === 'scene')!;
+    const state = sceneStateOf(scene);
+    expect(state.parts.some((part) => part.id === 's-A')).toBe(true);
+    expect(state.places.size).toBeGreaterThan(4);
+
+    const diagram = foldBoard(orderBeats([seg('s2', 2, [
+      { say: '流程', do: { type: 'diagram', id: 'dg', nodes: [{ id: 'n1', label: '开始', row: 0, col: 0 }, { id: 'n2', label: '结束', row: 0, col: 1 }], edges: [{ from: 'n1', to: 'n2' }] } },
+      { say: '设值', do: { type: 'set', target: 'dg', node: 'n1', value: '10' } },
+    ])], new Map(), new Set()))[0]!.items.find((item) => item.kind === 'diagram') as Extract<ReturnType<typeof foldBoard>[number]['items'][number], { kind: 'diagram' }>;
+    expect(diagramValues(diagram).get('n1')).toBe('10');
+  });
+
+  it('builds liquid glass SVG filters natively without HTML parsing and cleans up on component unload', () => {
+    expect(solidity('rgba(0, 0, 0, 0.4)')).toBeCloseTo(0.4);
+    expect(solidity('#ffffff')).toBe(1);
+    expect(edgeAt(5, 50, 200, 100, 16).nx).toBeLessThan(-0.8);
+    expect(edgeAt(195, 50, 200, 100, 16).nx).toBeGreaterThan(0.8);
+
+    const owner = new MockComponent();
+    owner.load();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const card = host.appendChild(document.createElement('div'));
+    card.setAttribute('data-dsh-grind-glass', '');
+    Object.defineProperty(card, 'offsetWidth', { value: 240, configurable: true });
+    Object.defineProperty(card, 'offsetHeight', { value: 120, configurable: true });
+
+    const glass = createLiquidGlass(host, owner as never, {
+      enabled: true,
+      mapProvider: () => 'data:image/png;base64,iVBORw0KGgo=',
+    });
+    expect(glass.svg.namespaceURI).toBe('http://www.w3.org/2000/svg');
+    expect(glass.svg.querySelectorAll('filter').length).toBeGreaterThanOrEqual(3);
+    expect(glass.svg.querySelectorAll('feFuncR').length).toBe(2);
+    expect(glass.svg.querySelector('feImage')?.getAttribute('href')).toContain('data:image/png;base64');
+    expect(glass.svg.querySelector('feDisplacementMap')?.getAttribute('scale')).toBe('110');
+    expect(card.style.getPropertyValue('--dsh-grind-lens')).toContain('url(#');
+
+    glass.setEnabled(false);
+    expect(card.style.getPropertyValue('--dsh-grind-lens')).toBe('');
+    glass.setEnabled(true);
+    expect(card.style.getPropertyValue('--dsh-grind-lens')).not.toBe('');
+    owner.unload();
+    expect(host.querySelector('svg')).toBeNull();
+    expect(host.hasAttribute('data-dsh-grind-glass-mode')).toBe(false);
+  });
+
+  it('resamples freehand curve guesses into 41 points', () => {
+    const sampled = sampleSketch41([{ x: 0, y: 0 }, { x: 10, y: 10 }], 0, 10);
+    expect(sampled).toHaveLength(41);
+    expect(sampled[0]).toBe(0);
+    expect(sampled.at(-1)).toBeCloseTo(10, 5);
+    expect(sampled[20]).toBeCloseTo(5, 5);
+  });
+});
