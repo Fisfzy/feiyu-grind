@@ -1,0 +1,361 @@
+import { Component as ObsidianComponent } from 'obsidian';
+
+import { localDay } from '../../core/model/course/types';
+import { isDone } from '../../core/model/done';
+import type { RecallView } from '../../core/model/recall';
+import type { Locale } from '../../core/model/schema';
+import type { StudyTopic } from '../../core/model/study';
+import type { DesignKit } from '../design/contracts';
+import { AboutBar } from './aboutBar';
+import { callVoid, make, onClick, runTask } from './dom';
+import { RecallTeaser, recallTeaserVisible, Resume } from './resumeAndRecall';
+import { SampleCard } from './sampleCard';
+import { JustRemoved, Shelf } from './shelf';
+import type { StudyCopy } from './text';
+import { studyText } from './text';
+import { Today } from './today';
+import type { HomeActivitySnapshot, HomeComposerSlot, HomeComposerSlotResult, HomeDataProvider } from './types';
+
+let savedScrollTop = 0;
+
+export interface DshHomeViewOptions {
+  readonly design: DesignKit;
+  readonly provider: HomeDataProvider;
+  readonly composer?: HomeComposerSlot | undefined;
+  readonly locale?: Locale | undefined;
+  readonly version?: string | undefined;
+  readonly now?: (() => Date) | undefined;
+  readonly openable?: ((sessionId: string) => boolean) | undefined;
+}
+
+export class DshHomeView extends ObsidianComponent {
+  readonly el: HTMLElement;
+
+  private readonly doc: Document;
+  private readonly design: DesignKit;
+  private readonly provider: HomeDataProvider;
+  private readonly options: DshHomeViewOptions;
+  private readonly locale: Locale;
+  private readonly copy: StudyCopy;
+  private readonly nowFn: () => Date;
+  private readonly openable: (sessionId: string) => boolean;
+  private readonly bodyEl: HTMLElement;
+  private readonly failedEl: HTMLElement;
+  private readonly sampleAgainBtn: HTMLButtonElement;
+  private readonly creditEl: HTMLElement;
+
+  private readonly aboutBar: AboutBar;
+  private readonly todaySection: Today;
+  private readonly recallSection: RecallTeaser;
+  private readonly shelfSection: Shelf;
+  private readonly sampleCard: SampleCard;
+  private readonly justRemoved: JustRemoved;
+  private resumeSection: Resume | null = null;
+
+  private composerHost: HTMLElement | null = null;
+  private composerHandle: HomeComposerSlotResult | null = null;
+  private composerBusy = false;
+  private draftHasText = false;
+
+  private topics: readonly StudyTopic[] = [];
+  private orderLoaded = false;
+  private failed = false;
+  private activity: HomeActivitySnapshot | null = null;
+  private recall: RecallView | null = null;
+  private disposed = false;
+  private loadAbort: AbortController | null = null;
+  private pending: Promise<void> = Promise.resolve();
+  private planningTimer: number | null = null;
+
+  constructor(parentEl: HTMLElement, options: DshHomeViewOptions) {
+    super();
+    this.options = options;
+    this.doc = parentEl.ownerDocument;
+    this.design = options.design;
+    this.provider = options.provider;
+    this.locale = options.locale ?? 'zh';
+    this.copy = studyText(this.locale);
+    this.nowFn = options.now ?? (() => new Date());
+    this.openable = options.openable ?? (() => true);
+
+    this.el = make(this.doc, 'div', 'dt2-home');
+    this.el.setAttribute('data-dt2-root', 'home');
+    this.bodyEl = make(this.doc, 'div', 'dt2-home-body');
+    this.bodyEl.setAttribute('data-first', 'true');
+    this.el.appendChild(this.bodyEl);
+    parentEl.appendChild(this.el);
+
+    this.aboutBar = this.addChild(new AboutBar({
+      doc: this.doc,
+      design: this.design,
+      provider: this.provider,
+      locale: this.locale,
+      ...(options.version !== undefined ? { version: options.version } : {}),
+      now: this.nowFn(),
+    }));
+
+    this.todaySection = this.addChild(new Today({
+      doc: this.doc,
+      design: this.design,
+      locale: this.locale,
+      now: this.nowFn(),
+      activity: null,
+    }));
+
+    this.failedEl = make(this.doc, 'div', 'dt2-home-failed');
+    this.failedEl.setAttribute('role', 'alert');
+    this.failedEl.appendChild(make(this.doc, 'span', undefined, this.copy.loadFailed));
+    const retryBtn = make(this.doc, 'button', 'dt2-btn', this.copy.retry);
+    retryBtn.type = 'button';
+    onClick(this, retryBtn, () => {
+      void this.refresh();
+    });
+    this.failedEl.appendChild(retryBtn);
+
+    const initialRecall: RecallView = { today: localDay(this.nowFn()), cards: [], coming: [] };
+    this.recallSection = this.addChild(new RecallTeaser({
+      doc: this.doc,
+      design: this.design,
+      provider: this.provider,
+      locale: this.locale,
+      view: initialRecall,
+      openable: this.openable,
+    }));
+
+    this.shelfSection = this.addChild(new Shelf({
+      doc: this.doc,
+      design: this.design,
+      provider: this.provider,
+      locale: this.locale,
+      topics: [],
+      now: this.nowFn,
+      onTopicsChange: (topics) => {
+        if (this.disposed) return;
+        this.topics = topics;
+        this.layout();
+        this.reloadRecallQuietly();
+      },
+      onRemoved: (topic) => {
+        this.justRemoved.show(topic);
+        this.reloadRecallQuietly();
+      },
+      onRestored: (sessionId) => {
+        if (this.justRemoved.activeSessionId === sessionId) this.justRemoved.hide();
+      },
+      onDismissRemoved: () => this.justRemoved.hide(),
+    }));
+
+    this.sampleCard = this.addChild(new SampleCard({
+      doc: this.doc,
+      design: this.design,
+      locale: this.locale,
+      quiet: true,
+      onOpenSample: () => callVoid(() => this.provider.openSample?.()),
+    }));
+
+    this.sampleAgainBtn = make(this.doc, 'button', 'dt2-btn dt2-btn-quiet dt2-home-sample');
+    this.sampleAgainBtn.type = 'button';
+    this.sampleAgainBtn.dataset.dt2Action = 'sample';
+    this.sampleAgainBtn.append(this.design.createIcon(this.doc, 'play', 16), this.doc.createTextNode(this.copy.sampleAgain));
+    onClick(this, this.sampleAgainBtn, () => {
+      callVoid(() => this.provider.openSample?.());
+    });
+
+    this.creditEl = make(this.doc, 'p', 'dt2-home-credit', this.copy.artCredit);
+
+    this.justRemoved = this.addChild(new JustRemoved({
+      doc: this.doc,
+      design: this.design,
+      locale: this.locale,
+      provider: this.provider,
+      host: this.el,
+      onRestored: (sessionId) => {
+        this.topics = this.topics.map((t) => {
+          if (t.sessionId !== sessionId) return t;
+          const copy = { ...t };
+          Reflect.deleteProperty(copy, 'deletedAt');
+          return copy;
+        });
+        this.shelfSection.setTopics(this.currentAll());
+        this.layout();
+      },
+    }));
+
+    this.layout();
+    this.register(() => {
+      this.disposed = true;
+      this.loadAbort?.abort();
+      savedScrollTop = this.el.scrollTop;
+      this.clearPlanningTimer();
+      this.composerHandle?.dispose?.();
+    });
+  }
+
+  override onload(): void {
+    super.onload();
+    const stopBackdrop = this.design.applyBackdrop(this.el);
+    this.register(stopBackdrop);
+    this.el.scrollTop = savedScrollTop;
+    void this.refresh();
+  }
+
+  override onunload(): void {
+    this.el.remove();
+    super.onunload();
+  }
+
+  refresh(): Promise<void> {
+    const run = this.doRefresh().catch(() => undefined);
+    this.pending = run;
+    return run;
+  }
+
+  whenIdle(): Promise<void> {
+    return this.pending;
+  }
+
+  private currentAll(): readonly StudyTopic[] {
+    return this.topics.filter((topic) => this.openable(topic.sessionId));
+  }
+
+  private async doRefresh(): Promise<void> {
+    if (this.disposed) return;
+    this.loadAbort?.abort();
+    const controller = new AbortController();
+    this.loadAbort = controller;
+    const { signal } = controller;
+    const provider = this.provider;
+
+    const [topicsResult, activityResult, recallResult] = await Promise.allSettled([
+      Promise.resolve().then(() => provider.listTopics(signal)),
+      Promise.resolve().then(() => provider.loadActivity(signal)),
+      Promise.resolve().then(() => provider.loadRecall(signal)),
+    ]);
+    if (this.disposed || signal.aborted || this.loadAbort !== controller) return;
+
+    if (topicsResult.status === 'fulfilled') {
+      this.topics = [...topicsResult.value];
+      this.orderLoaded = true;
+      this.failed = false;
+    } else {
+      this.failed = true;
+    }
+    if (activityResult.status === 'fulfilled') this.activity = activityResult.value;
+    if (recallResult.status === 'fulfilled') this.recall = recallResult.value;
+
+    const top = this.el.scrollTop;
+    const composerExisted = this.composerHost !== null;
+    this.aboutBar.refresh();
+    this.todaySection.setActivity(this.activity);
+    this.shelfSection.setTopics(this.currentAll());
+    this.layout();
+    if (composerExisted) this.composerHandle?.refresh?.();
+    this.el.scrollTop = top;
+  }
+
+  private reloadRecallQuietly(): void {
+    const provider = this.provider;
+    runTask(
+      () => provider.loadRecall(this.loadAbort?.signal ?? new AbortController().signal),
+      (view) => {
+        if (this.disposed || !view) return;
+        this.recall = view;
+        this.layout();
+      },
+    );
+  }
+
+  private ensureComposer(first: boolean): void {
+    if (this.composerHost) return;
+    const host = make(this.doc, 'section', 'dt2-home-new');
+    this.composerHost = host;
+    const child = this.addChild(new ObsidianComponent());
+    if (this.options.composer) {
+      this.composerHandle = this.options.composer(host, {
+        first,
+        onBusyChange: (busy) => {
+          this.composerBusy = busy;
+          this.layout();
+        },
+        onDraftChange: (hasText) => {
+          this.draftHasText = hasText;
+          this.layout();
+        },
+        component: child,
+      });
+    } else {
+      host.appendChild(make(this.doc, 'h2', 'dt2-home-h', this.copy.newHeading));
+    }
+  }
+
+  private layout(): void {
+    const all = this.currentAll();
+    const known = all.filter(({ deletedAt }) => !deletedAt);
+    const out = known.filter(({ away }) => !away);
+    const latest = out.find((topic) => !isDone(topic)) ?? out[0];
+    const first = known.length === 0;
+
+    this.bodyEl.setAttribute('data-first', String(first));
+    const nodes: HTMLElement[] = [this.aboutBar.el];
+    const openDialog = this.aboutBar.openDialogElement;
+    if (openDialog) nodes.push(openDialog);
+    nodes.push(this.todaySection.el);
+    if (this.failed) nodes.push(this.failedEl);
+
+    if (latest) {
+      const quiet = this.composerBusy || this.draftHasText;
+      if (!this.resumeSection) {
+        this.resumeSection = this.addChild(new Resume({
+          doc: this.doc,
+          design: this.design,
+          provider: this.provider,
+          locale: this.locale,
+          topic: latest,
+          quiet,
+          now: this.nowFn(),
+        }));
+      } else {
+        this.resumeSection.update(latest, quiet);
+      }
+      nodes.push(this.resumeSection.el);
+    }
+
+    if (this.recall && recallTeaserVisible(this.recall, this.openable)) {
+      this.recallSection.setView(this.recall, this.openable);
+      nodes.push(this.recallSection.el);
+    }
+
+    if (this.orderLoaded || this.failed) {
+      this.ensureComposer(first);
+      if (this.composerHost) nodes.push(this.composerHost);
+      if (first) nodes.push(this.sampleCard.el);
+    }
+
+    const shouldShelf = known.length > 1 || known.some(({ course, away }) => away || !course) || all.length > known.length;
+    if (shouldShelf) nodes.push(this.shelfSection.el);
+    if (latest) nodes.push(this.sampleAgainBtn);
+    nodes.push(this.creditEl);
+    this.bodyEl.replaceChildren(...nodes);
+
+    const planning = out.some(({ course }) => course?.phase === 'planning');
+    if (planning && this.planningTimer === null && !this.disposed) {
+      this.planningTimer = window.setInterval(() => {
+        void this.refresh();
+      }, 4000);
+      this.registerInterval(this.planningTimer);
+    } else if (!planning) {
+      this.clearPlanningTimer();
+    }
+  }
+
+  private clearPlanningTimer(): void {
+    if (this.planningTimer !== null) {
+      window.clearInterval(this.planningTimer);
+      this.planningTimer = null;
+    }
+  }
+}
+
+export function createDshHomeView(parentEl: HTMLElement, options: DshHomeViewOptions): DshHomeView {
+  return new DshHomeView(parentEl, options);
+}

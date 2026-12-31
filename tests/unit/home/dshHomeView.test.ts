@@ -1,0 +1,214 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { DshHomeView } from '../../../src/views/home/DshHomeView';
+import type { HomeComposerSlot, HomeComposerSlotOptions } from '../../../src/views/home/types';
+import { fixedNow, flushMicrotasks, makeCourse, makeFakeDesign, makeFakeProvider, makeTopic, recallView } from './helpers';
+
+afterEach(() => {
+  vi.useRealTimers();
+  document.body.replaceChildren();
+});
+
+function markerOf(el: Element): string | undefined {
+  const names = [
+    'dt2-about-open',
+    'dt2-today',
+    'dt2-home-failed',
+    'dt2-resume',
+    'dt2-recall',
+    'dt2-home-new',
+    'dt2-shelf',
+    'dt2-sample',
+    'dt2-home-sample',
+    'dt2-home-credit',
+  ];
+  return names.find((name) => el.classList.contains(name));
+}
+
+function mountHome(provider = makeFakeProvider(), composer?: HomeComposerSlot) {
+  const design = makeFakeDesign();
+  const view = new DshHomeView(document.body, {
+    design: design.kit,
+    provider: provider.provider,
+    locale: 'zh',
+    version: '0.1.0',
+    now: () => fixedNow(),
+    ...(composer ? { composer } : {}),
+  });
+  view.load();
+  return { view, provider, design };
+}
+
+describe('DshHomeView container orchestration', () => {
+  it('orders home sections exactly like reference and keeps slot mounted once', async () => {
+    const topics = [
+      makeTopic('t1', { title: '正在学的课', course: makeCourse({ phase: 'learning' }) }),
+      makeTopic('t2', { title: '另一门课', course: makeCourse({ phase: 'finished' }) }),
+    ];
+    const fake = makeFakeProvider({ topics, recall: recallView(2) });
+    const refreshSlot = vi.fn();
+    const disposeSlot = vi.fn();
+    const slotCalls: HomeComposerSlotOptions[] = [];
+    const slot: HomeComposerSlot = vi.fn((host, options) => {
+      slotCalls.push(options);
+      const form = host.ownerDocument.createElement('form');
+      form.className = 'dt2-composer';
+      form.dataset.dummy = 'slot';
+      host.appendChild(form);
+      return { refresh: refreshSlot, dispose: disposeSlot };
+    });
+
+    const { view, design } = mountHome(fake, slot);
+    await view.whenIdle();
+
+    const body = view.el.querySelector('.dt2-home-body');
+    expect(view.el.getAttribute('data-dt2-root')).toBe('home');
+    expect(body?.getAttribute('data-first')).toBe('false');
+    expect(Array.from(body?.children ?? []).map(markerOf)).toEqual([
+      'dt2-about-open',
+      'dt2-today',
+      'dt2-resume',
+      'dt2-recall',
+      'dt2-home-new',
+      'dt2-shelf',
+      'dt2-home-sample',
+      'dt2-home-credit',
+    ]);
+    expect(slot).toHaveBeenCalledTimes(1);
+    expect(slotCalls[0]?.first).toBe(false);
+    expect(slotCalls[0]?.component).toBeTruthy();
+
+    const form = body?.querySelector('form.dt2-composer');
+    await view.refresh();
+    expect(slot).toHaveBeenCalledTimes(1);
+    expect(body?.querySelector('form.dt2-composer')).toBe(form);
+
+    const resumeBtn = body?.querySelector('.dt2-resume [data-dt2-action="resume"]');
+    expect(resumeBtn?.className).toBe('dt2-btn dt2-btn-accent');
+    slotCalls[0]?.onDraftChange(true);
+    expect(resumeBtn?.className).toBe('dt2-btn');
+    slotCalls[0]?.onDraftChange(false);
+    expect(resumeBtn?.className).toBe('dt2-btn dt2-btn-accent');
+    slotCalls[0]?.onBusyChange(true);
+    expect(resumeBtn?.className).toBe('dt2-btn');
+    slotCalls[0]?.onBusyChange(false);
+    expect(resumeBtn?.className).toBe('dt2-btn dt2-btn-accent');
+
+    view.el.scrollTop = 180;
+    await view.refresh();
+    expect(view.el.scrollTop).toBe(180);
+    expect(view.el.getAttribute('data-backdrop-probed')).toBe('1');
+
+    view.unload();
+    expect(view.el.isConnected).toBe(false);
+    expect(disposeSlot).toHaveBeenCalledTimes(1);
+    expect(design.backdropCleanups()).toBe(1);
+  });
+
+  it('shows first-time layout with SampleCard below Composer slot and hides Shelf and Resume', async () => {
+    const fake = makeFakeProvider({ topics: [] });
+    let sawFirst: boolean | undefined;
+    const slot: HomeComposerSlot = (host, options) => {
+      sawFirst = options.first;
+      host.appendChild(host.ownerDocument.createElement('textarea'));
+      return {};
+    };
+    const { view } = mountHome(fake, slot);
+    await view.whenIdle();
+
+    const body = view.el.querySelector('.dt2-home-body');
+    expect(body?.getAttribute('data-first')).toBe('true');
+    expect(sawFirst).toBe(true);
+    expect(Array.from(body?.children ?? []).map(markerOf)).toEqual([
+      'dt2-about-open',
+      'dt2-today',
+      'dt2-home-new',
+      'dt2-sample',
+      'dt2-home-credit',
+    ]);
+    view.unload();
+  });
+
+  it('shows failure bar with retry and mounts Composer after failure too', async () => {
+    const fake = makeFakeProvider({ topics: [makeTopic('only', { title: '唯一一门课' })] });
+    fake.spies.listTopics.mockRejectedValueOnce(new Error('network down'));
+    const slot = vi.fn<HomeComposerSlot>(() => ({}));
+    const { view } = mountHome(fake, slot);
+    await view.whenIdle();
+
+    const failedBar = view.el.querySelector('.dt2-home-failed');
+    expect(failedBar?.getAttribute('role')).toBe('alert');
+    expect(failedBar?.textContent).toContain('学过的主题读不出来');
+    expect(view.el.querySelector('.dt2-home-new')).not.toBeNull();
+
+    failedBar?.querySelector<HTMLButtonElement>('button')?.click();
+    await view.whenIdle();
+    await flushMicrotasks();
+    expect(view.el.querySelector('.dt2-home-failed')).toBeNull();
+    expect(slot).toHaveBeenCalledTimes(1);
+    view.unload();
+  });
+
+  it('wires topic removal to bottom JustRemoved bar and Undo restores via provider', async () => {
+    const fake = makeFakeProvider({
+      topics: [
+        makeTopic('k1', { title: '保留的课程' }),
+        makeTopic('k2', { title: '待删的课程' }),
+      ],
+    });
+    const { view } = mountHome(fake);
+    await view.whenIdle();
+
+    view.el.querySelector<HTMLButtonElement>('[data-dt2-topic="k2"]')?.closest('li')?.querySelector<HTMLButtonElement>('.dt2-row-menu > button')?.click();
+    view.el.querySelector<HTMLButtonElement>('[data-dt2-do="trash"]')?.click();
+    view.el.querySelector<HTMLButtonElement>('[data-dt2-remove-ask="bin"] [data-dt2-action="remove-yes"]')?.click();
+    await flushMicrotasks();
+
+    const undoBar = view.el.querySelector<HTMLElement>(':scope > .dt2-removed');
+    expect(undoBar).not.toBeNull();
+    expect(undoBar?.parentElement).toBe(view.el);
+    expect(undoBar?.textContent).toContain('删掉了「待删的课程」');
+    expect(view.el.querySelector('[data-dt2-topic="k2"]')).toBeNull();
+
+    undoBar?.querySelector<HTMLButtonElement>('[data-dt2-action="undo-remove"]')?.click();
+    expect(fake.spies.restoreTopic).toHaveBeenCalledWith('k2');
+    expect(view.el.querySelector('.dt2-removed')).toBeNull();
+    view.unload();
+  });
+
+  it('auto-dismisses the JustRemoved bar after 8 seconds on a real Component timer', async () => {
+    vi.useFakeTimers();
+    const fake = makeFakeProvider({
+      topics: [
+        makeTopic('k1', { title: '保留的课程' }),
+        makeTopic('k2', { title: '待删的课程' }),
+      ],
+    });
+    const { view } = mountHome(fake);
+    await view.whenIdle();
+
+    view.el.querySelector<HTMLButtonElement>('[data-dt2-topic="k2"]')?.closest('li')?.querySelector<HTMLButtonElement>('.dt2-row-menu > button')?.click();
+    view.el.querySelector<HTMLButtonElement>('[data-dt2-do="trash"]')?.click();
+    view.el.querySelector<HTMLButtonElement>('[data-dt2-remove-ask="bin"] [data-dt2-action="remove-yes"]')?.click();
+    await flushMicrotasks();
+    expect(view.el.querySelector('.dt2-removed')).not.toBeNull();
+
+    const timers = vi.getTimerCount();
+    expect(timers).toBeGreaterThan(0);
+    vi.advanceTimersByTime(8_000);
+    expect(view.el.querySelector('.dt2-removed')).toBeNull();
+    view.unload();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('cleans listeners so clicks after unload do nothing', async () => {
+    const fake = makeFakeProvider({ topics: [] });
+    const { view } = mountHome(fake);
+    await view.whenIdle();
+    const modelBtn = view.el.querySelector<HTMLButtonElement>('[data-dt2-action="model"]');
+    view.unload();
+    modelBtn?.click();
+    expect(fake.spies.openModelPicker).not.toHaveBeenCalled();
+    expect(document.body.childElementCount).toBe(0);
+  });
+});
