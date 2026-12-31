@@ -1,0 +1,57 @@
+// @ts-nocheck
+// Native port of dsh-grind src/client/lecture/labs/distributed.tsx.
+/* eslint-disable @typescript-eslint/no-unused-vars -- Precompiled typed SVG scene port from dsh-grind; behavior and labels preserved. */
+import {capFilm,clockFilm,partitionTrace,stamps} from "../../../core/model/lecture/labs/distributed.js";
+import type {ComponentType} from "../../runtime/index.js";
+import { Fragment as _Fragment, jsx as _jsx, jsxs as _jsxs } from "../../runtime/jsx-runtime.js";
+import {Election,Votes} from "./c94-consensus.js";
+import {Ring} from "./c94-ring.js";
+import {amber,Arrow,blue,faint,Guide,ink,muted,paper,type SceneProps,spot,Tag,teal,warm} from "./paper.js";
+import {space} from "./plot-paper.js";
+import {Label,Options,Tap} from "./step-paper.js";
+function Clocks({ p, t, compact, zh }: SceneProps) {
+    const { w, h } = space(compact), rows = stamps(p), { i } = clockFilm.at(p, t);
+    const send = rows[2]!, test = rows[3]!, to = rows.findIndex(e => e.received);
+    const X = (k: number) => w * (.14 + .24 * k), x = w / 2, start = compact ? 55 : 43, end = compact ? 151 : 108;
+    const target = X(to - 1), sent = i >= 2, received = i >= to, progress = Math.min(1, Math.max(0, (t - 2) / (to - 2)));
+    const at = (zh ? '回到事件 ' : 'Go to '), result = !!test.v[0];
+    const offset = (zh ? 'B 表差 ' : 'B offset ') + (p.offset! > 0 ? '+' : '') + p.offset + ' s';
+    const order = result ? (zh ? 'A1 → B3\u3000先发后收' : 'A1 → B3   send before receipt') : (zh ? 'A1 ∥ B3\u3000并发' : 'A1 ∥ B3   concurrent');
+    return _jsxs("g", { children: [_jsx(Guide, { "x": 13, "y": start, "u": w - 13, "v": start, "color": faint, "dash": false }), _jsx(Label, { "x": w * .2, "y": 24, "width": w * .38, "text": sent ? 'A1 · ' + (zh ? '逻辑时间 L' : 'Lamport L') + send.logical : 'A1', "tone": sent ? blue : muted, "id": "A1", "strong": true }), sent && _jsxs("g", { children: [_jsx(Label, { "x": x, "y": 24, "width": w * .22, "text": '(' + send.v.join(', ') + ')', "id": "vec2", "tone": blue, "strong": true }), _jsx(Label, { "x": w * .8, "y": 24, "width": w * .36, "text": send.local + ' s', "id": "wall2" }), _jsx(Arrow, { "x1": x, "y1": start + 8, "x2": target, "y2": end - 12, "color": blue, "dashed": !received, "width": 2.6 }), !received && _jsx("circle", { "cx": x + (target - x) * progress, "cy": start + 8 + (end - start - 20) * progress, "r": 5.5, "fill": blue, "stroke": paper, "strokeWidth": 1.6 })] }), _jsx("circle", { "cx": x, "cy": start, "r": 7, "fill": sent ? blue : paper, "stroke": sent ? blue : muted, "strokeWidth": 2 }), _jsx(Tap, { "x": x, "y": start - 13, "w": w * .54, "h": 45, "control": "time", "value": 2, "label": at + 'A1' }), _jsx(Label, { "x": w * .24, "y": (start + end) / 2 + 5, "width": w * .46, "size": 17, "text": offset, "tone": muted, "id": "offset" }), _jsx(Arrow, { "x1": 12, "x2": w - 9, "y1": end, "y2": end, "color": muted, "width": 1.8 }), rows.map((e, j) => {
+                if (j === 2)
+                    return null;
+                const u = X(j > 2 ? j - 1 : j), on = i >= j, c = !on ? muted : j === 3 ? teal : e.received ? blue : ink;
+                const k = e.node + (on ? ' · L' + e.logical : '');
+                return _jsxs("g", { "key": e.node, children: [j === 3 && i >= 3 && _jsx("rect", { "x": u - w * .104, "y": end + 14, "width": w * .208, "height": compact ? 79 : 67, "rx": 8, "fill": teal, "fillOpacity": .085 }), i === j && _jsx("circle", { "cx": u, "cy": end, "r": 12, "fill": paper, "stroke": c, "strokeWidth": 1.7 }), _jsx("circle", { "cx": u, "cy": end, "r": 6, "stroke": c, "strokeWidth": 2, "fill": on ? c : paper }), _jsx(Label, { "x": u, "y": end + (compact ? 34 : 29), "width": w * .22, "text": k, "id": e.node, "strong": j === 3 || i === j, "tone": c, "size": 17 }), on && _jsxs("g", { children: [_jsxs(Tag, { "x": u, "y": end + (compact ? 61 : 52), "size": 19, "word": e.node + ' (' + e.v.join(', ') + ')', "id": 'vec' + j, "color": c, "strong": j === 3 || e.received, children: ["(", e.v.join(', '), ")"] }), _jsx(Label, { "x": u, "y": end + (compact ? 85 : 74), "width": w * .22, "text": e.local + ' s', "id": 'wall' + j, "size": 16, "tone": muted })] }), _jsx(Tap, { "x": u, "y": end + 30, "w": w * .218, "h": 83, "control": "time", "value": j, "label": at + e.node })] });
+            }), i >= 3 ? _jsxs("g", { children: [[0, 1].map(j => {
+                        const a = send.v[j]!, b = test.v[j]!, sign = a === b ? '=' : a > b ? '>' : '<', u = w * (.25 + .5 * j);
+                        return _jsxs("g", { "key": j, children: [_jsx(Label, { "x": u, "y": h - (compact ? 105 : 94), "width": w * .485, "size": 18, "strong": true, "tone": a > b ? warm : teal, "id": 'compare' + j, "text": (zh ? '分量 ' : 'Slot ') + 'AB'[j] + '\u3000' + a + ' ' + sign + ' ' + b }), _jsx(Guide, { "x": u - 32, "u": u + 32, "y": h - (compact ? 96 : 86), "v": h - (compact ? 96 : 86), "color": a > b ? warm : teal, "dash": false, "width": 2 })] });
+                    }), _jsx(Label, { "x": x, "y": h - 56, "width": w - 20, "text": order, "strong": true, "tone": result ? teal : blue, "id": "order" })] }) : _jsxs("g", { children: [_jsx(Label, { "x": x, "y": h - 98, "width": w - 20, "size": 18, "text": zh ? 'L 表示逻辑时间，向量按 (A, B) 读' : 'L is Lamport time. Read vectors as (A, B).' }), _jsx(Label, { "x": x, "y": h - 58, "width": w - 20, "text": sent ? (zh ? '消息发出，B 还没收到' : 'Sent · B has yet to receive it') :
+                            (zh ? 'B 只增加自己的分量' : 'Only the B component increases'), "tone": blue, "strong": true })] }), _jsx(Options, { "x": 0, "y": h - 17, "w": w, "items": zh ? ['B3 收到', 'B4 收到'] : ['Receive at B3', 'Receive at B4'], "control": "delay", "selected": p.delay!, "at": i === 3 ? 'keep' : 'end' })] });
+}
+// Keep the answer at the instant the read completed, even while B catches up.
+function Replication({ p, t, compact, zh }: SceneProps) {
+    const { w, h } = space(compact), steps = partitionTrace(p), { now: a } = capFilm.at(p, t);
+    const cut = !!p.cut, pending = cut && !!p.wait, first = steps.findIndex(r => r.read !== null);
+    const dx = w * .179, X = (k: number) => w * .193 + k * dx, y = compact ? [104, 193, 280] : [80, 147, 215];
+    const names = zh ? ['初始', cut ? '断开' : '连通', '写成功', '读 B', cut ? '恢复' : '结束'] :
+        ['Start', cut ? 'Cut' : 'Up', 'Saved', 'Read B', cut ? 'Heal' : 'End'];
+    const reply = a.i < 2 ? (zh ? '点连线，切换网络状态' : 'Tap the link to change connectivity') : a.i === 2 ?
+        (a.connected ? (zh ? '写已确认，两边相同' : 'Write acknowledged · both copies agree') : (zh ? '写已确认，B 还没同步' : 'Write acknowledged · B still lags')) : a.read === null ? (zh ? '等待核实，读者还没收到值' : 'Waiting for A · no reply yet') :
+        a.read === 0 ? (zh ? a.connected ? 'B 追平了，旧答复不变' : '写已成功，读者却收到旧值' : a.connected ? 'B caught up. The old reply stands.' : 'The read returned stale data.') :
+            pending ? (zh ? '连通后才发出答复' : 'The read finishes only after reconnection') : (zh ? '读之前就已复制' : 'B caught up before the read');
+    return _jsxs("g", { children: [_jsx(Label, { "x": w / 2, "y": compact ? 25 : 20, "width": w - 14, "size": 17, "tone": muted, "text": zh ? '在 A 写入 ' + p.newValue + '\u3000→\u3000收到确认\u3000→\u3000在 B 读' : 'Write ' + p.newValue + ' at A\u3000→\u3000ACK\u3000→\u3000Read at B' }), _jsx("rect", { "x": X(a.i) - dx * .46, "y": compact ? 43 : 29, "width": dx * .92, "height": y[2]! - (compact ? 19 : 7), "rx": 7, "fill": blue, "fillOpacity": .065 }), names.map((name, j) => _jsxs("g", { "key": j, children: [_jsx(Label, { "x": X(j), "y": compact ? 64 : 49, "width": dx - 3, "size": 16, "text": name, "tone": j === a.i ? blue : muted, "strong": j === a.i }), _jsx(Tap, { "x": X(j), "y": compact ? 57 : 42, "h": 33, "w": dx, "control": "time", "value": j, "label": (zh ? '查看 ' : 'Show ') + name })] })), y.map((v, k) => _jsxs("g", { "key": k, children: [_jsx(Label, { "x": w * (k === 2 && !zh ? .087 : .059), "y": v + 6, "width": w * (k === 2 && !zh ? .157 : .111), "size": 17, "strong": true, "text": k === 2 ? zh ? '读者' : 'Reader' : 'AB'[k]!, "tone": [blue, teal, ink][k]! }), k !== 2 && _jsx(Guide, { "x": X(0), "u": X(4), "y": v, "v": v, "color": faint, "dash": false })] })), a.i >= 3 && _jsx(Guide, { "x": zh ? X(0) - dx * .36 : X(0), "u": X(3) - dx * .48, "y": y[2]!, "v": y[2]!, "color": faint }), steps.map((s, j) => {
+                const active = j <= a.i, x = X(j), link = (y[0]! + y[1]!) / 2, copy = j === (cut ? 4 : 2), reader = j === first;
+                const blocked = j === 1 || cut && (j === 2 || j === 3);
+                const edge = s.connected ? teal : warm;
+                return _jsxs("g", { "key": j, children: [blocked && (active || j === 1) && _jsxs("g", { ...spot(j === 1 ? 'link' : 'link' + j, names[1]!), children: [_jsx(Guide, { "x": x, "u": x, "y": y[0]! + 17, "v": y[1]! - 17, "color": s.connected ? teal : muted, "dash": !s.connected }), !s.connected && _jsx("path", { "d": 'M' + (x - 7) + ' ' + (link - 7) + 'l14 14m0 -14l-14 14', "stroke": edge, "strokeWidth": 3 })] }), active && copy && _jsx(Arrow, { "x1": x, "x2": x, "y1": y[0]! + 17, "y2": y[1]! - 17, "color": teal }), active && [s.a, s.b].map((n, k) => {
+                            const hot = k === 0 ? j === 2 : copy, cy = y[k]!, tone = k ? teal : blue;
+                            return _jsxs("g", { "key": k, children: [_jsx("rect", { "x": x - dx * .43, "y": cy - 16, "width": dx * .86, "height": 32, "rx": 6, "fill": paper, "stroke": hot ? tone : faint, "strokeWidth": hot ? 2.4 : 1.4 }), _jsx(Label, { "x": x, "y": cy + 6, "width": dx * .8, "text": String(n), "tone": hot ? tone : ink, "strong": hot, "size": 19, "id": j === a.i ? 'replica' + k : 'AB'[k] + String(j) })] });
+                        }), active && reader && _jsxs("g", { children: [_jsx(Arrow, { "x1": x, "y1": y[1]! + 17, "x2": x, "y2": y[2]! - 19, "color": s.read === 0 ? warm : teal }), _jsx("rect", { "x": x - dx * .45, "y": y[2]! - 17, "width": dx * .9, "height": 34, "fill": amber, "rx": 6 }), _jsx(Label, { "x": x, "y": y[2]! + 7, "width": dx * .82, "size": 21, "strong": true, "text": String(s.read), "id": "reply", "tone": s.read === 0 ? warm : teal })] }), active && pending && j === 3 && _jsxs("g", { children: [_jsx(Guide, { "x": x, "u": x, "y": y[1]! + 18, "v": y[2]! - 18, "color": muted }), _jsx(Tag, { "x": x, "y": y[2]! + 5, "color": warm, "id": "pending", "word": zh ? '等待' : 'Pending', children: "\u2026" }), a.i === 4 && _jsx(Arrow, { "x1": x + 13, "y1": y[2]!, "x2": X(4) - dx * .45 - 3, "y2": y[2]!, "color": teal, "dashed": true, "width": 2 })] })] });
+            }), _jsx(Tap, { "x": (X(1) + X(4)) / 2, "y": (y[0]! + y[1]!) / 2, "w": dx * 4, "h": compact ? 47 : 34, "control": "cut", "value": cut ? 0 : 1, "at": a.i === 3 ? 'keep' : 'end', "label": zh ? '切换两地连线' : 'Toggle link' }), _jsx(Label, { "x": w / 2, "y": h - 55, "width": w - 18, "text": reply, "id": "readState", "tone": a.read === 0 ? warm : blue, "strong": true, "size": 18 }), _jsx(Options, { "x": 0, "y": h - 17, "w": w, "control": "wait", "selected": p.wait!, "at": a.i === 3 ? 'keep' : 'end', "items": zh ? ['B 直接读', '先问 A'] : ['Read at B', 'Confirm with A'] })] });
+}
+export const views: Record<string, ComponentType<SceneProps>> = {
+    causalclock: Clocks, capnet: Replication, raft: Election, bft: Votes, hashring: Ring,
+};
+
+/* eslint-enable @typescript-eslint/no-unused-vars -- End of generated scene lint override. */

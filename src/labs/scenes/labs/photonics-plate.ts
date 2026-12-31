@@ -1,0 +1,39 @@
+// @ts-nocheck
+// Native port of dsh-grind src/client/lecture/labs/photonics-plate.tsx.
+/* eslint-disable @typescript-eslint/no-unused-vars -- Precompiled typed SVG scene port from dsh-grind; behavior and labels preserved. */
+import {aperture,exposure,plate} from "../../../core/model/lecture/labs/photonics-plate.js";
+import {digits} from "../../../core/model/lecture/physics/controls.js";
+import type {ComponentType} from "../../runtime/index.js";
+import { Fragment as _Fragment, jsx as _jsx, jsxs as _jsxs } from "../../runtime/jsx-runtime.js";
+import {blue,Drag,faint,Guide,ink,muted,paper,Pin,poly,type SceneProps,seq,spot,Tag,teal,warm} from "./paper.js";
+import {space} from "./plot-paper.js";
+import {Label,Options} from "./step-paper.js";
+function Hologram({ p, t, zh, compact, counterpart }: SceneProps) {
+    const { w, h } = space(compact), a = plate(p, t), x = 25, y = h * .188, step = (w - 2 * x) / 128, edge = x + a.count * step, X = (q: number) => x + (w - 2 * x) * (q - 18) / 28;
+    const line = h * .75, A = h * .29, profile = p.kind ? [] : seq(225).map(j => aperture(a.count, 18 + j / 8));
+    const other = counterpart && !counterpart.kind ? plate(counterpart, t) : a;
+    const second = profile.length && other.count !== a.count ? seq(225).map(j => aperture(other.count, 18 + j / 8)) : [];
+    const max = Math.max(1, ...profile, ...second), Y = (v: number) => line - A * v / max;
+    const R = Math.min(w * .185, h * .225), c = w * .262, z = h * .446, dx = w * .68;
+    const u = c - R * Math.cos(a.theta), v = z + R * Math.sin(a.theta), r = h * .118, gradient = Math.tan(a.beta);
+    // 横轴的总长度随发射角调，最多显示前 4 次反射，纵轴始终按芯半径计。
+    const width = gradient ? Math.min(8 / gradient, 240) : 30, limit = width * t / 6;
+    const ray = [[c, z]], first = gradient ? 1 / gradient : Infinity;
+    for (let j = 1; j * first < limit; j += 2) {
+        ray.push([c + dx * j * first / width, z - (j % 4 === 1 ? r : -r)]);
+        if (!a.guided)
+            break;
+    }
+    if (!a.guided && limit > first) {
+        const dist = Math.min(limit - first, .72 / (Math.tan(a.out) || 1e-14));
+        ray.push([c + dx * (first + dist) / width, z - r * (1 + dist * Math.tan(a.out))]);
+    }
+    else {
+        const j = limit * gradient;
+        ray.push([c + dx * t / 6, z - r * (1 - Math.abs((j + 1) % 4 - 2))]);
+    }
+    return _jsxs("g", { children: [_jsx(Options, { "x": 6, "y": 25, "w": w - 12, "selected": p.kind!, "items": zh ? ['全息片', '阶跃光纤'] : ['Hologram', 'Step-index fiber'], "control": "kind" }), p.kind ? _jsxs("g", { children: [_jsx("path", { "d": `M${c} ${z}h${-R} A${R} ${R} 0 0 0 ${c - R * Math.cos(a.angle * Math.PI / 180)} ${z + R * Math.sin(a.angle * Math.PI / 180)}Z`, "fill": teal, "opacity": ".24", ...spot('accept', digits(a.angle, 5) + '°') }), _jsx(Guide, { "x": c, "y": z, "u": c - R * Math.cos(a.angle * Math.PI / 180), "v": z + R * Math.sin(a.angle * Math.PI / 180), "color": teal }), _jsx("rect", { "x": c, "width": dx, "y": z - r * 1.72, "height": r * 3.44, "fill": faint, "opacity": ".56" }), _jsx("rect", { "x": c, "width": dx, "y": z - r, "height": 2 * r, "fill": blue, "fillOpacity": ".12", "stroke": blue, "strokeWidth": 1.8 }), _jsx(Guide, { "x": 19, "y": z, "u": c + dx, "v": z }), _jsx("path", { "d": `M${c - R} ${z}a${R} ${R} 0 0 0 ${R} ${R}`, "fill": "none", "stroke": muted, "strokeDasharray": "4 5" }), _jsx(Guide, { "x": u, "y": v, "u": c, "v": z, "color": warm, "width": 3, "dash": false }), _jsx("polyline", { "points": ray.map(pair => pair.join(',')).join(' '), "stroke": warm, "strokeWidth": 3.4, "fill": "none", ...spot('path', (zh ? '折射角 ' : 'Core ray ') + digits(a.beta * 180 / Math.PI, 5) + '°') }), _jsx(Pin, { "x": u, "y": v, "r": 8, "color": warm, "id": "launch", "word": p.launch + '°' }), _jsx(Drag, { "cx": u, "cy": v, "value": (i, j) => Math.atan2(Math.max(0, j - z), Math.max(0, c - i)) * 180 / Math.PI, "control": "launch", "at": "end" }), _jsx(Label, { "x": w * .5, "y": h * .208, "width": w * .92, "size": 16, "tone": teal, "text": (zh ? '接收半角 ' : 'Acceptance half-angle ') + digits(a.angle, 5) + '°' }), _jsx(Tag, { "x": c + dx * .5, "y": z - r * 1.22, "size": 16, "color": muted, children: (zh ? '包层 ' : 'Cladding ') + p.clad }), _jsx(Tag, { "x": c + dx * .5, "y": z + r * 1.55, "size": 16, "color": blue, children: (zh ? '芯 ' : 'Core ') + p.core }), _jsx(Label, { "x": w / 2, "y": h * .791, "width": w - 13, "text": (zh ? '入射 ' : 'Launch ') + digits(p.launch!, 4) + '°\u3000·\u3000' + (zh ? '轴长 ' : 'Axial span ') + digits(width, 4) + ' R' }), _jsx(Label, { "x": w / 2, "y": h - 19, "width": w - 12, "text": a.grazing ? zh ? '临界 · 沿界面' : 'Critical · grazing' : a.guided ? zh ? '在接收角内 · 全反射条件成立' : 'Within cone · total reflection' : zh ? '不满足全反射条件' : 'Total reflection condition fails', "tone": a.guided ? teal : warm })] }) : _jsxs("g", { children: [_jsxs("g", { ...spot('plate', (zh ? '保留格数 ' : 'Kept ') + a.count + ' / 128'), children: [seq(128).map(i => _jsx("rect", { "key": i, "x": x + i * step, "y": y, "width": step + .1, "height": h * .104, "fill": ink, "opacity": exposure(i) / 4 })), _jsx("rect", { "x": edge, "y": y, "width": Math.max(0, w - x - edge), "height": h * .104, "fill": paper, "opacity": ".92" }), _jsx(Guide, { "x": edge, "y": y - 8, "u": edge, "v": y + h * .12, "color": warm, "width": 3, "dash": false }), _jsx(Pin, { "x": edge, "y": y + h * .052, "color": warm, "id": "kept", "word": String(a.count), "r": 8 }), _jsx(Drag, { "cx": edge, "cy": y + h * .052, "control": "samples", "value": u => (u - x) / step, "at": "end" })] }), _jsx(Label, { "x": w * .245, "y": h * .384, "width": w * .46, "size": 16, "text": (zh ? '保留 ' : 'Kept ') + a.count + ' / 128' }), _jsx(Label, { "x": w * .73, "y": h * .384, "width": w * .50, "size": 16, "tone": teal, "text": (zh ? '单项首零偏移 ' : 'Single-tone null ') + digits(a.limit, 4) }), a.limit <= 14 && _jsx("path", { "d": `M${X(32 - a.limit)} ${line - A - 3}v-6H${X(32 + a.limit)}v6`, "fill": "none", "stroke": teal, "strokeWidth": 2, ...spot('resolution', digits(2 * a.limit, 4)) }), _jsx(Tag, { "x": x, "y": line - A + 6, "size": 16, "anchor": "start", "color": muted, children: digits(max, 4) }), _jsx(Guide, { "x": x, "y": line, "u": w - x, "v": line, "dash": false }), a.count < 128 && _jsx("polyline", { "points": poly(224, f => [X(18 + 28 * f), Y(aperture(128, 18 + 28 * f))]), "stroke": muted, "opacity": ".48", "strokeWidth": 1.6, "strokeDasharray": "4 4", "fill": "none" }), _jsx("polyline", { "points": poly(224, f => [X(18 + 28 * f), Y(profile[Math.round(f * 224)]!)]), "stroke": blue, "strokeWidth": 2.6, "fill": "none" }), [24, 32, 40].map(q => _jsxs("g", { "key": q, children: [_jsx(Guide, { "x": X(q), "y": Y(aperture(128, q)), "u": X(q), "v": line, "color": muted }), _jsx(Guide, { "x": X(q), "y": Y(aperture(a.count, q)), "u": X(q), "v": line, "color": teal, "dash": false, "width": 4 }), _jsx("circle", { "cx": X(q), "cy": Y(aperture(128, q)), "r": 5, "stroke": muted, "fill": "none", "strokeWidth": 1.8 }), _jsx(Pin, { "x": X(q), "y": Y(aperture(a.count, q)), "word": q + ' · ' + digits(aperture(a.count, q), 5), "id": 'order' + q, "color": teal }), _jsx(Tag, { "x": X(q), "y": line + 24, "color": muted, "size": 17, children: q })] })), _jsx(Label, { "x": w / 2, "y": h - 15, "width": w - 14, "text": a.count < 128 ? (zh ? '每片周期数 · 虚线是全片' : 'Cycles per plate · dashed full plate') : (zh ? '每片周期数 · 只看正一级附近' : 'Cycles per plate · positive order'), "size": 17, "tone": muted })] })] });
+}
+export const plateViews: Record<string, ComponentType<SceneProps>> = { hologram: Hologram };
+
+/* eslint-enable @typescript-eslint/no-unused-vars -- End of generated scene lint override. */

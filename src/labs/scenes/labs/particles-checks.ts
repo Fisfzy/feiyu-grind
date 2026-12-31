@@ -1,0 +1,48 @@
+// @ts-nocheck
+// Native port of dsh-grind src/client/lecture/labs/particles-checks.tsx.
+/* eslint-disable @typescript-eslint/no-unused-vars -- Precompiled typed SVG scene port from dsh-grind; behavior and labels preserved. */
+import {breaking,channel,particles,verdict} from "../../../core/model/lecture/labs/particles-checks.js";
+import {digits} from "../../../core/model/lecture/physics/controls.js";
+import { Fragment as _Fragment, jsx as _jsx, jsxs as _jsxs } from "../../runtime/jsx-runtime.js";
+import {blue,Drag,faint,Guide,ink,muted,Pin,poly,type SceneProps,spot,Tag,teal,warm} from "./paper.js";
+import {Axes,Clipped,plane,space} from "./plot-paper.js";
+import {Label,Tap} from "./step-paper.js";
+export function Reaction({ p, t, zh, compact }: SceneProps) {
+    const { w, h } = space(compact), a = channel(p), x = w * .315, y = w * .641;
+    const cols = [x, y, w * .893], entries = [a.a, a.b];
+    // 配一条量子数全零的光子外线，从同一个模型读出单粒子的守恒量。
+    const parts = entries.map(pair => pair.names.map(name => channel({ ...p, first: particles.indexOf(name), second: particles.indexOf('γ') }).b.totals));
+    const strict = (a.a.nullMass && a.a.mass === a.threshold) || (a.b.nullMass && a.b.mass === a.threshold);
+    const signed = (v: number) => v > 0 ? '+' + v : String(v);
+    return _jsxs("g", { children: [_jsx(Label, { "x": w * .28, "y": 25, "width": w * .539, "text": (zh ? '质心能量 ' : 'CM ') + p.energy + ' MeV', "size": 17, "id": "cm" }), t >= 1 && _jsx(Label, { "x": w * .774, "y": 25, "width": w * .435, "size": 16, "tone": a.open ? teal : warm, "text": (zh ? '要求 ' : 'Need ') + (strict ? '> ' : '≥ ') + digits(a.threshold, 7), "id": "threshold" }), entries.map((pair, i) => {
+                const cx = cols[i]!, size = w * .104;
+                return _jsxs("g", { "key": i, children: [_jsx(Label, { "x": cx, "y": h * .185, "text": zh ? (i ? '出射' : '入射') : (i ? 'Out' : 'In'), "width": w * .28, "tone": muted, "size": 16 }), _jsx(Tag, { "x": cx + size, "y": h * .302, "size": 17, "color": muted, children: "\u03A3" }), pair.names.map((n, j) => {
+                            const id = j ? 'second' : 'first', z = cx + (j - 1) * size;
+                            return _jsxs("g", { "key": j, children: [_jsxs(Tag, { "x": z, "y": h * .302, "size": 18, "color": i ? blue : ink, "id": id + i, "word": n, children: [n, i ? '↻' : ''] }), !!i && _jsx(Tap, { "control": id, "value": (p[id]! + 1) % particles.length, "label": (zh ? '替换 ' : 'Change ') + n, "x": z, "y": h * .286, "w": size, "h": h * .129 })] });
+                        })] });
+            }), _jsx(Label, { "x": cols[2]!, "y": h * .263, "text": "\u0394", "width": w * .16, "size": 19 }), [zh ? '静能' : 'MeV', zh ? '电荷' : 'Q/e', zh ? '重子数' : 'B', zh ? '轻子数' : 'L'].map((name, i) => {
+                const cy = h * (.421 + .113 * i), on = t >= 1 + i, off = i === 0 ? !a.open : !!a.diff[i - 1];
+                return _jsxs("g", { "key": i, children: [_jsx(Guide, { "x": 15, "y": cy - h * .064, "u": w - 15, "v": cy - h * .064, "color": faint, "dash": false }), _jsx(Label, { "x": w * .087, "y": cy + 4, "width": w * .154, "size": 17, "text": name, "tone": muted }), on && entries.map((v, k) => {
+                            const cx = cols[k]!, tone = off && k ? warm : ink;
+                            if (!i)
+                                return _jsx(Label, { "key": k, "x": cx, "y": cy + 4, "width": w * .291, "text": digits(v.mass, 7), "id": 'balance' + k + '-' + i, "size": 17, "tone": v.mass > p.energy! ? warm : ink });
+                            return _jsxs("g", { "key": k, ...spot('balance' + k + '-' + i, v.names.join(' + ') + ' · ' + name + ' = ' + v.totals[i - 1]), children: [parts[k]!.map((row, j) => {
+                                        const z = cx + (j - 1) * w * .104, val = row[i - 1]!;
+                                        return _jsxs("g", { "key": j, children: [_jsx("circle", { "cx": z, "cy": cy - 2, "r": 13, "fill": val < 0 ? warm : blue, "opacity": val ? .15 : 0 }), _jsx(Tag, { "x": z, "y": cy + 4, "size": 16, "color": val ? val < 0 ? warm : blue : muted, children: signed(val) })] });
+                                    }), _jsx(Tag, { "x": cx + w * .104, "y": cy + 4, "size": 17, "strong": true, "color": tone, children: v.totals[i - 1] }), _jsx(Guide, { "x": cx + w * .05, "u": cx + w * .05, "y": cy - 13, "v": cy + 9, "dash": false, "color": faint })] });
+                        }), on && _jsx(Label, { "x": cols[2]!, "y": cy + 5, "width": w * .174, "text": (i ? String(a.diff[i - 1]) + ' ' : '') + (off ? '×' : '✓'), "size": 19, "id": 'diff' + i, "tone": off ? warm : teal, "strong": true })] });
+            }), t >= 6 && _jsx(Label, { "x": w * .31, "y": h * .924, "width": w * .53, "text": verdict(a.ok, zh), "tone": a.ok ? teal : warm, "strong": true, "id": "status" }), _jsx(Label, { "x": w * .78, "y": h * .924, "width": w * .4, "text": p.second === 5 ? 'νₑ → γ' : '→ νₑ', "tone": blue, "size": 18 }), _jsx(Tap, { "control": "second", "x": w * .78, "y": h * .91, "w": w * .39, "h": 48, "value": p.second === 5 ? 4 : 5, "label": zh ? '切换光子与中微子' : 'Toggle photon or neutrino' })] });
+}
+export function Higgs({ p, t, zh, compact, counterpart }: SceneProps) {
+    const { w, h } = space(compact), a = breaking(p), other = counterpart ? breaking(counterpart) : a;
+    const edge = Math.max(.0001, 1.47 * Math.max(a.v, other.v, Math.sqrt(Math.abs(a.a) / a.b), Math.sqrt(Math.abs(other.a) / other.b))) || 1;
+    const r = a.a === 0 && other.a === 0 ? 1 : edge, lo = Math.min(a.min, other.min), hi = Math.max(1e-18, lo < 0 ? -.52 * lo : Math.max(a.potential(r), other.potential(r)) * 1.1);
+    const g = plane(w, h, -r, r, lo * 1.22 - .04 * hi, hi, { top: 82, left: 21, right: w * .4, bottom: h * .268 });
+    const { X, Y } = g, side = w * .814, bw = w * .34, range = Math.max(4, 1.1 * Math.abs(a.a));
+    const x = 30 + (a.a / range + 1) * (w - 60) / 2;
+    const ring = h * .287, radius = h * .072 * a.v / r;
+    const width = w * .42, barX = w * .535;
+    return _jsxs("g", { children: [_jsx(Label, { "x": w / 2, "y": 19, "width": w - 20, "text": 'a = ' + digits(a.a, 5) + '\u3000·\u3000λ = ' + digits(a.b, 4) + '\u3000·\u3000g = ' + digits(p.charge!, 4), "size": 17, "id": "a" }), _jsx(Guide, { "x": 30, "y": 43, "u": w - 30, "v": 43, "dash": false, "color": muted }), [-1, 0, 1].map(i => _jsx(Tag, { "key": i, "x": w / 2 + (w / 2 - 30) * i, "y": 64, "color": muted, "size": 15, children: i ? i > 0 ? '+' : '−' : '0' })), _jsx(Pin, { "x": x, "y": 43, "id": "squared", "word": 'a = ' + digits(a.a, 6), "outline": true }), _jsx(Drag, { "control": "squared", "label": zh ? '二次项系数' : 'Quadratic coefficient', "cx": x, "cy": 43, "at": "end", "fixed": true, "value": v => range * (2 * (v - 30) / (w - 60) - 1) }), _jsx(Axes, { "g": g, "x": "\u03C6", "y": "V", "grid": false }), _jsxs(Clipped, { "g": g, children: [_jsx("polyline", { "points": poly(200, f => [X((2 * f - 1) * r), Y(a.potential((2 * f - 1) * r))]), "fill": "none", "stroke": ink, "strokeWidth": 2.7 }), t >= 2 && a.v > 0 && _jsx(Guide, { "x": X(-a.v), "y": Y(a.min), "u": X(a.v), "v": Y(a.min), "color": teal })] }), t >= 2 && (a.v ? [-a.v, a.v] : [0]).map(v => _jsx(Pin, { "x": X(v), "y": Y(a.min), "id": 'vev' + Math.sign(v), "word": 'φ = ' + digits(v, 6), "key": v, "color": teal })), t >= 2 && _jsxs("g", { ...spot('vacuum', zh ? '谷底半径与截面对应' : 'Vacuum radius in the slice'), children: [_jsx("circle", { "cx": side, "cy": ring, "r": h * .072, "stroke": faint, "fill": "none" }), _jsx(Guide, { "x": side - h * .072, "y": ring, "u": side + h * .072, "v": ring, "color": muted }), _jsx("circle", { "cx": side, "cy": ring, "r": radius, "fill": teal, "fillOpacity": .07, "stroke": teal, "strokeWidth": 2.2 }), _jsx(Guide, { "x": side, "u": side + radius, "y": ring, "v": ring, "color": blue, "dash": false, "width": 3 }), [-1, 1].map(k => _jsx("circle", { "key": k, "cx": side + k * radius, "cy": ring, "r": 4, "fill": teal }))] }), _jsx(Label, { "x": side, "y": h * .416, "width": bw, "text": a.a < 0 ? zh ? '一圈谷底' : 'Ring of minima' : zh ? '中心最低' : 'Central minimum', "size": 16 }), t >= 2 && _jsx(Label, { "x": side, "y": h * .503, "width": bw, "text": 'v = ' + digits(a.v, 6), "tone": teal, "id": "v" }), t >= 4 && _jsxs("g", { children: [_jsx(Label, { "x": side, "y": h * .598, "width": bw, "size": 17, "text": (zh ? '径向 ' : 'Radial ') + digits(a.radial, 5), "id": "radial" }), _jsx(Label, { "x": side, "y": h * .697, "width": bw, "size": 17, "text": (zh ? '规范场 ' : 'Gauge ') + digits(a.vector, 6), "tone": blue, "id": "vector" })] }), t >= 6 && _jsxs("g", { children: [_jsx(Guide, { "x": 18, "y": h * .766, "u": w - 18, "v": h * .766, "dash": false, "color": faint }), _jsx(Label, { "x": w * .263, "y": h * .846, "width": w * .5, "size": 16, "text": (zh ? '质子  ' : 'Proton  ') + digits(a.proton, 6) + ' MeV', "id": "proton" }), _jsx("rect", { "x": barX, "y": h * .846 - 11, "width": width, "height": 11, "fill": ink, "opacity": .8 }), _jsx("rect", { "x": barX, "y": h * .946 - 11, "width": width * a.valence / a.proton, "height": 11, "fill": warm }), _jsx(Label, { "x": w * .776, "y": h * .946, "width": w * .37, "text": '≈ ' + digits(a.ratio, 4) + '%', "tone": warm, "size": 16 }), _jsx(Label, { "x": w * .263, "y": h * .946, "width": w * .5, "size": 16, "text": '2u + d\u3000' + digits(a.valence, 4) + ' MeV', "tone": warm, "id": "valence" })] })] });
+}
+
+/* eslint-enable @typescript-eslint/no-unused-vars -- End of generated scene lint override. */
