@@ -22,6 +22,9 @@ export const buildOptions = {
   platform: 'node',
   target: 'es2022',
   charset: 'utf8',
+  loader: {
+    '.webp': 'dataurl',
+  },
   external: externals,
   outdir: '.',
   sourcemap: false,
