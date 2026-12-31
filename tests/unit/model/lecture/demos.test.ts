@@ -11,8 +11,8 @@ import { PREPARED } from './lesson.js'
 import { lessons } from './shelf-lessons.js'
 
 const planned = (title: string): [PlanLesson, string] => {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- migrated reference test binding
-  const { topic, want: _, ...one } = lessons.find((each) => each.title === title)!
+  const { topic, want: omittedWant, ...one } = lessons.find((each) => each.title === title)!
+  void omittedWant
   return [{ id: 'l1', kind: 'lesson', goal: '', minutes: 20, day: 1, ...one, points: [...one.points ?? []] } as PlanLesson, topic!]
 }
 const part = (seq: number, steps: Step[], more: Partial<Segment> = {}): Segment => ({ v: 1, id: `s${seq}`, sessionId: 'x', seq, kind: 'lesson', title: '一段', steps, createdAt: '', ...more })

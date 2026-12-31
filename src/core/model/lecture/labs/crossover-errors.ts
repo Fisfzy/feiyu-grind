@@ -121,8 +121,7 @@ export const errors:Collection={
       ['shared','校准分量','Calibration component','mm²',7],['combined','合成标准不确定度','Combined uncertainty','mm²',7],
       ['length','长的均值','Mean length','mm',7],['width','宽的均值','Mean width','mm',7],['area','两均值的积','Product','mm²',7]],
     data:(p,t)=>{const b=measuring(p,t).now
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-return -- kept verbatim reference numerical code
-      return b?[b.error,b.random,b.shared,b.u,b.A,b.B,b.area]:Array(7).fill('—')},
+      return b?[b.error,b.random,b.shared,b.u,b.A,b.B,b.area]:Array<number|string>(7).fill('—')},
     inline:['error','random','shared','combined'],marks:p=>stops(p.repeats!),frame:(p,t)=>'n = '+idx(p.repeats!,t),
     hint:['同一批读数先保留、再扣掉已知偏差。拖点增加次数，再把校准从共用改成独立。','Keep the same readings and subtract the known offset. Drag to increase repeats, then compare shared and independent calibration.'],
     note:(_p,_t,zh)=>zh?'增加次数会减小独立随机分量。已知偏差要单独修正。剩余校准不确定度不会随重复次数消失，同一把尺还带来协方差项。':'Averaging reduces independent noise. Correct the known bias separately. Residual calibration uncertainty persists, and a shared ruler adds covariance.',

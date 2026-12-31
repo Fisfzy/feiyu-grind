@@ -48,8 +48,7 @@ export function pointsByPlace(text: string, count: number): boolean {
   const words = half(wordsOf(text))
   if (NTH.test(words)) return true
   const mine = LETTERS.slice(0, count)
-  // eslint-disable-next-line no-useless-escape -- verbatim reference regex escape kept for exact pattern fidelity
-  for (const { 0: letter, index } of words.matchAll(/(?<![A-Za-z0-9'\-]|维生素|矩阵|事件|集合|向量|点|角|物质|血型|染色体|变量|随机变量|基因)[A-F](?![A-Za-z0-9'\-])/g)) {
+  for (const { 0: letter, index } of words.matchAll(/(?<![A-Za-z0-9'-]|维生素|矩阵|事件|集合|向量|点|角|物质|血型|染色体|变量|随机变量|基因)[A-F](?![A-Za-z0-9'-])/g)) {
     if (mine.includes(letter) && !(letter === 'A' && ARTICLE.test(words.slice(index + 1)))) return true
   }
   return false

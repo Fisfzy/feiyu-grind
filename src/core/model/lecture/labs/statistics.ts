@@ -67,8 +67,7 @@ export function flagged(p:Params,t:number){
   return {real,other,yes,no,all:yes+no,prob:100*yes/(yes+no),phase:Math.min(3,Math.floor(t+1e-9))}
 }
 export function sampling(p:Params,t:number){
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- kept verbatim reference numerical code
-  const u=draws(p.seed!),n=sizeAt(t,120),bins:number[]=Array(10).fill(0),current:number[]=[]
+  const u=draws(p.seed!),n=sizeAt(t,120),bins:number[]=Array<number>(10).fill(0),current:number[]=[]
   // 旧课每组占 16 个数。新样本在原 120 组之后成批补齐，换样本量时同一组共享前缀。
   const sums=new Float64Array(n)
   for(let start=0;start<p.sample!&&n;start+=16){

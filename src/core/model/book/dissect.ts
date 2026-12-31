@@ -222,11 +222,8 @@ function formulasOf(bits: readonly Bit[], pages: readonly BookPage[], body: numb
 }
 
 /* ------------------------------------------------------------- 论文叫什么，有哪几节 */
-
-  // eslint-disable-next-line no-useless-escape -- verbatim reference regex escape kept for exact pattern fidelity
-const ABSTRACT = /^\s*[【\[]?\s*(?:abstract|a\s?b\s?s\s?t\s?r\s?a\s?c\s?t|(?:内容|中文)?摘\s*要|提\s*要)\s*[】\]]?\s*(?:[:：.．—–-]|$|\s)/i
-  // eslint-disable-next-line no-useless-escape -- verbatim reference regex escape kept for exact pattern fidelity
-const REFERENCES = /^\s*[【\[]?\s*(?:\d{1,2}\.?\s+|[IVX]+\.\s+)?(?:references(?: and notes)?|bibliography|works cited|literature cited|参\s*考\s*文\s*献|引用文献|参考书目|主要参考文献)\s*[】\]]?\s*[:：]?\s*$/i
+const ABSTRACT = /^\s*[【[]?\s*(?:abstract|a\s?b\s?s\s?t\s?r\s?a\s?c\s?t|(?:内容|中文)?摘\s*要|提\s*要)\s*[】\]]?\s*(?:[:：.．—–-]|$|\s)/i
+const REFERENCES = /^\s*[【[]?\s*(?:\d{1,2}\.?\s+|[IVX]+\.\s+)?(?:references(?: and notes)?|bibliography|works cited|literature cited|参\s*考\s*文\s*献|引用文献|参考书目|主要参考文献)\s*[】\]]?\s*[:：]?\s*$/i
 const PUBLISHED = /arxiv:\s*\d{4}\.\d{4,5}|\bdoi\b\s*[:：.]|doi\.org\/|\b(?:received|accepted|revised)\b.{0,16}\d{4}|收稿日期|中图分类号|基金项目|文献标[识志]码/i
 const THESIS = /学位论文|(?:本科|硕士|博士|毕业)(?:生)?(?:毕业|学位)?(?:论文|设计)|\b(?:thesis|dissertation)\b/i
 const REPORT = /(课程设计报告|实验报告|大作业报告|实习报告|实训报告|项目报告|course project report|lab report|experiment report)/i
@@ -272,8 +269,7 @@ function headings(bits: readonly Bit[], body: number): { readonly title: string;
   bits.forEach((bit, i) => {
     const text = squeeze(bit.text)
     if (bit.loose || bit.caption || bit.gaps > 1 || text.length < 2 || text.length > 90 || /[;；,，。]$/.test(text) || bit.h < body * 0.95) return
-  // eslint-disable-next-line no-useless-escape -- verbatim reference regex escape kept for exact pattern fidelity
-    const plain = text.replace(/[【】\[\]:：.．]/g, '').trim()
+    const plain = text.replace(/[【】[\]:：.．]/g, '').trim()
     // 标题自己占一行，上面空出一截，不然就是正文里的一句
     const last = bits[i - 1]
     const apart = !last || !sameColumn(last, bit) || bit.y - last.low > bit.h * 0.4 || bit.h > body * 1.08

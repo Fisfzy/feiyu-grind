@@ -44,8 +44,7 @@ export function spread(a: number, b: number): number {
 }
 /** 张开的那一侧朝哪。摆成一条直线时两侧都行，挑朝下的。 */
 export function middleOf(a: number, b: number): number {
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- kept reference generic type assertion
-  const [x, y] = [a, b].reduce(([sx, sy], one) => [sx + Math.cos((one * Math.PI) / 180), sy + Math.sin((one * Math.PI) / 180)], [0, 0]) as [number, number]
+  const [x, y] = [a, b].reduce<[number, number]>(([sx, sy], one) => [sx + Math.cos((one * Math.PI) / 180), sy + Math.sin((one * Math.PI) / 180)], [0, 0])
   if (Math.hypot(x, y) > 0.05) return (Math.atan2(y, x) * 180) / Math.PI
   const side = ((a + 90) % 360 + 360) % 360
   return side <= 180 ? side : side - 180

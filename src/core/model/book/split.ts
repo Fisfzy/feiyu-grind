@@ -27,12 +27,10 @@ const COUNTED = /选择|填空|判断|名词解释|choice|blank|true/i
 const OWN_MARKS = /[（(]\s*(?:本\s*(?:小|大)?\s*题)?\s*(?:满分|共)?\s*(\d{1,3})\s*(?:分|points?|marks?|pts)\s*[)）]/i
 const EACH = /每\s*(?:小)?\s*[题空]\s*(\d{1,2}(?:\.5)?)\s*分/
 const NOTES = /^\s*(?:注意事项|考生须知|答题须知|考试须知|instructions)/i
-  // eslint-disable-next-line no-useless-escape -- verbatim reference regex escape kept for exact pattern fidelity
-const ANSWERS = /^\s*[【\[]?\s*(?:参考答案|试题答案|标准答案|参考解答|答案(?:与|及|和|、)?(?:解析|详解|评分)?|answer key|answers|solutions?)\s*[】\]]?/i
+const ANSWERS = /^\s*[【[]?\s*(?:参考答案|试题答案|标准答案|参考解答|答案(?:与|及|和|、)?(?:解析|详解|评分)?|answer key|answers|solutions?)\s*[】\]]?/i
 const ANSWER_TITLE = /参考答案|答案[与及和]|答案解析|评分标准/
 /** 题下面就跟着答案的，切到答案前面为止。 */
-  // eslint-disable-next-line no-useless-escape -- verbatim reference regex escape kept for exact pattern fidelity
-const INLINE = /^\s*[【\[]?\s*(?:参考答案|答案|解析|详解|分析|answer)\s*(?:[】\]]|[:：])/i
+const INLINE = /^\s*[【[]?\s*(?:参考答案|答案|解析|详解|分析|answer)\s*(?:[】\]]|[:：])/i
 const YEAR = /(?<!\d)(?:19|20)\d{2}(?!\d)/
 const TITLE = /试卷|试题|真题|考试|模拟|期末|期中|卷\s*[（(]?[A-Za-z一二三]?[)）]?$|\b(?:exam|test|midterm|final)\b/i
 const HEADER_TOP = 0.125
