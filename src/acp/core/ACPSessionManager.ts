@@ -324,6 +324,9 @@ export class ACPSessionManager implements ACPSessionManagerContract {
 
       const capabilities = this.readCapabilities(init);
       assertCapabilitiesV1(capabilities);
+      const negotiatedMcpServers = request.resolveMcpServers
+        ? [...request.resolveMcpServers(capabilities)]
+        : [...request.mcpServers];
 
       let nativeSessionId: string | null = null;
       let initialConfigOptions: SessionConfigOption[] | null | undefined;
@@ -336,7 +339,7 @@ export class ACPSessionManager implements ACPSessionManagerContract {
             clientConnection.agent.request(methods.agent.session.resume, {
               sessionId: previousBinding.acpSessionId,
               cwd: request.cwd,
-              mcpServers: [...request.mcpServers],
+              mcpServers: negotiatedMcpServers,
             }),
             this.timeouts.requestTimeoutMs,
             'session/resume 超时',
@@ -358,7 +361,7 @@ export class ACPSessionManager implements ACPSessionManagerContract {
             clientConnection.agent.request(methods.agent.session.load, {
               sessionId: previousBinding.acpSessionId,
               cwd: request.cwd,
-              mcpServers: [...request.mcpServers],
+              mcpServers: negotiatedMcpServers,
             }),
             this.timeouts.requestTimeoutMs,
             'session/load 超时',
@@ -383,7 +386,7 @@ export class ACPSessionManager implements ACPSessionManagerContract {
         const created = await withDeadline(
           clientConnection.agent.request(methods.agent.session.new, {
             cwd: request.cwd,
-            mcpServers: [...request.mcpServers],
+            mcpServers: negotiatedMcpServers,
           }),
           this.timeouts.requestTimeoutMs,
           'session/new 超时',

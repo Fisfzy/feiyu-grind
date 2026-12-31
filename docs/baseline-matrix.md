@@ -1,8 +1,8 @@
 # obsidsh-grind 迁移基线与功能矩阵（T00）
 
-- 更新日期：2026-12-31
-- 任务定位：Swarm 编排 T00（基线与功能矩阵），供 T01–T51 冻结共享契约、分配目录所有权、迁移测试与执行 Gate A–F 最终验收。
-- 只读声明：本任务只新增 `docs/baseline-matrix.md` 一个文件。参考源码只读，未修改 `reference/dsh-grind`、`reference/claudian`，也未向参考目录写入依赖或测试产物。
+- 更新日期：2026-12-31（T40 Gate C 集成后已在 **§11** 追加当前实现与真实后端/Obsidian 验收状态矩阵；§0–§10 保留 T00 参考源码基线事实）
+- 任务定位：Swarm 编排 T00（基线与功能矩阵），供 T01–T51 冻结共享契约、分配目录所有权、迁移测试与执行 Gate A–F 最终验收；Gate C 当前实现/验收状态见 [§11](#11-gate-ct40实现与真实验收状态矩阵2026-12-31-更新) 及 [Gate C 验收报告](./gate-c-verification.md)。
+- 只读声明：T00 只新增 `docs/baseline-matrix.md` 一个文件（§11 由 T40 更新）。参考源码只读，未修改 `reference/dsh-grind`、`reference/claudian`。
 
 本文关联的执行合同：
 
@@ -2525,3 +2525,56 @@ T00 完成时自检项：
 - [x] 列出全部 15 个教学工具（含入参 Schema 导出名/私有名、约束、可见性、实际返回结构）、86 个导出 Zod Schema 与 129 个私有顶层 `z.` 定义分解、6 个存储域 13 张表与非域磁盘文件、外部服务与本地子进程/系统能力清单。
 - [x] 给出 426 实验的准确计数（24 `MODELS` + 402 `subjects` 零重叠）、85 模块分组小计、24 模型全表与 426 行逐项注册明细，以及客户端渲染来源对应。
 - [x] 执行 `git diff --check`（含暂存区检查）与本地 Markdown 链接检查并通过，提交信息为 `docs: add migration baseline matrix`。
+
+---
+
+## 11. Gate C（T40）实现与真实验收状态矩阵（2026-12-31 更新）
+
+口径说明（严格遵守「不得把 fake 测试当成真实验收」）：
+
+1. **真实通过**：真实 ACP 子进程（非 fake 传输）+ 真实模型计费回合 + 真实 MCP 工具调用 + 真实 Vault 持久化断言全部满足；本地服务/脚本 prompt bridge 测试（如 `tests/integration/compositionRoot.test.ts`）只记为「自动测试通过」，不冒充模型验收。
+2. **Obsidian 实机通过**：在独立 `user-data-dir` 和独立测试 Vault 的真实 macOS Obsidian `1.16.2` 中加载根目录构建产物 `main.js` + `manifest.json` + `styles.css`，通过 CDP 与原生 DOM 驱动并截图验证；未触碰用户原有 Obsidian 进程与个人 Vault。
+3. 完整证据、每次失败、耗时、会话恢复细节与复现命令见 [Gate C 验收报告](./gate-c-verification.md)。
+
+### 11.1 多后端 ACP 控制面与 Gate C 闭环总览
+
+| 后端 | ACP 适配器 / 二进制 | 协商 MCP | `resume` / `load` / `close` | 真实模型 Gate C 九段闭环 | 真实 Obsidian 加载与核心闭环 | 备注与已知失败 |
+|---|---|---|---|---|---|---|
+| DSH | `DSHAdapter` / `dsh 0.4.0-rc.1 --profile acp` | HTTP（stdio 亦支持） | `true` / `false` / `true` | **9/9 通过** | **通过**（三件套自动加载、原生课程/白板/回顾/小测页渲染、重启恢复） | 首轮默认 `deepseek-official` 因缺 `DEEPSEEK_API_KEY` 失败；改用已登录账号路由 `["deepseek-account","deepseek-flash"]`（`effort: low`）后全过。重启后 `session/resume` 复用同一原生 `acpSessionId` |
+| Codex | `CodexACPAdapter` / `@agentclientprotocol/codex-acp 2.18.0` | HTTP（`mcpCapabilities.http: true`） | `true` / `true` / `true` | **9/9 通过** | **未单独跑完整 Obsidian 闭环**（无头真实 ACP 闭环全过） | 模型参数须用 `model="gpt-6.3-astra"` + `reasoning_effort="low"`；最初传 `gpt-6.3-astra[low]` 作为 `configOptions` 值返回 `Invalid params`（已修正并如实记录）。重启后 `session/resume` 复用同一原生 `acpSessionId` |
+| Claude Code | `ClaudeACPAdapter` / `@agentclientprotocol/claude-agent-acp 0.120.1`（内置 Claude SDK 二进制） | HTTP（`http: true`） | `true` / `true` / `true` | **未通过（外部授权阻塞，非通过）** | **未通过/未验证** | `initialize`、`session/new` 通过，`agent.json` 写入真实原生会话 ID，但首个 `session/prompt` 返回 `-32000 Authentication required`。机器无 `claude` 登录凭据、`~/.claude` 或 Anthropic API Key；CC Switch 仅有空官方配置；已配置的 Codex 网关仅提供 GPT 模型 |
+
+### 11.2 Gate C 相关公开功能当前实现与验收状态
+
+| 功能 ID | 当前实现位置（本项目 `src/`） | 自动测试 | DSH 真实模型 | Codex 真实模型 | Claude 真实模型 | 真实 Obsidian 实机 | 边界 / 未完成说明 |
+|---|---|---|---|---|---|---|---|
+| F-C-01（v0.1 `short`/`long` 范围） | `core/course/CourseService.ts`、`views/shell/defaultRoutes.ts`（默认开放 `short`、`long`） | 通过 | 通过（`short` 闭环） | 通过（`short` 闭环） | 阻塞于授权 | 通过（`short` 闭环） | `long` 入口开放，闭环实测均为 `short`；`review`/`paper` 默认不在主页下拉开放 |
+| F-C-03（`course_ask` 摸底） | `core/course/CourseService.ts`、`core/tools/course/CourseTools.ts` | 通过 | 通过（3–4 题落盘） | 通过（落盘） | 未执行到（首 prompt 阻塞） | 通过（4 题落盘） | 新生过滤与未答批次守卫有单测覆盖 |
+| F-C-04（基础摸底与讲法/学法） | `core/course/intake.ts`、`answerBasics` | 通过 | 通过（5 题 basics + way/learn） | 通过 | 未执行到 | 通过 | 课中换讲法重备未在本轮真实重跑 |
+| F-C-09（`course_plan` 草稿与确认） | `core/course/CourseStore.ts`、`confirmRoute` | 通过 | 通过（草稿 `draft` → 用户确认 `learning`） | 通过 | 未执行到 | 通过 | Agent 无确认工具，确认只由本地用户侧执行 |
+| F-C-10（路线编辑） | `CourseService.updateRouteLessons` | 通过 | 通过（改分钟，落盘 `plan.by: learner`） | 通过 | 未执行到 | 通过 | 真实跑通控制器级编辑；加/删课与拖拽交互由单元测试覆盖，未逐项实机点击 |
+| F-B-01（`whiteboard_teach`） | `core/lecture/service.ts`、`core/tools/lecture/teach.ts` | 通过 | 通过（每次 3–4 段写入磁盘 JSON） | 通过（4 段） | 未执行到 | 通过（3 段） | 白板 `lecture_teach` 校验失败可重试，真实模型均成功写入 |
+| F-B-04 / F-B-07 / F-B-08 / F-B-09（原生白板播放与板书渲染） | `views/board/WhiteboardView.ts`、`render.ts`、`player.ts` | 通过 | — | — | — | 通过（`.dsh-grind-wb` 挂载、控制按钮/字幕/板书卡渲染） | 本轮实机驱动了开页与播放按钮；键盘变速边界以单测为主 |
+| 提问 / 追问（F-B-12 文本提问路径） | `CourseService.askPort` + `GrindRuntime` prompt bridge（附 `[Course State]`） | 通过 | 通过（真实中文回答文本，且有追加板书） | 通过 | 未执行到 | 通过（真实中文回答） | 举手/圈选入口在白板组件已挂载；举手插话全流程未在本轮逐按钮实机跑 |
+| F-C-15（`course_quiz` 小测） | `CourseStore.answerQuizStep`、`course/tools/CourseTools.ts` | 通过 | 通过（未答不含 `right`，作答后评分落盘） | 通过 | 未执行到 | 通过（4 题故意答错 1 题得 3 分，未答视图无 `right`） | 带图电路/实验题属 T30，不在本轮验证范围 |
+| F-C-16（间隔回顾） | `core/recall/RecallService.ts`、`RecallView.ts` | 通过 | 通过（域时钟推进到到期日后 `answerRecall` 成功、同日重复被拒） | 通过 | 未执行到 | 部分：回顾页渲染今日空态与「接下来几天的安排」（`2027-01-01 · 1`、`2027-01-03 · 3`） | 真实间隔规则当天新题尚未到期；Obsidian 未改系统时钟，未在 Obsidian 实机点答未来才到期的卡 |
+| 当前笔记开课 / `book_read` / 资料授权（F-M-01 当前笔记、F-M-09 `book_read`） | `GrindRuntime.createCourse` 包装（内联 `<study-material>` + 书架导入 + `material-grants.json` 持久授权）、`LibraryShelf` | 通过（含经真实 HTTP MCP 调 `book_read` 返回正文） | 通过（笔记正文随首 prompt 与 `<study-material>` 注入） | 通过 | 资料入库完成，模型未跑 | 通过（当前笔记 `getCurrentNoteSource` 与开课） | 选区/文件夹入口契约已有，选区与文件夹端到端未本轮实跑；选区命令/右键菜单未单独接入（主页下拉与命令面板可用） |
+| F-B-19 / F-B-20 / F-S-05（小抄、课后笔记写回与链接原笔记） | `core/course/notes.ts`、`CourseService.writeNotesFile` | 通过（非覆盖命名） | 通过（磁盘 `.md`、含小测错题解析、无路由凭证） | 通过 | 未执行到 | 通过（Obsidian 内生成、Markdown 阅读视图渲染、点击链接跳到 `素材/折扣计算笔记.md`） | 链接已修为带路径别名 `[[路径|名]]` 避免与导出文件同名冲突；非覆盖二次导出有单测断言 |
+| F-P-05 / F-P-08（ACP 生命周期与重启恢复） | `acp/core/*`、`acp/providers/sessionService.ts`、`GrindRuntime`（`agent.json` Vault 绑定） | 通过 | 通过（`session/resume` 复用原 `acpSessionId`，重启后追问成功且不重复建课） | 通过（同样复用原生会话 ID） | `session/new` 通过，`prompt` 授权失败 | 通过（重启 Obsidian 进程后插件自动加载、课程/白板/小测恢复、`session/resume` 复用会话并继续问答） | `session/load` 回退策略由单测覆盖；DSH/Codex 实测走 `resume` |
+| F-P-09（协议注入） | `acp/providers/instructions.ts`、`courseProtocolText`、每轮 `[Course State]`（`courseContextText`） | 通过 | 通过（DSH 用工作区 `AGENTS.md`） | 通过（Codex 协商 `systemPrompt` append） | `systemPrompt` 参数被 `session/new` 接受 | 通过（DSH `AGENTS.md`） | DSH 只支持账号/模型目录中实际存在的配置 |
+| F-P-10 / F-P-11 / F-P-12（MCP 路由、安全与 stdio 桥） | `mcp/*`、`ACPSessionManager` 新增 `resolveMcpServers` 按协商能力选 HTTP 或 stdio 桥 | 通过（HTTP 安全单测与 stdio 子进程测试） | HTTP loopback 通过 | HTTP loopback 通过 | 会话创建接受 HTTP MCP 配置 | HTTP loopback 通过 | 三个后端均协商支持 HTTP MCP，本轮真实跑均走 HTTP；stdio 桥在子进程测试验证但未在本轮三后端各跑一遍 |
+| F-P-13（权限与最小权限） | `GrindRuntime.allowTeachingToolsPermissionHandler`（默认自动允许教学 MCP 工具，取消其他权限请求；ACP `fs`/`terminal` 客户端能力关闭） | 通过 | 通过（MCP 工具未被取消阻塞） | 通过 | 未执行到工具调用 | 通过 | **未完成原生权限确认 Modal 路由**：当前 composition root 默认拒绝非教学 MCP 权限请求（安全默认），自定义权限 UI handler 接口已预留但未接原生 Modal |
+| F-P-01 / F-P-02 / F-P-03 / F-P-06（插件三件套、原生入口/设置、消息归一化） | `GrindPlugin.ts`（Ribbon、4 命令、设置页、`GrindShell` 路由与数据代理）、`GrindRuntime.onUpdate` | 通过 | — | — | — | 通过（重启自动加载、主页/课程/白板/回顾 DOM 正常，命令含「用当前笔记开始学习」） | 文件/文件夹右键菜单未接入；ACP 聊天流展示面板未单独成页（课程操作走 prompt，进度经 `agent:status-changed` 与本地 Store 事件刷新；文本累积在 `runtime.getAgentText`） |
+| F-P-14（多后端适配与真实验证） | `acp/providers/*` | 通过 | 全闭环通过 | 全闭环通过 | 控制面通过，模型闭环因缺授权未通过 | DSH 实机通过 | **多后端验收不能标全部通过**（Claude 未完成真实模型流程） |
+| F-P-15 / F-P-16（卸载清理与 Vault 持久化） | `GrindRuntime.dispose`、`GrindPlugin` 清理、Vault 仓储与 revision 写队列 | 通过 | 通过（重启运行时零重复数据；`course.json`/`agent.json`/讲课/小测/回顾 JSON 均在磁盘） | 通过 | 不适用 | 通过（Obsidian 退出后 `pgrep -f "dsh --profile acp"` 残留为 0） | 密钥/路由 token 未写入 `agent.json` 或导出笔记（自动断言 0 泄漏） |
+| F-P-17（安全静态红线） | 全仓 `src/` | 通过（`staticGuards` + eslint） | — | — | — | 构建产物三件套由 Obsidian 1.16.2 加载通过 | `build` 检查仅允许 `main.js`/`styles.css` 输出 + 已有 `manifest.json` |
+
+### 11.3 T40 集成期间在真实环境发现并修复的问题（诚实记录）
+
+1. **Composition root 原为空壳**：`GrindPlugin` 的 `servicePorts` 初始为 `{}`，未实例化任何服务/MCP/ACP，shell 用默认占位路由 → 新增 `src/app/GrindRuntime.ts` 并在 `GrindPlugin` 自动装配（保留 `setServicePorts` 手工覆盖优先级用于测试与外部扩展）。
+2. **`GrindView` 在真实 Obsidian 构造期抛错**：真实 `ItemView` 构造函数会调用子类 `getViewType()`，此时 `GrindView.options` 尚未赋值，导致异常被 Obsidian 吞掉并挂载「插件不再活动」占位视图（mock `ItemView` 不调用故单测未暴露）→ 修复 `getViewType`/`getDisplayText`/`getIcon` 的安全回退，并让 mock `ItemView` 构造时也调用 `getViewType()` 对齐真实行为。
+3. **Obsidian `setClass` 多 token 异常**：`controls.ts` 给 `ButtonComponent.setClass` / `Setting.setClass` 传带空格的类名串，在真实 Obsidian 触发 `DOMTokenList` `InvalidCharacterError`（mock 未走原生组件分支）→ 改为原生 `classList.add(...tokens)`。
+4. **导出笔记目录不存在**：mock `vault.create` 会自动建父目录，真实 Obsidian `vault.create` 不会 → `CourseService.writeNotesFile` 与白板导出先确保 `createFolder`。
+5. **`LibraryShelf` 构造参数误判**：含 `vault`/`metadataCache`/`workspace` 字段的 options 对象被其 `isAppLike` 误判为 `App`，导致传入的 `access` 和 `root` 被丢弃 → composition root 改为传 `{ app, root, access }`。
+6. **来源 wiki 链接同名冲突**：导出的课后笔记与源笔记同名时 `[[折扣计算笔记]]` 解析回导出文件自身 → `sourceWikiLink` 改为 `[[目录/文件名|显示名]]`，实机验证解析与点击跳转均命中原笔记。
+7. **默认权限策略**：真实模型有时尝试调用自身 `read`/`glob`/`bash` 工具；教学 MCP 工具权限自动放行后闭环可完成，其他权限请求默认取消。DSH 失败轮次曾因 `CourseService.prompt` 吞掉非关键错误而只表现为 `prompted:false`，`GrindRuntime` 现将每次 prompt 的错误与工具记录到 `getPromptHistory(courseId)`，真实验收断言直接检查该记录与 Vault 状态。

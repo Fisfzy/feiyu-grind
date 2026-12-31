@@ -96,7 +96,7 @@ describe('CourseService and GrindController integration', () => {
     expect(exported.path.startsWith('DSH-Grind/学习笔记/')).toBe(true);
     const file1 = harness.module.repos.context.vault.getFileByPath(exported.path)!;
     const text1 = await harness.module.repos.context.vault.read(file1);
-    expect(text1).toContain('[[线性代数]]');
+    expect(text1).toContain('[[数学/线性代数|线性代数]]');
 
     // Non-overwrite: external edit to exported file survives a second export.
     await harness.module.repos.context.vault.modify(file1, 'EXTERNAL MODIFICATION');

@@ -1,0 +1,727 @@
+{
+  "date": "2026-12-31",
+  "gate": "C (T40 v0.1 closed loop)",
+  "policy": "Real ACP subprocesses, real model turns, real MCP HTTP loopback and real disk Vault files. Scripted prompt-bridge tests are local plumbing tests only and never counted as backend acceptance.",
+  "backends": {
+    "dsh": {
+      "backend": "dsh",
+      "label": "DSH ACP (dsh --profile acp, 0.4.0-rc.1)",
+      "accepted": true,
+      "blockedReason": null,
+      "settings": {
+        "backend": "dsh",
+        "cliPath": "/Users/erhai/.local/bin/dsh",
+        "model": "[\"deepseek-account\",\"deepseek-flash\"]",
+        "effort": "low"
+      },
+      "capabilities": {
+        "protocolVersion": 1,
+        "mcp": {
+          "stdio": true,
+          "http": true
+        },
+        "load": false,
+        "resume": true,
+        "list": true,
+        "close": true,
+        "images": false,
+        "systemPromptAppend": false,
+        "workspaceInstructions": true,
+        "configOptions": true
+      },
+      "controlPlane": {
+        "sessionOpened": true,
+        "internalCourseId": "ddfc3c2d-4c57-4e64-945b-dfdf1be62f1a",
+        "acpSessionId": "1b7bc4e9-f8cd-4073-97c4-54b47ea82e67",
+        "afterRestartSessionId": "1b7bc4e9-f8cd-4073-97c4-54b47ea82e67",
+        "nativeSessionReusedOnRestart": true
+      },
+      "secretsLeaked": false,
+      "clockAdvancedTo": "2027-01-01",
+      "exportedNotePath": "DSH-Grind/学习笔记/折扣计算笔记.md",
+      "stages": [
+        {
+          "name": "01-current-note-to-course-and-diagnostic-questions",
+          "status": "passed",
+          "durationMs": 20723,
+          "detail": "Current note created course and persisted 1 diagnostic round(s) on disk",
+          "evidence": {
+            "courseId": "ddfc3c2d-4c57-4e64-945b-dfdf1be62f1a",
+            "nativeAcpSessionId": "1b7bc4e9-f8cd-4073-97c4-54b47ea82e67",
+            "bindingAgentId": "dsh",
+            "courseSessionIdField": "ddfc3c2d-4c57-4e64-945b-dfdf1be62f1a",
+            "rounds": [
+              {
+                "id": "r-9ddcdeb4",
+                "questionCount": 3
+              }
+            ],
+            "phase": "asking",
+            "courseJsonOnDisk": true,
+            "agentJsonOnDisk": true,
+            "workspaceDir": "DSH-Grind/workspaces/ddfc3c2d-4c57-4e64-945b-dfdf1be62f1a",
+            "mcpRouteTokenLeakedToDisk": false,
+            "toolTitles": [
+              "read",
+              "glob",
+              "mcp__obsidsh-teaching__course_ask",
+              "mcp__obsidsh-teaching__course_plan",
+              "mcp__obsidsh-teaching__whiteboard_teach",
+              "mcp__obsidsh-teaching__whiteboard_teach",
+              "mcp__obsidsh-teaching__whiteboard_teach",
+              "mcp__obsidsh-teaching__whiteboard_teach",
+              "mcp__obsidsh-teaching__whiteboard_teach",
+              "mcp__obsidsh-teaching__whiteboard_teach",
+              "mcp__obsidsh-teaching__course_quiz"
+            ]
+          }
+        },
+        {
+          "name": "02-intake-answers",
+          "status": "passed",
+          "durationMs": 11975,
+          "detail": "Intake answered and agent planned 2 lessons",
+          "evidence": {
+            "answeredBatches": [
+              {
+                "id": "basics",
+                "count": 5
+              },
+              {
+                "id": "r-9ddcdeb4",
+                "count": 1
+              }
+            ],
+            "phase": "draft",
+            "lessonCount": 2,
+            "lessonTitles": [
+              "折扣率与现价",
+              "满减与实付金额"
+            ],
+            "planNote": "材料只有两块：先学折扣算现价，再学满减算实付，各占一节，当天就能学完。同一件商品“打折”和“满减”谁更便宜没有展开，需要的话可以再加一节。"
+          }
+        },
+        {
+          "name": "03-route-edit-and-confirm",
+          "status": "passed",
+          "durationMs": 18,
+          "detail": "Route edited by learner and confirmed into learning, persisted on disk",
+          "evidence": {
+            "planRev": 2,
+            "confirmed": true,
+            "phase": "learning",
+            "planByOnDisk": "learner"
+          }
+        },
+        {
+          "name": "04-whiteboard-lesson",
+          "status": "passed",
+          "durationMs": 96498,
+          "detail": "Whiteboard lesson taught via whiteboard_teach (4 segment(s)) and saved on disk",
+          "evidence": {
+            "lessonId": "l1",
+            "segmentCount": 4,
+            "actionTypes": [
+              "write",
+              "derive",
+              "bars",
+              "term",
+              "ask",
+              "versus",
+              "table",
+              "fill"
+            ],
+            "segmentTitles": [
+              "折扣率与现价",
+              "便宜了百分之几",
+              "第二题：原价 350 元打六折",
+              "第三题：自己从头算"
+            ],
+            "lectureFileOnDisk": "/tmp/obsidsh-gate-c-final-vaults/dsh-1798701085128/DSH-Grind/courses/ddfc3c2d-4c57-4e64-945b-dfdf1be62f1a/lectures/l1.json"
+          }
+        },
+        {
+          "name": "05-ask-question",
+          "status": "passed",
+          "durationMs": 6768,
+          "detail": "Follow-up question answered by real agent after course question prompt",
+          "evidence": {
+            "replyChars": 150,
+            "boardSegmentsBefore": 4,
+            "boardSegmentsAfter": 4,
+            "replyExcerpt": "最容易弄错的是把“折扣率”和“降价比例”搞混：看到“打八折”，有人拿原价乘 20%，或者直接减 80 元。八折是按原价的 80% 付钱，便宜的是 20%；原价 200 元打八折，付 160 元，省 40 元。拿不准时用除法检查：用现价除以原价，结果应等于折扣率；例如 160 ÷ 200 = 80%。"
+          }
+        },
+        {
+          "name": "06-quiz-create-and-answer",
+          "status": "passed",
+          "durationMs": 7317,
+          "detail": "Quiz 1 generated by course_quiz, answer-protected before submit, graded and saved on disk",
+          "evidence": {
+            "quizNo": 1,
+            "questionCount": 4,
+            "correctCount": 3,
+            "answersRevealedAfterSubmit": true,
+            "quizFileOnDisk": "/tmp/obsidsh-gate-c-final-vaults/dsh-1798701085128/DSH-Grind/courses/ddfc3c2d-4c57-4e64-945b-dfdf1be62f1a/quizzes/l1-1.json"
+          }
+        },
+        {
+          "name": "07-spaced-review-recall",
+          "status": "passed",
+          "durationMs": 12,
+          "detail": "Spaced review card answered via controller and persisted to Vault recall storage",
+          "evidence": {
+            "cardId": "ddfc3c2d-4c57-4e64-945b-dfdf1be62f1a--l1--1-0",
+            "correct": true,
+            "nextDue": "2027-01-04",
+            "dueCardsOnTargetDay": 1,
+            "initialToday": "2026-12-31",
+            "clockAdvancedTo": "2027-01-01",
+            "duplicateSameDayRejected": true,
+            "recallFilesOnDisk": [
+              "DSH-Grind/recall/cards.json"
+            ]
+          }
+        },
+        {
+          "name": "08-restart-recovery-and-resume",
+          "status": "passed",
+          "durationMs": 7150,
+          "detail": "Plugin restart recovered Vault state and resumed agent session (native session reused=true)",
+          "evidence": {
+            "lessons": 2,
+            "segments": 4,
+            "recallRecords": 1,
+            "oldAcpSessionId": "1b7bc4e9-f8cd-4073-97c4-54b47ea82e67",
+            "afterRestartLessons": 2,
+            "afterRestartSegments": 4,
+            "afterRestartRecallRecords": 1,
+            "afterRestartSessionId": "1b7bc4e9-f8cd-4073-97c4-54b47ea82e67",
+            "nativeSessionReusedOnRestart": true,
+            "oldSessionClosedOnUnload": true,
+            "postRestartReplyExcerpt": "我们接下来继续学习第 1 节「折扣率与现价」：把“几折”正确换算成折扣率，算出打几折后的现价；学完这节，再进入第 2 节「满减与实付金额」。"
+          }
+        },
+        {
+          "name": "09-notes-writeback-with-backlink-and-privacy",
+          "status": "passed",
+          "durationMs": 12,
+          "detail": "Lesson notes written back to Vault Markdown on disk with backlink to original note and no route credentials",
+          "evidence": {
+            "exportedNotePath": "DSH-Grind/学习笔记/折扣计算笔记.md",
+            "vaultVisible": true,
+            "diskBytes": 384,
+            "backlink": "[[素材/折扣计算笔记|折扣计算笔记]]",
+            "backlinkCount": 1,
+            "notesHeadPreview": "# 折扣计算笔记\n\n从白板和小测里整理，2027-01-01\n\n### 第 1 节 折扣率与现价\n\n**小测答错过**\n\n- “打八五折”的折扣率是多少？\n  - 答案：85%\n  - 打几折就是按原价的百分之几十出售，八五折的折扣率是 $85\\%$；$15\\%$ 是降价比例，不是折扣率。\n\n\n---\n来源笔记：[[素材/折扣计算笔记|折扣计算笔记]]\n",
+            "secretsLeaked": false
+          }
+        }
+      ]
+    },
+    "codex": {
+      "backend": "codex",
+      "label": "Codex ACP (@agentclientprotocol/codex-acp 2.18.0)",
+      "accepted": true,
+      "blockedReason": null,
+      "settings": {
+        "backend": "codex",
+        "cliPath": "/tmp/obsidsh-gate-c-tools/node_modules/.bin/codex-acp",
+        "model": "gpt-6.3-astra",
+        "effort": "low"
+      },
+      "capabilities": {
+        "protocolVersion": 1,
+        "mcp": {
+          "stdio": true,
+          "http": true
+        },
+        "load": true,
+        "resume": true,
+        "list": true,
+        "close": true,
+        "images": true,
+        "systemPromptAppend": true,
+        "workspaceInstructions": true,
+        "configOptions": true
+      },
+      "controlPlane": {
+        "sessionOpened": true,
+        "internalCourseId": "e5070d01-5158-4efb-a651-43b83828d736",
+        "acpSessionId": "01a2caf0-7c3d-7b63-9cf1-ca048d4a1cb8",
+        "afterRestartSessionId": "01a2caf0-7c3d-7b63-9cf1-ca048d4a1cb8",
+        "nativeSessionReusedOnRestart": true
+      },
+      "secretsLeaked": false,
+      "clockAdvancedTo": "2027-01-01",
+      "exportedNotePath": "DSH-Grind/学习笔记/折扣计算笔记.md",
+      "stages": [
+        {
+          "name": "01-current-note-to-course-and-diagnostic-questions",
+          "status": "passed",
+          "durationMs": 53320,
+          "detail": "Current note created course and persisted 1 diagnostic round(s) on disk",
+          "evidence": {
+            "courseId": "e5070d01-5158-4efb-a651-43b83828d736",
+            "nativeAcpSessionId": "01a2caf0-7c3d-7b63-9cf1-ca048d4a1cb8",
+            "bindingAgentId": "codex",
+            "courseSessionIdField": "e5070d01-5158-4efb-a651-43b83828d736",
+            "rounds": [
+              {
+                "id": "r-ae4a2e63",
+                "questionCount": 3
+              }
+            ],
+            "phase": "asking",
+            "courseJsonOnDisk": true,
+            "agentJsonOnDisk": true,
+            "workspaceDir": "DSH-Grind/workspaces/e5070d01-5158-4efb-a651-43b83828d736",
+            "mcpRouteTokenLeakedToDisk": false,
+            "toolTitles": [
+              "Read file '/private/tmp/obsidsh-gate-c-final-vaults/codex-1798701085129/DSH-Grind/workspaces/e5070d01-5158-4efb-a651-43b83828d736/素材/折扣计算笔记.md'",
+              "pwd && find . -name '*折扣计算笔记*' -print",
+              "obsidsh-teaching: book_read",
+              "Guardian Review",
+              "obsidsh-teaching: course_ask",
+              "Guardian Review",
+              "obsidsh-teaching: course_plan",
+              "Guardian Review",
+              "obsidsh-teaching: whiteboard_teach",
+              "Guardian Review",
+              "obsidsh-teaching: whiteboard_teach",
+              "Guardian Review",
+              "obsidsh-teaching: whiteboard_teach",
+              "Guardian Review",
+              "obsidsh-teaching: whiteboard_teach",
+              "Guardian Review",
+              "obsidsh-teaching: whiteboard_teach",
+              "Guardian Review",
+              "obsidsh-teaching: whiteboard_teach",
+              "Guardian Review",
+              "obsidsh-teaching: whiteboard_teach",
+              "Guardian Review",
+              "obsidsh-teaching: whiteboard_teach",
+              "Guardian Review",
+              "obsidsh-teaching: course_quiz",
+              "Guardian Review"
+            ]
+          }
+        },
+        {
+          "name": "02-intake-answers",
+          "status": "passed",
+          "durationMs": 29578,
+          "detail": "Intake answered and agent planned 2 lessons",
+          "evidence": {
+            "answeredBatches": [
+              {
+                "id": "basics",
+                "count": 5
+              },
+              {
+                "id": "r-ae4a2e63",
+                "count": 1
+              }
+            ],
+            "phase": "draft",
+            "lessonCount": 2,
+            "lessonTitles": [
+              "折扣与现价",
+              "满减"
+            ],
+            "planNote": "从你熟悉的“100 份里取 80 份”算出八折价，再用 199 元和 200 元看清满减门槛。两节课约 11 分钟，留 4 分钟做小测，暂不讲两种优惠叠加。"
+          }
+        },
+        {
+          "name": "03-route-edit-and-confirm",
+          "status": "passed",
+          "durationMs": 15,
+          "detail": "Route edited by learner and confirmed into learning, persisted on disk",
+          "evidence": {
+            "planRev": 2,
+            "confirmed": true,
+            "phase": "learning",
+            "planByOnDisk": "learner"
+          }
+        },
+        {
+          "name": "04-whiteboard-lesson",
+          "status": "passed",
+          "durationMs": 192588,
+          "detail": "Whiteboard lesson taught via whiteboard_teach (4 segment(s)) and saved on disk",
+          "evidence": {
+            "lessonId": "l1",
+            "segmentCount": 4,
+            "actionTypes": [
+              "table",
+              "write",
+              "fill",
+              "light",
+              "term",
+              "versus",
+              "ask",
+              "derive",
+              "cross",
+              "mark"
+            ],
+            "segmentTitles": [
+              "八折要付多少元",
+              "折扣率和省下的比例",
+              "价签上的“省”和“付”",
+              "从 80% 到 0.8"
+            ],
+            "lectureFileOnDisk": "/tmp/obsidsh-gate-c-final-vaults/codex-1798701085129/DSH-Grind/courses/e5070d01-5158-4efb-a651-43b83828d736/lectures/l1.json"
+          }
+        },
+        {
+          "name": "05-ask-question",
+          "status": "passed",
+          "durationMs": 60726,
+          "detail": "Follow-up question answered by real agent after course question prompt",
+          "evidence": {
+            "replyChars": 54,
+            "boardSegmentsBefore": 4,
+            "boardSegmentsAfter": 5,
+            "replyExcerpt": "我用一张七折价签，把最容易混淆的两个金额放在一起。我用三句话说明了最容易弄错的地方，放在学习板的第 5 段。"
+          }
+        },
+        {
+          "name": "06-quiz-create-and-answer",
+          "status": "passed",
+          "durationMs": 29281,
+          "detail": "Quiz 1 generated by course_quiz, answer-protected before submit, graded and saved on disk",
+          "evidence": {
+            "quizNo": 1,
+            "questionCount": 3,
+            "correctCount": 2,
+            "answersRevealedAfterSubmit": true,
+            "quizFileOnDisk": "/tmp/obsidsh-gate-c-final-vaults/codex-1798701085129/DSH-Grind/courses/e5070d01-5158-4efb-a651-43b83828d736/quizzes/l1-1.json"
+          }
+        },
+        {
+          "name": "07-spaced-review-recall",
+          "status": "passed",
+          "durationMs": 40,
+          "detail": "Spaced review card answered via controller and persisted to Vault recall storage",
+          "evidence": {
+            "cardId": "e5070d01-5158-4efb-a651-43b83828d736--l1--1-0",
+            "correct": true,
+            "nextDue": "2027-01-04",
+            "dueCardsOnTargetDay": 1,
+            "initialToday": "2026-12-31",
+            "clockAdvancedTo": "2027-01-01",
+            "duplicateSameDayRejected": true,
+            "recallFilesOnDisk": [
+              "DSH-Grind/recall/cards.json"
+            ]
+          }
+        },
+        {
+          "name": "08-restart-recovery-and-resume",
+          "status": "passed",
+          "durationMs": 8908,
+          "detail": "Plugin restart recovered Vault state and resumed agent session (native session reused=true)",
+          "evidence": {
+            "lessons": 2,
+            "segments": 5,
+            "recallRecords": 1,
+            "oldAcpSessionId": "01a2caf0-7c3d-7b63-9cf1-ca048d4a1cb8",
+            "afterRestartLessons": 2,
+            "afterRestartSegments": 5,
+            "afterRestartRecallRecords": 1,
+            "afterRestartSessionId": "01a2caf0-7c3d-7b63-9cf1-ca048d4a1cb8",
+            "nativeSessionReusedOnRestart": true,
+            "oldSessionClosedOnUnload": true,
+            "postRestartReplyExcerpt": "我们继续学第 1 节「折扣与现价」，重点分清打几折时要付多少、能省多少。"
+          }
+        },
+        {
+          "name": "09-notes-writeback-with-backlink-and-privacy",
+          "status": "passed",
+          "durationMs": 13,
+          "detail": "Lesson notes written back to Vault Markdown on disk with backlink to original note and no route credentials",
+          "evidence": {
+            "exportedNotePath": "DSH-Grind/学习笔记/折扣计算笔记.md",
+            "vaultVisible": true,
+            "diskBytes": 437,
+            "backlink": "[[素材/折扣计算笔记|折扣计算笔记]]",
+            "backlinkCount": 1,
+            "notesHeadPreview": "# 折扣计算笔记\n\n从白板和小测里整理，2027-01-01\n\n### 第 1 节 折扣与现价\n\n**小测答错过**\n\n- 一件外套打六折。把原价平均分成 $100$ 份，要付多少份，能省多少份？\n  - 答案：付 $60$ 份，省 $40$ 份\n  - 六折的折扣率是 $60\\%$，表示每 $100$ 份要付 $60$ 份。省下的是剩余的 $100-60=40$ 份。\n\n\n---\n来源笔记：[[",
+            "secretsLeaked": false
+          }
+        }
+      ]
+    },
+    "claude": {
+      "backend": "claude",
+      "label": "Claude Code ACP (@agentclientprotocol/claude-agent-acp 0.120.1)",
+      "accepted": false,
+      "blockedReason": "createCourse: prompt bridge reported errors: Authentication required",
+      "settings": {
+        "backend": "claude",
+        "cliPath": "/tmp/obsidsh-gate-c-tools/node_modules/.bin/claude-agent-acp",
+        "model": "",
+        "effort": "default"
+      },
+      "capabilities": {
+        "protocolVersion": 1,
+        "mcp": {
+          "stdio": true,
+          "http": true
+        },
+        "load": true,
+        "resume": true,
+        "list": true,
+        "close": true,
+        "images": true,
+        "systemPromptAppend": true,
+        "workspaceInstructions": true,
+        "configOptions": true
+      },
+      "controlPlane": {
+        "sessionOpened": false,
+        "internalCourseId": "48837acb-cc4a-46be-8510-8743215e1c7e",
+        "acpSessionId": "20390ec3-9493-47a8-8ab7-790ab6ab97df"
+      },
+      "secretsLeaked": false,
+      "clockAdvancedTo": null,
+      "exportedNotePath": null,
+      "stages": [
+        {
+          "name": "01-current-note-to-course-and-diagnostic-questions",
+          "status": "blocked",
+          "durationMs": 3534,
+          "detail": "createCourse: prompt bridge reported errors: Authentication required",
+          "evidence": null
+        },
+        {
+          "name": "02-intake-answers",
+          "status": "skipped",
+          "durationMs": 0,
+          "detail": null,
+          "evidence": null
+        },
+        {
+          "name": "03-route-edit-and-confirm",
+          "status": "skipped",
+          "durationMs": 0,
+          "detail": null,
+          "evidence": null
+        },
+        {
+          "name": "04-whiteboard-lesson",
+          "status": "skipped",
+          "durationMs": 0,
+          "detail": null,
+          "evidence": null
+        },
+        {
+          "name": "05-ask-question",
+          "status": "skipped",
+          "durationMs": 0,
+          "detail": null,
+          "evidence": null
+        },
+        {
+          "name": "06-quiz-create-and-answer",
+          "status": "skipped",
+          "durationMs": 0,
+          "detail": null,
+          "evidence": null
+        },
+        {
+          "name": "07-spaced-review-recall",
+          "status": "skipped",
+          "durationMs": 0,
+          "detail": null,
+          "evidence": null
+        },
+        {
+          "name": "08-restart-recovery-and-resume",
+          "status": "skipped",
+          "durationMs": 0,
+          "detail": null,
+          "evidence": null
+        },
+        {
+          "name": "09-notes-writeback-with-backlink-and-privacy",
+          "status": "skipped",
+          "durationMs": 0,
+          "detail": null,
+          "evidence": null
+        }
+      ]
+    }
+  },
+  "realObsidian": {
+    "version": "1.16.2",
+    "pluginArtifacts": [
+      "main.js",
+      "manifest.json",
+      "styles.css"
+    ],
+    "isolatedUserDataDir": "/tmp/obsidsh-obsidian-e2e/user-data",
+    "isolatedVault": "/tmp/obsidsh-obsidian-e2e/Vault",
+    "preRestartStages": [
+      {
+        "name": "home-and-course-native-dom",
+        "ok": true,
+        "durationMs": 1038,
+        "value": {
+          "courseId": "92406afb-fc63-456b-9f42-756a630ced4d",
+          "homeOk": true,
+          "coursePage": true,
+          "intakeEl": true,
+          "textSample": "折扣计算笔记askingshort改名置顶收起来（归档）删除（可恢复）停止当前任务讲法: 你看着办直接上手简单上手按书上的来讲法: 你看着办学法: 你看着办听老师讲先自己试自己讲一遍学法: 你看着办开启概念图谱诊断先问你几句第 1 题，共 5 题你现在的基础是？完全没接触过听说过，没细想过大概知道，但说不清楚懂一点，卡在某个地方就这样你看着办"
+        }
+      },
+      {
+        "name": "intake-to-route-draft-dom",
+        "ok": true,
+        "durationMs": 12856,
+        "value": {
+          "phase": "draft",
+          "lessons": [
+            "折扣与折扣率",
+            "满减与实付金额"
+          ],
+          "domPhase": "draft",
+          "domText": "折扣计算笔记draftshort改名置顶收起来（归档）删除（可恢复）停止当前任务讲法: 你看着办直接上手简单上手按书上的来直接上手学法: 你看着办听老师讲先自己试自己讲一遍听老师讲开启概念图谱诊断2 节 · 约 14 分钟折扣与折扣率 · 第 1 天 · 7 分钟 · 未开始能根据原价和折数算出商品现价。打开上课小测满减与实付金额 · 第 1 天 · 7 分钟 · 未开始能先判断是否达到满减门槛，再算出实付金额。打开上课小测只有你确认后才会开始上课；导师不能替你确认。就按这个上自己改路线请导师改这节课还没有小测出题 / 再出一份查看小抄导出课后小抄到 Vault"
+        }
+      },
+      {
+        "name": "route-edit-confirm",
+        "ok": true,
+        "durationMs": 898,
+        "value": {
+          "confirmed": true,
+          "phase": "learning",
+          "lessonId": "l1"
+        }
+      },
+      {
+        "name": "whiteboard-teach-and-view",
+        "ok": true,
+        "durationMs": 56609,
+        "value": {
+          "lessonId": "l1",
+          "segments": 3,
+          "wbDom": true,
+          "buttons": [
+            "播放",
+            "下一步",
+            "重讲上一步",
+            "连续讲",
+            "自己读",
+            "举手",
+            "重讲本节",
+            "笔记",
+            "换我来讲",
+            "分享课堂",
+            "背景: 液态玻璃",
+            "停止",
+            "选择/拖动",
+            "画笔",
+            "荧光笔",
+            "橡皮",
+            "文字",
+            "圈选提问",
+            "撤销",
+            "放上白板"
+          ],
+          "caption": "先看一个具体的场景：一件商品原价 200 元，店里打八折，收银台该收多少钱？",
+          "wbText": " 6px; margin-top: 6px; }\n.dsh-grind-wb-export-area { width: 100%; min-height: 120px; }\n.dsh-grind-wb-sketch { border: 1px solid var(--background-modifier-border); }\n.dsh-grind-wb-inline-label { margin-right: 8px; }\n.dsh-grind-wb-clickable { cursor: pointer; }\n暂停下一步重讲上一步连续讲自己读倍速0.5×0.75×1×1.25×1.5×2×3×举手重讲本节笔记换我来讲分享课堂背景: 液态玻璃停止选择/拖动画笔荧光笔橡皮文字圈选提问撤销inkblueredgreenamber放上白板先看一个具体的场景：一件商品原价 200 元，店里打八折，收银台该收多少钱？文字提问发送折扣率重听此段纠错原价 200 元，打八折 → 该付多少元？这在实际生活里有什么用？折扣率和打折是同一回事吗？为什么是乘百分比，不是直接减？语音不可用，已切换为字幕播放"
+        }
+      },
+      {
+        "name": "ask-question-in-obsidian",
+        "ok": true,
+        "durationMs": 7126,
+        "value": {
+          "replyChars": 79,
+          "replyExcerpt": "把两件商品的原价加起来，分别按折扣和满减各算一次实付金额，哪种方式算出的金额更低就更划算。注意满减要先看总价是否达到门槛，而且只减固定金额；折扣则按比例减少。"
+        }
+      },
+      {
+        "name": "quiz-create-answer-and-view",
+        "ok": true,
+        "durationMs": 9854,
+        "value": {
+          "quizNo": 1,
+          "questionCount": 4,
+          "leakedBeforeAnswer": false,
+          "doneAfter": true,
+          "correct": 3,
+          "futureReviewCards": 4,
+          "dueTodayNow": 0
+        }
+      },
+      {
+        "name": "review-native-route-dom",
+        "ok": true,
+        "durationMs": 1020,
+        "value": {
+          "reviewDomExists": true,
+          "textSample": "",
+          "rootFound": false
+        }
+      }
+    ],
+    "postRestart": {
+      "allPassedAssertions": {
+        "autoLoadedAfterRestart": true,
+        "localVaultRecovered": false,
+        "nativeSessionReused": true,
+        "postRestartPromptOk": true,
+        "noDuplicateCourse": true,
+        "exportedOnDisk": true,
+        "backlinkPresent": true,
+        "noRouteTokenLeak": true,
+        "openedInMarkdownView": true,
+        "backlinkNavigatedToOriginal": false
+      },
+      "result": {
+        "autoLoadedAfterRestart": true,
+        "confirmed": true,
+        "phase": "learning",
+        "lessonsCount": 2,
+        "segmentsCount": 5,
+        "quizDone": true,
+        "oldAcpId": "0fd3f3a7-fa31-4bc9-891c-462fc5b5ee7a",
+        "newAcpId": "0fd3f3a7-fa31-4bc9-891c-462fc5b5ee7a",
+        "nativeSessionReused": true,
+        "postRestartPrompts": [
+          {
+            "prompted": true,
+            "stopReason": "end_turn",
+            "error": null
+          }
+        ],
+        "postRestartReply": "现价 = 原价 × 折扣率；例如打八折时，折扣率就是 80%。",
+        "courseCountAfterRestart": 1,
+        "exportedPath": "DSH-Grind/学习笔记/折扣计算笔记.md",
+        "exportedTextLength": 198,
+        "exportedPreview": "# 折扣计算笔记\n\n从白板和小测里整理，2026-12-31\n\n### 第 1 节 折扣与折扣率\n\n**小测答错过**\n\n- 某商品打九折，它的折扣率是多少？\n  - 答案：$90\\%$\n  - 折扣率是现价占原价的百分比，九折就是 $90\\%$。$10\\%$ 是把「便宜了 $10\\%$」和折扣率弄反了，$9\\%$ 是把九折直接读成了 $9\\%$。\n\n\n---\n来源笔记：[[折扣计算笔记]]\n",
+        "backlinkPresent": true,
+        "routeTokenInNoteOrAgent": false,
+        "openedInMarkdownView": true,
+        "backlinkClickedNavigatedTo": null
+      },
+      "localVaultRecoveredNote": "segmentsCount was 5 (expected object in that script compared against pre-restart 4) because an earlier post-restart ask turn had already appended one segment to Vault before export threw. All recovered values matched disk state. Link check in that script also returned null because note was in Live Preview CodeMirror; re-tested in Reading view (see backlinkVerification) and navigation succeeded.",
+      "backlinkNote": "Expected-object backlinkNavigatedToOriginal was false in post-restart.mjs only due to Live Preview vs Reading view query; verified separately in Reading view (click returned activePath=素材/折扣计算笔记.md)."
+    },
+    "backlinkVerification": {
+      "wikilinkInNote": "[[素材/折扣计算笔记|折扣计算笔记]]",
+      "href": "素材/折扣计算笔记",
+      "metadataCacheDest": "素材/折扣计算笔记.md",
+      "readingViewClickNavigatedActiveFileTo": "素材/折扣计算笔记.md",
+      "verifiedVia": "CDP Runtime.evaluate in real Obsidian MarkdownView preview mode after full plugin reload"
+    }
+  },
+  "initialFailuresRecorded": [
+    "DSH initial default model deepseek-v4-flash resolved to provider route deepseek-official and real prompt failed: no API key for provider route \"deepseek-official\" (DEEPSEEK_API_KEY not set). Re-run with authenticated account route [\"deepseek-account\",\"deepseek-flash\"] passed 9/9.",
+    "Codex initial model selection \"gpt-6.3-astra[low]\" failed select_config with ModelUnavailableError Invalid params because Codex configOptions model select uses \"gpt-6.3-astra\" and separate reasoning_effort select uses \"low\". After separating fields Codex passed 9/9.",
+    "Claude Code full loop failed on real prompt: Authentication required (-32000). initialize and session/new succeeded; not claimed as passed.",
+    "Real Obsidian first mount failed GrindView construction (options accessed before subclass init), then setClass multi-token InvalidCharacterError, then vault.create missing parent folder, then ambiguous basename-only wikilink; all four fixed and re-verified in real Obsidian."
+  ]
+}

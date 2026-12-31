@@ -568,6 +568,7 @@ export class ItemView extends Component {
     this.leaf = leaf;
     this.app = {} as ObsidianApp;
     this.containerEl = document.createElement('div');
+    this.getViewType();
   }
 
   getViewType(): string {
