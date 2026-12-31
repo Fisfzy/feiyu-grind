@@ -1,35 +1,52 @@
 # obsidsh-grind
 
-DSH-Grind 的 Obsidian 桌面版迁移项目。
+DSH-Grind 的 Obsidian macOS 桌面版插件（完整版初稿 `v0.1.0`）。
 
-目标形态：Obsidian 原生学习界面与 Vault 数据层 + ACP v1 多 Agent 后端 + MCP 教学工具桥接。
+形态架构：**Obsidian 原生学习界面与 Vault 数据层 + ACP v1 多 Agent 后端 + 本机 MCP 教学工具桥接**，最终仅打包为三文件发布产物（`main.js`、`manifest.json`、`styles.css`），`isDesktopOnly: true`，`minAppVersion: 1.13.0`。
 
-## 当前状态（Gate C / v0.1 学习闭环，2026-12-31）
+## 当前状态（完整版初稿 Gate A–F，2027-01-01）
 
-- 基线与上游：原项目 `SenmuuuuW/dsh-Grind` `origin/main@71d59cd`（包版本 `0.4.2`）；本仓库 `https://github.com/Fisfzy/obsidsh-grind`，版本 `0.1.0`。
-- 已完成 T01–T23 基座、Vault 仓储、课程/诊断/小测/复习、原生视图外壳、白板、资料书架与 ACP Provider 的合并和 composition root 接通（`src/app/GrindRuntime.ts`、`src/app/GrindPlugin.ts`）。
-- 原生已接入主页、课程页（摸底/路线/小测/管理/导出）、白板课堂页、回顾页和设置页；15 个 MCP 教学工具（5 `course_*`、6 `tutor_*`、3 `whiteboard_*`、`book_read`）通过本机 `127.0.0.1` 随机端口 HTTP loopback 挂载到 ACP 会话（不支持 HTTP MCP 的后端回退到 `main.js --obsidsh-mcp-bridge` stdio 桥）。
+- **上游基线**：`SenmuuuuW/dsh-Grind` `origin/main@71d59cd`（包版本 `0.4.2`）；本仓库 `obsidsh-grind` 版本 `0.1.0`。
+- **完整总装已到位**：
+  - **1:1 原版 DSH 学习主页**：快捷栏（模型 / 语音 / 关于）、今天区（日期、鼓励语气泡、鲸鱼娘立绘、40 周学习热力图、学习统计、DeepSeek 模型时间线）、续学条、扇形回顾卡、Composer 四学法与完整资料托盘（拖放、本地文件、Obsidian 笔记/文件夹、网课/教材、课程转移包导入、目录勾选、扫描件 OCR 确认）、学科封面书架（筛选/搜索/置顶/改名/归档/30 天回收站与 8 秒撤销）及试听课，全面适配 Obsidian 浅色与深色主题变量。
+  - **课程、诊断、小测与间隔复习**：短时间搞懂、长期自学、复习备考、读懂论文；摸底问答、知识图谱、路线生成与编辑、带图小测、速通复习与间隔复习；支持从当前笔记、编辑器选区及文件右键菜单一键开课。
+  - **互动白板、426 个实验与电路**：讲课播放/倍速/逐步推进、公式与图形、圈选/划词提问、举手/纠错/重画、画笔/荧光笔/橡皮/文字批注与自动保存；全部 426 个物理/化学/数学/生物/计算机互动实验台与交互式电路工作台均已接入白板与带图题。
+  - **桌面文档管线与网络资料**：内嵌压缩 PDF reader（单文件打包进 `main.js`）、PDF/图片/扫描件、macOS Vision OCR（需用户确认）、LibreOffice Word/PPT 转换、论文拆解与图表裁切、往年试卷拆题、逐页恢复；公开网页、网络课程与教材推荐。
+  - **语音、费曼复述、分享导出与 DSH 只读迁移**：系统语音、DeepSeek / OpenAI 兼容 TTS、GPT-SoVITS、录音与 ASR/文字降级、Vault 外外部大文件缓存隔离；课后 Markdown、考前小抄、个人白板笔记、带 CSP `sha256` 零网络依赖的单课离线 HTML、课程转移包（隐私过滤，不含私密回答与密钥）、打印及只读 DSH 历史迁移（Schema 校验、剥离密钥、隔离备份损坏记录）。
+  - **Obsidian 插件命令（7 条）**：`open-home`、`continue-study`、`open-review`、`learn-from-current-note`、`learn-from-selection`、`open-share-modal`、`migrate-dsh-history`，外加文件管理器右键菜单开课入口。
 
-### 真实后端与实机验收状态（详见验收报告）
+## 多后端真实 ACP 验证状态
 
-| 后端 | ACP 控制面 | 完整 Gate C 闭环（真实模型回合） | 说明 |
+| 后端 | ACP 控制面 | 完整 Gate C 真实模型闭环 | 说明 |
 |---|---|---|---|
-| DSH ACP（`dsh --profile acp`） | 通过 | **通过**（真实 macOS Obsidian 1.16.2 内核心流程亦通过） | 使用本机已登录的 `deepseek-account` 路由（`deepseek-flash`）；`deepseek-official` 因未配置 `DEEPSEEK_API_KEY` 失败（已如实记录） |
-| Codex ACP（`@agentclientprotocol/codex-acp` 2.18.0） | 通过 | **通过**（重启原生会话 `session/resume` 复用 sessionId） | 模型 `gpt-6.3-astra`、推理档位 `low`，使用本机 Codex `config.toml` 配置的自定义 provider |
-| Claude Code ACP（`@agentclientprotocol/claude-agent-acp` 0.120.1） | `initialize` 与 `session/new` 通过 | **未通过/未验证：缺登录授权** | 首个 `session/prompt` 返回 `-32000 Authentication required`；机器无 Claude 登录或 API Key |
+| **DSH ACP**（`dsh --profile acp`） | 通过（`dshRealBackend.test.ts` 每次 `pnpm test` 实测） | **通过**（真实 macOS Obsidian 实机亦通过） | 使用本机已登录的 `deepseek-account`（`deepseek-flash`）；`deepseek-official` 因未配置 `DEEPSEEK_API_KEY` 跳过/失败；2027-01-01 复跑时因代理网络瞬时抖动遇到 `DeepSeek Messages transport failed`（详见交付报告） |
+| **Codex ACP**（`@agentclientprotocol/codex-acp`） | 通过 | **通过**（含重启 `session/resume` 复用） | 已在 Gate C 验证完整闭环；2027-01-01 复跑通过前 3 阶段（因会话关闭中断于第 4 阶段） |
+| **Claude Code ACP**（`@agentclientprotocol/claude-agent-acp`） | `initialize` 与 `session/new` 通过 | **未通过/未验证：本机缺少 Claude 登录授权** | 首个 `session/prompt` 返回 `-32000 Authentication required`（本机未安装/未登录 `claude`） |
 
-- 详细证据、失败记录、未验证项见 [Gate C 集成与真实验收报告](docs/gate-c-verification.md)，以及 [功能矩阵](docs/baseline-matrix.md) §11 的当前实现/验收状态。
-- 当前仍在推进 Gate C 之后的扩展包（实验 T30、文档 T31、语音 T32、网络课程 T33、分享/迁移 T34），本报告不宣称完整版 Gate D–F 完成。
+> 完整任务交付证据、功能覆盖矩阵、实机回归结果与未验证项见 [完整版初稿交付报告](docs/release-report-v0.1.md)。
 
-## 文档
+## 安装到 macOS Obsidian
 
-- [迁移基线与功能矩阵](docs/baseline-matrix.md)：99 项公开功能基线映射 + §11 Gate C 实现/真实验收矩阵
-- [Gate C 集成与真实验收报告](docs/gate-c-verification.md)
-- [Obsidian 原生迁移与 ACP/MCP 实施规划](docs/migration-plan.md)
-- [v0.1 one-shot 实施规格](docs/one-shot-v0.1.md)
-- [完整版 Swarm one-shot 执行规划](docs/swarm-full-version-plan.md)
+### 1. 环境与外部工具要求
+- **Obsidian Desktop** `>= 1.13.0`（macOS）
+- **至少一个已登录的 ACP Agent CLI**：
+  - `dsh`（DeepSeek Harness，需完成登录或配置 `DEEPSEEK_API_KEY`）
+  - 或 `codex`（需完成 Codex CLI 登录 / `config.toml` 配置）
+  - 或 `claude`（需完成 Claude Code 登录）
+- **可选桌面增强工具**：
+  - Word / PPT 转换：本机安装 LibreOffice（`soffice`）
+  - 扫描件本机 OCR：macOS 原生 Vision（自动检测，无需额外安装）
+  - 云端 TTS / ASR / 网页搜索：在语音设置或插件设置中按需配置密钥（保存在 Obsidian `SecretStorage`，不写入 Vault）
 
-## 开发与安装
+### 2. 安装三件套
+1. 在 Obsidian Vault 下创建插件目录：`<Vault>/.obsidian/plugins/obsidsh-grind/`
+2. 将仓库根目录的三个产物复制到该目录：
+   - `main.js`
+   - `manifest.json`
+   - `styles.css`
+3. 在 Obsidian 设置 → 第三方插件中启用 **DSH Grind**，进入插件设置页选择 Agent 后端与 Vault 数据目录（默认 `DSH-Grind`）。
+
+## 开发与验证命令
 
 要求 Node.js 24（`>=24 <25`）、pnpm 10.14。
 
@@ -41,11 +58,18 @@ pnpm test
 pnpm build
 ```
 
-`pnpm build` 在仓库根目录生成发布三件套 `main.js`、`manifest.json`、`styles.css`。安装到开发 Vault 时，将这三个文件放入 `<Vault>/.obsidian/plugins/obsidsh-grind/`，在 Obsidian 设置中启用「DSH Grind」并在设置页选择 Agent 后端（DSH 需完成账号登录或配置 `DEEPSEEK_API_KEY`；Claude Code 需先完成 Claude 登录；Codex 使用其 CLI `config.toml`/登录配置）。
-
-默认 `pnpm test` 中的真实模型 Gate C 闭环测试默认跳过（避免离线或常规回归产生计费调用），但会真实运行 DSH 控制面 `initialize/session/new/close` 测试（`tests/integration/dshRealBackend.test.ts`）。手动运行真实三后端 Gate C 验收：
+手动运行真实多后端 Gate C 闭环验收（会产生真实模型调用）：
 
 ```bash
 pnpm build
 OBSIDSH_GATE_C_REAL=1 OBSIDSH_GATE_C_BACKENDS=dsh,codex,claude pnpm vitest run tests/integration/gateCRealAcp.test.ts --reporter=verbose
 ```
+
+## 规划与验收文档
+
+- [完整版初稿交付报告（v0.1.0）](docs/release-report-v0.1.md)
+- [迁移基线与功能矩阵](docs/baseline-matrix.md)
+- [Gate C 集成与真实验收报告](docs/gate-c-verification.md)
+- [完整版 Swarm one-shot 执行规划](docs/swarm-full-version-plan.md)
+- [Obsidian 原生迁移与 ACP/MCP 实施规划](docs/migration-plan.md)
+- [v0.1 one-shot 实施规格](docs/one-shot-v0.1.md)
