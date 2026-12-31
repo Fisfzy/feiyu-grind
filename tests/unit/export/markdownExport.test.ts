@@ -54,7 +54,7 @@ describe('Markdown export and non-overwrite Vault writes', () => {
       sourceLink: sourceWikiLink({ kind: 'file', name: '线性代数.md', path: '笔记/线性代数.md' }),
       jots: [{ kind: 'text', id: 'j1', color: 'blue', at: 's1:0', unit: 16, x: 1, y: 2, text: 'JOT-私密想法' }],
     });
-    expect(personal).toContain('[[线性代数]]');
+    expect(personal).toContain('[[笔记/线性代数|线性代数]]');
     expect(personal).toContain('PRIVATE-Q-为什么要转置？');
     expect(personal).toContain('JOT-私密想法');
     expect(personal).toContain('内积');

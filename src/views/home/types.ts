@@ -52,6 +52,7 @@ export interface HomeComposerSlotOptions {
 
 export interface HomeComposerSlotResult {
   refresh?: () => void;
+  setFirst?: (first: boolean) => void;
   dispose?: () => void;
 }
 

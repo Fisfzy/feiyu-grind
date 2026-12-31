@@ -60,6 +60,8 @@ export class GrindPlugin extends Plugin {
       : createGrindRuntime({
           app: this.app,
           getSettings: () => this.settings,
+          updateSettings: (patch) => this.updateSettings(patch),
+          pluginVersion: this.manifest.version,
           events: this.events,
           logger: this.logger.child('runtime'),
           permissionConfirm: this.pluginOptions.permissionConfirm ?? createModalPermissionConfirm(this.app),
@@ -186,6 +188,8 @@ export class GrindPlugin extends Plugin {
       : createGrindRuntime({
           app: this.app,
           getSettings: () => this.settings,
+          updateSettings: (patch) => this.updateSettings(patch),
+          pluginVersion: this.manifest.version,
           events: this.events,
           logger: this.logger.child('runtime'),
           permissionConfirm: this.pluginOptions.permissionConfirm ?? createModalPermissionConfirm(this.app),
@@ -227,8 +231,8 @@ export class GrindPlugin extends Plugin {
     };
   }
 
-  private delegatingShellRoutes(): Record<'course' | 'whiteboard' | 'review', RouteRenderer> {
-    const wrap = (kind: 'course' | 'whiteboard' | 'review'): RouteRenderer => {
+  private delegatingShellRoutes(): Record<'home' | 'course' | 'whiteboard' | 'review', RouteRenderer> {
+    const wrap = (kind: 'home' | 'course' | 'whiteboard' | 'review'): RouteRenderer => {
       return (ctx) => {
         const renderer = this.runtime?.shellRoutes[kind];
         if (renderer) return renderer(ctx);
@@ -236,6 +240,7 @@ export class GrindPlugin extends Plugin {
       };
     };
     return {
+      home: wrap('home'),
       course: wrap('course'),
       whiteboard: wrap('whiteboard'),
       review: wrap('review'),

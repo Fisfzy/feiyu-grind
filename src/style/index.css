@@ -1,4 +1,11 @@
 @import './shell.css';
+@import './dsh-ui.css';
+@import './dsh-study.css';
+
+.dsh-grind-view-content {
+  padding: 0;
+  overflow: hidden;
+}
 
 .dsh-grind-root {
   display: flex;
@@ -8,6 +15,29 @@
   gap: var(--size-4-2);
   color: var(--text-normal);
   background: var(--background-primary);
+}
+
+.dsh-grind-root[data-route-kind='home'] {
+  padding: 0;
+  gap: 0;
+}
+
+.dsh-grind-root[data-route-kind='home'] > .dsh-grind-topbar {
+  display: none;
+}
+
+.dsh-grind-root[data-route-kind='home'] > .dsh-grind-route-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dsh-grind-root[data-route-kind='home'] .dsh-grind-route-home {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  gap: 0;
 }
 
 .dsh-grind-status {

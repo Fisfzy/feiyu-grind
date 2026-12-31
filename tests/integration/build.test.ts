@@ -29,9 +29,10 @@ describe('production build contract', () => {
       class FakeSettingTab {}
       class FakeComponent {}
       class FakeItemView {}
+      class FakeModal {}
       const originalLoad = Module._load;
       Module._load = function (id, ...rest) {
-        if (id === 'obsidian') return { Plugin: FakePlugin, PluginSettingTab: FakeSettingTab, Component: FakeComponent, ItemView: FakeItemView };
+        if (id === 'obsidian') return { Plugin: FakePlugin, PluginSettingTab: FakeSettingTab, Component: FakeComponent, ItemView: FakeItemView, Modal: FakeModal };
         if (id === 'electron') return {};
         return originalLoad.call(this, id, ...rest);
       };

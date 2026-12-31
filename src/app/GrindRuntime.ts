@@ -42,6 +42,7 @@ import { matchRegisteredTeachingToolName, TeachingPermissionGate } from '../core
 import { TeachingToolRegistry } from '../core/tools/base/TeachingToolRegistry';
 import { createBookReadTool, registerBookReadTool } from '../core/tools/book';
 import { registerLectureTools } from '../core/tools/lecture';
+import { createDeepSeekWeb, TextbookService, WebCourseService } from '../core/web';
 import type { LoopbackMCPRoute } from '../mcp';
 import { buildStdioBridgeLaunchFromRoute, LoopbackMCPServer, TEACHING_MCP_SERVER_NAME, toACPHttpMcpServer } from '../mcp';
 import type { VaultRepositories } from '../platform/vault';
@@ -50,6 +51,7 @@ import { createWhiteboardRouteRenderer } from '../views/board';
 import type { LessonExportPort } from '../views/board/ports';
 import { createCourseLearningRouteRenderers, createCourseShellDataSource } from '../views/course';
 import type { PartialShellRouteRenderers, ShellDataSource } from '../views/shell/types';
+import { createDshHomeRouteRenderer } from './createHomeRoute';
 
 export interface CoursePromptReportEntry {
   readonly runId: RunId;
@@ -67,6 +69,8 @@ export interface CoursePromptReportEntry {
 export interface GrindRuntimeOptions {
   readonly app: App;
   readonly getSettings: () => GrindSettings;
+  readonly updateSettings?: ((patch: Partial<GrindSettings>) => Promise<void>) | undefined;
+  readonly pluginVersion?: string | undefined;
   readonly events: GrindEventBus;
   readonly logger?: Logger;
   readonly now?: () => Date;
@@ -485,10 +489,13 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
     courseId: CourseId,
     book: LibraryBook,
     signal?: AbortSignal,
+    spans?: readonly Span[],
   ): Promise<void> => {
-    await shelf.access.grantBook(courseId, book, undefined, signal);
+    const resolvedSpans: readonly Span[] =
+      spans && spans.length > 0 ? spans : book.picks.length > 0 ? book.picks : [[1, Math.max(1, book.pages)]];
+    await shelf.access.grantBook(courseId, book, resolvedSpans, signal);
     const current: Record<string, readonly (readonly [number, number])[]> = { ...(grantsState.grants[courseId] ?? {}) };
-    current[book.id] = (book.picks.length > 0 ? book.picks : [[1, Math.max(1, book.pages)] as const]).map(
+    current[book.id] = resolvedSpans.map(
       (span) => [span[0], span[1]] as [number, number],
     );
     grantsState = { version: 1, grants: { ...grantsState.grants, [courseId]: current } };
@@ -579,7 +586,26 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
     },
   });
 
+  const deepseekWeb = createDeepSeekWeb({
+    secretStorage: secretStorageOf(app),
+  });
+  const webCourses = new WebCourseService({ deepseek: deepseekWeb, shelf });
+  const textbooks = new TextbookService();
+
   const shellRoutes: PartialShellRouteRenderers = {
+    home: createDshHomeRouteRenderer({
+      app,
+      module: createdModule,
+      repos,
+      shelf,
+      webCourses,
+      textbooks,
+      getSettings,
+      updateSettings: options.updateSettings,
+      grantBookForCourse,
+      pluginVersion: options.pluginVersion,
+      now,
+    }),
     ...createCourseLearningRouteRenderers(createdModule.course),
     whiteboard: createWhiteboardRouteRenderer({
       classroom,

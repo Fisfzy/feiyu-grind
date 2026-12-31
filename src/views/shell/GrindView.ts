@@ -172,6 +172,7 @@ export class GrindView extends ItemView {
     this.mounted = true;
 
     const host = (this as unknown as { contentEl?: HTMLElement }).contentEl ?? this.containerEl;
+    host.classList.add(grindClass('view-content'));
     clearChildren(host);
     const root = host.appendChild(createDiv({ className: `${grindClass('root')} ${grindClass('shell')}` }, host.ownerDocument));
     this.rootEl = root;
@@ -255,6 +256,7 @@ export class GrindView extends ItemView {
 
   private renderChrome(): void {
     if (!this.mounted || !this.breadcrumbEl || !this.topbarEl || !this.chromeScope) return;
+    this.rootEl?.setAttribute('data-route-kind', this.navigator.current.kind);
     this.backButton?.setText(this.i18n.t('nav.back'));
     this.backButton?.setDisabled(!this.navigator.canGoBack);
 

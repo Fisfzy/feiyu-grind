@@ -120,6 +120,7 @@ await build({
   platform: 'node',
   target: 'es2022',
   charset: 'utf8',
+  loader: { '.webp': 'dataurl' },
   external: ['obsidian', 'electron', ...builtinModules, 'node:*'],
   outfile: ${JSON.stringify(mainJsPath)},
   sourcemap: false,

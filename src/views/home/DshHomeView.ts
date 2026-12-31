@@ -327,6 +327,7 @@ export class DshHomeView extends ObsidianComponent {
 
     if (this.orderLoaded || this.failed) {
       this.ensureComposer(first);
+      this.composerHandle?.setFirst?.(first);
       if (this.composerHost) nodes.push(this.composerHost);
       if (first) nodes.push(this.sampleCard.el);
     }
@@ -335,7 +336,7 @@ export class DshHomeView extends ObsidianComponent {
     if (shouldShelf) nodes.push(this.shelfSection.el);
     if (latest) nodes.push(this.sampleAgainBtn);
     nodes.push(this.creditEl);
-    this.bodyEl.replaceChildren(...nodes);
+    this.syncBodyChildren(nodes);
 
     const planning = out.some(({ course }) => course?.phase === 'planning');
     if (planning && this.planningTimer === null && !this.disposed) {
@@ -345,6 +346,21 @@ export class DshHomeView extends ObsidianComponent {
       this.registerInterval(this.planningTimer);
     } else if (!planning) {
       this.clearPlanningTimer();
+    }
+  }
+
+  private syncBodyChildren(nodes: readonly HTMLElement[]): void {
+    const keep = new Set<Node>(nodes);
+    for (const child of Array.from(this.bodyEl.childNodes)) {
+      if (!keep.has(child)) child.remove();
+    }
+    let cursor: ChildNode | null = this.bodyEl.firstChild;
+    for (const node of nodes) {
+      if (node === cursor) {
+        cursor = cursor.nextSibling;
+        continue;
+      }
+      this.bodyEl.insertBefore(node, cursor);
     }
   }
 
