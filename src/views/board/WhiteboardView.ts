@@ -1,0 +1,1547 @@
+import type { App } from 'obsidian';
+import { Component } from 'obsidian';
+
+import type { GrindController } from '../../contracts/controller';
+import { toGrindError } from '../../contracts/errors';
+import type { GrindEventBus } from '../../contracts/events';
+import type { CourseId } from '../../contracts/ids';
+import { courseLessonKey } from '../../contracts/ids';
+import type { LectureClassroom } from '../../core/lecture/classroom';
+import { lessonSheetMarkdown, notesOf, sharedOf } from '../../core/lecture/exportData';
+import type { PictureLibrary } from '../../core/lecture/pictures';
+import { inviteOf, verdictText } from '../../core/model/lecture/guess';
+import type { Jot, JotChange } from '../../core/model/lecture/jots';
+import type { JotColor } from '../../core/model/lecture/jots-limits';
+import { withJots } from '../../core/model/lecture/jots-limits';
+import { JOT_COLORS } from '../../core/model/lecture/jots-limits';
+import { scaleOf } from '../../core/model/lecture/physics/prediction';
+import { modelOf, settings } from '../../core/model/lecture/physics/registry';
+import { aloudOf } from '../../core/model/lecture/said';
+import { actionMs, speechMs } from '../../core/model/lecture/timing';
+import type {
+  Action, Circled, LectureView, Locale, Picture, SavedNotes, SharedLesson, ToldLine,
+} from '../../core/model/lecture/types';
+import { stepKey } from '../../core/model/lecture/types';
+import type { LiquidGlassController, Voice } from '../../whiteboard';
+import {
+  createLiquidGlass, createLocalVoice,
+defaultGuessFor, focusOf,   foldBoard, guessIsValid, LecturePlayer, sampleSketch41,
+} from '../../whiteboard';
+import type { I18n } from '../shared/i18n';
+import type { RouteRenderer, ShellRouteContext } from '../shell/types';
+import { circledFromRegion, circledFromText, highlightCircled } from './circle';
+import { registerBoardMessages } from './i18n';
+import type { JotTool } from './jots';
+import { dotsToPolyline, eraseJotsAt, JotHistory, jotHits, jotId, moveJot } from './jots';
+import { renderNotesPanel, renderRetellPanel } from './panels';
+import type { LessonExportRequest, WhiteboardIntegrationPorts } from './ports';
+import type { LabLocalState } from './render';
+import { renderGroup, renderInlineMath } from './render';
+import { attachBoardStyles } from './styles';
+
+const REF_JOT_WIDTH = 800;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const JOT_COLOR_VALUES: Record<JotColor, string> = {
+  ink: 'var(--text-normal)',
+  blue: '#3b82f6',
+  red: '#dc4c4c',
+  green: '#2f9e62',
+  amber: '#d99a17',
+};
+
+export interface WhiteboardViewOptions {
+  readonly parentEl: HTMLElement;
+  readonly app?: App | undefined;
+  readonly courseId: CourseId;
+  readonly lessonId: string;
+  readonly classroom: LectureClassroom;
+  readonly i18n: I18n;
+  readonly events?: GrindEventBus | undefined;
+  readonly controller?: GrindController | undefined;
+  readonly voice?: Voice | undefined;
+  readonly pictures?: Pick<PictureLibrary, 'read'> | undefined;
+  readonly integrations?: WhiteboardIntegrationPorts | undefined;
+  readonly glass?: boolean | undefined;
+  readonly autoPlay?: boolean | undefined;
+  readonly offerGuesses?: boolean | undefined;
+  readonly points?: readonly string[] | undefined;
+  readonly locale?: Locale | undefined;
+}
+
+interface ActiveDrag {
+  kind: 'circle' | 'stroke' | 'erase' | 'move' | 'sketch';
+  startClientX: number;
+  startClientY: number;
+  lastClientX: number;
+  lastClientY: number;
+  lastRefX: number;
+  lastRefY: number;
+  beforeJots: Jot[];
+  dropIds: Set<string>;
+  points: number[];
+  strokeKind?: 'pen' | 'mark';
+  moving?: Jot;
+  movingId?: string;
+  boxEl?: HTMLDivElement;
+  sketchSvg?: SVGSVGElement;
+  sketchPoly?: SVGPolylineElement;
+  sketchAction?: Extract<Action, { type: 'plot' }>;
+}
+
+export class WhiteboardClassroomView extends Component {
+  readonly player: LecturePlayer;
+  readonly sessionKey: string;
+  el!: HTMLDivElement;
+  view: LectureView | undefined;
+  jots: Jot[] = [];
+
+  private statusEl!: HTMLDivElement;
+  private captionEl!: HTMLDivElement;
+  private dockEl!: HTMLDivElement;
+  private penBarEl!: HTMLDivElement;
+  private askBarEl!: HTMLDivElement;
+  private circleBarEl!: HTMLDivElement;
+  private correctBarEl!: HTMLDivElement;
+  private guessHostEl!: HTMLDivElement;
+  private sheetWrapEl!: HTMLDivElement;
+  private sheetEl!: HTMLDivElement;
+  private groupsHostEl!: HTMLDivElement;
+  private jotsSvg!: SVGSVGElement;
+  private penCanvas!: HTMLCanvasElement;
+  private notesHostEl!: HTMLDivElement;
+  private retellHostEl!: HTMLDivElement;
+  private exportOutputEl: HTMLDivElement | null = null;
+
+  private playButton!: HTMLButtonElement;
+  private paceButton!: HTMLButtonElement;
+  private readingButton!: HTMLButtonElement;
+  private glass!: LiquidGlassController;
+  private askInput!: HTMLInputElement;
+  private jotTextInput: HTMLInputElement | null = null;
+
+  private boardScope: Component | null = null;
+  private panelScope: Component | null = null;
+  private guessScope: Component | null = null;
+  private readonly history = new JotHistory();
+  private readonly pendingPut = new Map<string, Jot>();
+  private readonly pendingDrop = new Set<string>();
+  private jotTimer: number | undefined;
+  private jotSaveChain: Promise<void> = Promise.resolve();
+  private ticker: number | undefined;
+
+  private penTool: JotTool = 'none';
+  private jotColor: JotColor = 'ink';
+  private jotTextValue = '';
+  private circleMode = false;
+  private circled: Circled | null = null;
+  private correctTarget: string | null = null;
+  private notesOpen = false;
+  private retellOpen = false;
+  private draftLines: ToldLine[] = [];
+  private draftText = '';
+  private readonly labStore = new Map<string, LabLocalState>();
+  private readonly pointOverrides = new Map<string, { readonly x: number; readonly y: number }>();
+  private readonly picturesCache = new Map<string, Picture>();
+  private readonly picturesPending = new Set<string>();
+  private guessFormOpen = false;
+  private guessDraft: number[] | null = null;
+  private guessSketch: { x: number; y: number }[] = [];
+  private lastBoardSignature = '';
+  private lastPanelSignature = '';
+  private lastFocusKey: string | undefined;
+  private lastTickAt = Date.now();
+  private drag: ActiveDrag | null = null;
+  private disposed = false;
+  private readonly unsubscribers: (() => void)[] = [];
+  private readonly penButtons: { tool: JotTool | 'circle'; el: HTMLButtonElement }[] = [];
+
+  constructor(private readonly options: WhiteboardViewOptions) {
+    super();
+    this.sessionKey = courseLessonKey(options.courseId, options.lessonId);
+    registerBoardMessages(options.i18n);
+    const initialLocale: Locale = options.locale ?? (options.i18n.getLocale() === 'en' ? 'en' : 'zh');
+    this.player = new LecturePlayer({
+      onCursor: (cursor, rate) => {
+        void this.options.classroom.reportCursor(this.sessionKey, cursor, rate).catch(() => undefined);
+      },
+      onAnchor: (segmentId, anchor) => {
+        void this.options.classroom.setAnchor(this.sessionKey, segmentId, anchor).catch(() => undefined);
+      },
+      onGuess: (segmentId, target, guess) => {
+        void this.options.classroom.submitGuess(this.sessionKey, segmentId, target, guess).catch(() => undefined);
+      },
+      verdict: (action, guess) => {
+        try {
+          return verdictText(action, guess, this.view?.lecture.locale ?? initialLocale);
+        } catch {
+          return '';
+        }
+      },
+      onVoiceFail: () => this.setStatus(this.t('wb.offlineNotice')),
+    }, options.voice ?? createLocalVoice(initialLocale));
+  }
+
+  private readyPromise: Promise<void> = Promise.resolve();
+
+  override onload(): void {
+    this.readyPromise = this.start();
+  }
+
+  async whenReady(): Promise<void> {
+    await this.readyPromise;
+  }
+
+  private async start(): Promise<void> {
+    this.buildChrome();
+    this.unsubscribers.push(this.player.subscribe(() => this.onPlayerState()));
+    this.unsubscribers.push(this.options.classroom.service.subscribe(this.sessionKey, () => {
+      if (!this.disposed) this.syncFromService();
+    }));
+    if (this.options.events) {
+      const unsub = this.options.events.subscribe('lecture:updated', (payload) => {
+        if (
+          payload.courseId === this.options.courseId &&
+          payload.lessonId === this.options.lessonId &&
+          payload.revision > this.options.classroom.service.revision(this.sessionKey)
+        ) {
+          void this.options.classroom.load(this.sessionKey).then(() => this.syncFromService());
+        }
+      });
+      this.unsubscribers.push(unsub);
+    }
+
+    try {
+      let view = await this.options.classroom.load(this.sessionKey);
+      if (!view) view = await this.options.classroom.openLesson(this.options.courseId, this.options.lessonId);
+      if (this.disposed) return;
+      this.view = view;
+      this.jots = [...this.options.classroom.service.jots(this.sessionKey)];
+      this.player.setOffer(this.options.offerGuesses ?? true);
+      this.player.load(view.segments, view.lecture.cursor, view.lecture.raised);
+      this.player.setRate(view.lecture.rate ?? 1);
+      if (this.options.autoPlay) this.player.play();
+      this.renderAll(true);
+    } catch (error) {
+      if (this.disposed) return;
+      this.setStatus(this.t('wb.loadError', { message: toGrindError(error).message }));
+      this.renderEmptyWithRetry();
+    }
+
+    this.lastTickAt = Date.now();
+    this.ticker = window.setInterval(() => {
+      if (this.disposed) return;
+      const now = Date.now();
+      const dt = Math.min(250, Math.max(0, now - this.lastTickAt));
+      this.lastTickAt = now;
+      this.player.tick(dt);
+      this.updateProgressiveUnits();
+    }, 50);
+    this.registerInterval(this.ticker);
+  }
+
+  override onunload(): void {
+    if (this.disposed) {
+      super.onunload();
+      return;
+    }
+    if (this.pendingPut.size > 0 || this.pendingDrop.size > 0) void this.flushJots();
+    this.disposed = true;
+    for (const unsub of this.unsubscribers.splice(0)) unsub();
+    if (this.ticker !== undefined) {
+      window.clearInterval(this.ticker);
+      this.ticker = undefined;
+    }
+    if (this.jotTimer !== undefined) {
+      window.clearTimeout(this.jotTimer);
+      this.jotTimer = undefined;
+    }
+    this.player.dispose();
+    for (const child of [this.boardScope, this.panelScope, this.guessScope]) {
+      if (child) this.removeChild(child);
+    }
+    this.boardScope = null;
+    this.panelScope = null;
+    this.guessScope = null;
+    this.drag = null;
+    this.el?.remove();
+    super.onunload();
+  }
+
+  async refresh(): Promise<void> {
+    const view = await this.options.classroom.load(this.sessionKey);
+    if (view && !this.disposed) {
+      this.view = view;
+      this.player.load(view.segments, view.lecture.cursor, view.lecture.raised);
+      this.syncFromService();
+    }
+  }
+
+  async flushJots(): Promise<void> {
+    if (this.jotTimer !== undefined) {
+      window.clearTimeout(this.jotTimer);
+      this.jotTimer = undefined;
+    }
+    const batch = this.takePendingJotBatch();
+    if (batch) {
+      this.jotSaveChain = this.jotSaveChain.then(async () => {
+        try {
+          await this.options.classroom.applyJots(this.sessionKey, batch);
+          if (!this.disposed) this.setStatus(this.t('wb.saved'));
+        } catch (error) {
+          for (const jot of batch.put) this.pendingPut.set(jot.id, jot);
+          for (const id of batch.drop) this.pendingDrop.add(id);
+          if (!this.disposed) {
+            this.setStatus(toGrindError(error).message);
+            this.scheduleJotSave();
+          }
+        }
+      });
+    }
+    await this.jotSaveChain;
+  }
+
+  setPenTool(tool: JotTool): void {
+    this.penTool = tool;
+    this.circleMode = false;
+    this.el.setAttribute('data-pen-mode', tool === 'pen' || tool === 'mark' || tool === 'eraser' || tool === 'text' ? 'true' : 'false');
+    this.el.setAttribute('data-circle-mode', 'false');
+    this.renderPenButtons();
+  }
+
+  setCircleMode(on: boolean): void {
+    this.circleMode = on;
+    if (on) this.penTool = 'none';
+    this.el.setAttribute('data-circle-mode', on ? 'true' : 'false');
+    this.el.setAttribute('data-pen-mode', on || this.penTool !== 'none' ? 'true' : 'false');
+    this.renderPenButtons();
+    this.renderCircleBar();
+  }
+
+  setCircled(circled: Circled | null): void {
+    this.circled = circled;
+    if (this.sheetEl) highlightCircled(this.sheetEl, circled);
+    if (this.circleBarEl) this.renderCircleBar();
+    if (this.retellOpen) this.renderPanels(true);
+  }
+
+  locateAt(at: string): void {
+    const [segmentId] = at.split(':');
+    const segId = segmentId ?? '';
+    const shownIndex = this.player.getView().beats.findIndex(({ key }) => key === at);
+    if (shownIndex < 0) {
+      const segment = this.view?.segments.find((item) => item.id === segId);
+      if (segment) this.player.replayFrom(segment.id);
+    }
+    this.renderAll(true);
+    const target = [...this.groupsHostEl.querySelectorAll<HTMLElement>('[data-at]')].find((el) => el.getAttribute('data-at') === at)
+      ?? this.groupsHostEl.querySelector<HTMLElement>(`[data-group-key="${segId}"]`);
+    target?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  }
+
+  undoJots(): boolean {
+    const entry = this.history.undo(this.jots);
+    if (!entry) return false;
+    this.jots = entry.jots;
+    this.queueJotChange(entry.change);
+    this.renderJots();
+    return true;
+  }
+
+  applyJotEdit(change: JotChange, recordUndo = true): void {
+    const before = this.jots;
+    if (recordUndo) this.history.record(before, change);
+    this.jots = withJots(before, change);
+    this.queueJotChange(change);
+    this.renderJots();
+  }
+
+  private t(key: string, params?: Readonly<Record<string, string | number>>): string {
+    return this.options.i18n.t(key, params);
+  }
+
+  private get locale(): Locale {
+    return this.view?.lecture.locale ?? this.options.locale ?? (this.options.i18n.getLocale() === 'en' ? 'en' : 'zh');
+  }
+
+  private buildChrome(): void {
+    const doc = this.options.parentEl.ownerDocument;
+    this.el = doc.createElement('div');
+    this.el.className = 'dsh-grind-wb';
+    this.el.tabIndex = 0;
+    this.el.setAttribute('data-course-id', this.options.courseId);
+    this.el.setAttribute('data-lesson-id', this.options.lessonId);
+    this.el.setAttribute('data-pen-mode', 'false');
+    this.el.setAttribute('data-circle-mode', 'false');
+    this.options.parentEl.appendChild(this.el);
+    attachBoardStyles(this.el, this);
+
+    this.dockEl = this.el.appendChild(doc.createElement('div'));
+    this.dockEl.className = 'dsh-grind-wb-dock';
+    this.penBarEl = this.el.appendChild(doc.createElement('div'));
+    this.penBarEl.className = 'dsh-grind-wb-penbar';
+    this.captionEl = this.el.appendChild(doc.createElement('div'));
+    this.captionEl.className = 'dsh-grind-wb-caption';
+    this.captionEl.setAttribute('aria-live', 'polite');
+    this.captionEl.setAttribute('data-role', 'caption');
+
+    this.guessHostEl = this.el.appendChild(doc.createElement('div'));
+    this.guessHostEl.className = 'dsh-grind-wb-guess-host';
+    this.circleBarEl = this.el.appendChild(doc.createElement('div'));
+    this.circleBarEl.className = 'dsh-grind-wb-circlebar';
+    this.correctBarEl = this.el.appendChild(doc.createElement('div'));
+    this.correctBarEl.className = 'dsh-grind-wb-correct-bar';
+    this.askBarEl = this.el.appendChild(doc.createElement('div'));
+    this.askBarEl.className = 'dsh-grind-wb-askbar';
+
+    this.sheetWrapEl = this.el.appendChild(doc.createElement('div'));
+    this.sheetWrapEl.className = 'dsh-grind-wb-sheet-wrap';
+    this.sheetEl = this.sheetWrapEl.appendChild(doc.createElement('div'));
+    this.sheetEl.className = 'dsh-grind-wb-sheet';
+    this.sheetEl.setAttribute('data-role', 'board-sheet');
+
+    this.jotsSvg = doc.createElementNS(SVG_NS, 'svg');
+    this.jotsSvg.setAttribute('class', 'dsh-grind-wb-jot-svg');
+    this.jotsSvg.setAttribute('aria-hidden', 'true');
+    this.sheetEl.appendChild(this.jotsSvg);
+
+    this.penCanvas = doc.createElement('canvas');
+    this.penCanvas.className = 'dsh-grind-wb-jot-canvas';
+    this.sheetEl.appendChild(this.penCanvas);
+
+    this.groupsHostEl = this.sheetEl.appendChild(doc.createElement('div'));
+    this.groupsHostEl.className = 'dsh-grind-wb-groups';
+
+    this.notesHostEl = this.el.appendChild(doc.createElement('div'));
+    this.retellHostEl = this.el.appendChild(doc.createElement('div'));
+    this.statusEl = this.el.appendChild(doc.createElement('div'));
+    this.statusEl.className = 'dsh-grind-wb-status';
+    this.statusEl.setAttribute('role', 'status');
+    this.statusEl.setAttribute('data-role', 'status');
+
+    this.glass = createLiquidGlass(this.el, this, { enabled: this.options.glass ?? false });
+    this.buildTransport();
+    this.buildPenBar();
+    this.buildAskBar();
+    this.renderCircleBar();
+    this.renderCorrectBar();
+
+    this.registerDomEvent(this.sheetEl, 'pointerdown', (event) => this.onPointerDown(event));
+    this.registerDomEvent(window, 'pointermove', (event) => this.onPointerMove(event));
+    this.registerDomEvent(window, 'pointerup', (event) => this.onPointerUp(event));
+    this.registerDomEvent(window, 'pointercancel', () => this.cancelDrag());
+    this.registerDomEvent(this.el, 'keydown', (event) => this.onKeyDown(event));
+  }
+
+  private buildTransport(): void {
+    const doc = this.dockEl.ownerDocument;
+    this.dockEl.replaceChildren();
+    this.playButton = this.button(this.dockEl, this.t('wb.play'), () => {
+      if (this.player.getView().phase === 'playing') this.player.pause();
+      else this.player.play();
+    }, 'dsh-grind-wb-play');
+    this.button(this.dockEl, this.t('wb.nextStep'), () => this.player.nextStep(), 'dsh-grind-wb-next');
+    this.button(this.dockEl, this.t('wb.backStep'), () => this.player.back(), 'dsh-grind-wb-back');
+    this.paceButton = this.button(this.dockEl, this.t('wb.paceFlow'), () => {
+      this.player.setPace(this.player.getView().pace === 'flow' ? 'step' : 'flow');
+    }, 'dsh-grind-wb-pace');
+    this.readingButton = this.button(this.dockEl, this.t('wb.reading'), () => {
+      this.player.setReading(!this.player.getView().reading);
+    }, 'dsh-grind-wb-reading');
+
+    const rateLabel = doc.createElement('span');
+    rateLabel.textContent = this.t('wb.rate');
+    this.dockEl.appendChild(rateLabel);
+    const rateSelect = doc.createElement('select');
+    rateSelect.setAttribute('aria-label', this.t('wb.rate'));
+    rateSelect.setAttribute('data-role', 'rate-select');
+    for (const rate of [0.5, 0.75, 1, 1.25, 1.5, 2, 3]) {
+      const option = doc.createElement('option');
+      option.value = String(rate);
+      option.textContent = `${rate}×`;
+      rateSelect.appendChild(option);
+    }
+    rateSelect.value = '1';
+    this.dockEl.appendChild(rateSelect);
+    this.registerDomEvent(rateSelect, 'change', () => {
+      const rate = Number(rateSelect.value);
+      this.player.setRate(rate);
+      void this.options.classroom.setRate(this.sessionKey, rate).catch(() => undefined);
+    });
+
+    this.button(this.dockEl, this.t('wb.raiseHand'), () => {
+      this.player.interrupt();
+      void this.options.classroom.raiseHand(this.sessionKey).then(() => this.player.asked(true)).catch((error: unknown) => this.setStatus(toGrindError(error).message));
+    }, 'dsh-grind-wb-raise-hand');
+
+    this.button(this.dockEl, this.t('wb.reteach'), () => {
+      void this.options.classroom.reteach(this.sessionKey, this.jotTextValueOrNote() || undefined).then((view) => {
+        this.view = view;
+        this.player.load(view.segments, undefined, view.lecture.raised);
+        this.player.play();
+      }).catch((error: unknown) => this.setStatus(toGrindError(error).message));
+    }, 'dsh-grind-wb-reteach');
+
+    this.button(this.dockEl, this.t('wb.showNotes'), () => {
+      this.notesOpen = !this.notesOpen;
+      if (this.notesOpen) this.retellOpen = false;
+      this.renderPanels(true);
+    }, 'dsh-grind-wb-toggle-notes');
+    this.button(this.dockEl, this.t('wb.retell'), () => {
+      this.retellOpen = !this.retellOpen;
+      if (this.retellOpen) this.notesOpen = false;
+      this.renderPanels(true);
+    }, 'dsh-grind-wb-toggle-retell');
+    this.button(this.dockEl, this.t('wb.exportShared'), () => void this.exportSharedLesson(), 'dsh-grind-wb-share');
+    this.button(this.dockEl, `${this.t('wb.background')}: ${this.t('wb.glass')}`, () => {
+      this.glass.setEnabled(!this.glass.isEnabled());
+    }, 'dsh-grind-wb-toggle-glass');
+    this.button(this.dockEl, this.t('wb.cancelRun'), () => void this.cancelRun(), 'dsh-grind-wb-cancel-run');
+  }
+
+  private reteachNoteInput: HTMLInputElement | null = null;
+
+  private jotTextValueOrNote(): string {
+    return this.reteachNoteInput?.value.trim() ?? '';
+  }
+
+  private buildPenBar(): void {
+    const doc = this.penBarEl.ownerDocument;
+    this.penBarEl.replaceChildren();
+    this.penButtons.length = 0;
+    const tools: { tool: JotTool; label: string; cls: string }[] = [
+      { tool: 'none', label: this.t('wb.selectTool'), cls: 'select' },
+      { tool: 'pen', label: this.t('wb.pen'), cls: 'pen' },
+      { tool: 'mark', label: this.t('wb.highlighter'), cls: 'highlighter' },
+      { tool: 'eraser', label: this.t('wb.eraser'), cls: 'eraser' },
+      { tool: 'text', label: this.t('wb.textTool'), cls: 'text' },
+    ];
+    for (const item of tools) {
+      const el = this.button(this.penBarEl, item.label, () => this.setPenTool(item.tool), `dsh-grind-wb-tool-${item.cls}`);
+      this.penButtons.push({ tool: item.tool, el });
+    }
+    const circleBtn = this.button(this.penBarEl, this.t('wb.circle'), () => this.setCircleMode(!this.circleMode), 'dsh-grind-wb-tool-circle');
+    this.penButtons.push({ tool: 'circle', el: circleBtn });
+    this.button(this.penBarEl, this.t('wb.undo'), () => this.undoJots(), 'dsh-grind-wb-undo');
+
+    const colorSelect = doc.createElement('select');
+    colorSelect.setAttribute('aria-label', this.t('wb.color'));
+    for (const color of JOT_COLORS) {
+      const option = doc.createElement('option');
+      option.value = color;
+      option.textContent = color;
+      colorSelect.appendChild(option);
+    }
+    this.penBarEl.appendChild(colorSelect);
+    this.registerDomEvent(colorSelect, 'change', () => {
+      if ((JOT_COLORS as readonly string[]).includes(colorSelect.value)) this.jotColor = colorSelect.value as JotColor;
+    });
+
+    const textInput = doc.createElement('input');
+    textInput.type = 'text';
+    textInput.placeholder = this.t('wb.jotPlaceholder');
+    textInput.setAttribute('aria-label', this.t('wb.jotPlaceholder'));
+    textInput.setAttribute('data-role', 'jot-text-input');
+    this.penBarEl.appendChild(textInput);
+    this.jotTextInput = textInput;
+    this.registerDomEvent(textInput, 'input', () => { this.jotTextValue = textInput.value; });
+    this.button(this.penBarEl, this.t('wb.jotAdd'), () => this.placeTextJotAtCenter(), 'dsh-grind-wb-jot-add');
+
+    const reteachNote = doc.createElement('input');
+    reteachNote.type = 'text';
+    reteachNote.placeholder = this.t('wb.reteachNote');
+    reteachNote.setAttribute('aria-label', this.t('wb.reteachNote'));
+    reteachNote.setAttribute('data-role', 'reteach-note-input');
+    this.penBarEl.appendChild(reteachNote);
+    this.reteachNoteInput = reteachNote;
+
+    this.renderPenButtons();
+  }
+
+  private renderPenButtons(): void {
+    for (const { tool, el } of this.penButtons) {
+      const pressed = tool === 'circle' ? this.circleMode : this.penTool === tool && !this.circleMode;
+      el.setAttribute('aria-pressed', String(pressed));
+    }
+  }
+
+  private buildAskBar(): void {
+    const doc = this.askBarEl.ownerDocument;
+    this.askBarEl.replaceChildren();
+    this.button(this.askBarEl, this.t('wb.textAsk'), () => {
+      this.setCircleMode(false);
+      const selected = this.selectedTextInBoard();
+      if (selected) this.askInput.value = this.askInput.value ? `${this.askInput.value} ${selected}` : selected;
+      this.askInput.focus();
+    }, 'dsh-grind-wb-text-ask');
+
+    this.askInput = doc.createElement('input');
+    this.askInput.type = 'text';
+    this.askInput.placeholder = this.t('wb.askPlaceholder');
+    this.askInput.setAttribute('aria-label', this.t('wb.textAsk'));
+    this.askInput.setAttribute('data-role', 'question-input');
+    this.askInput.className = 'dsh-grind-wb-flex-fill';
+    this.askBarEl.appendChild(this.askInput);
+    this.registerDomEvent(this.askInput, 'keydown', (event) => {
+      if ((event).key === 'Enter') this.sendQuestion();
+    });
+    this.button(this.askBarEl, this.t('wb.send'), () => this.sendQuestion(), 'dsh-grind-wb-send-question');
+  }
+
+  private renderCircleBar(): void {
+    if (!this.circleBarEl) return;
+    this.circleBarEl.replaceChildren();
+    this.circleBarEl.style.display = this.circleMode || this.circled ? 'flex' : 'none';
+    if (this.circleMode) {
+      const hint = this.circleBarEl.ownerDocument.createElement('span');
+      hint.textContent = this.t('wb.circleHint');
+      this.circleBarEl.appendChild(hint);
+      this.button(this.circleBarEl, this.t('wb.circleCancel'), () => this.setCircleMode(false));
+    }
+    if (this.circled) {
+      const chip = this.circleBarEl.ownerDocument.createElement('span');
+      chip.setAttribute('data-role', 'circled-chip');
+      chip.className = 'dsh-grind-wb-note';
+      chip.textContent = `${this.circled.words} (${this.circled.at})`;
+      this.circleBarEl.appendChild(chip);
+      this.button(this.circleBarEl, '×', () => this.setCircled(null));
+    }
+  }
+
+  private renderCorrectBar(): void {
+    this.correctBarEl.replaceChildren();
+    this.correctBarEl.style.display = this.correctTarget ? 'flex' : 'none';
+    if (!this.correctTarget) return;
+    const doc = this.correctBarEl.ownerDocument;
+    const target = this.correctTarget;
+    const title = this.view?.segments.find((segment) => segment.id === target)?.title ?? target;
+    const label = doc.createElement('span');
+    label.textContent = `${this.t('wb.correct')}: ${title}`;
+    this.correctBarEl.appendChild(label);
+    const input = doc.createElement('input');
+    input.type = 'text';
+    input.placeholder = this.t('wb.correctPlaceholder');
+    input.className = 'dsh-grind-wb-flex-fill';
+    input.setAttribute('data-role', 'correct-input');
+    this.correctBarEl.appendChild(input);
+    this.button(this.correctBarEl, this.t('wb.send'), () => {
+      const text = input.value.trim();
+      if (!text) { this.setStatus(this.t('wb.askRequired')); return; }
+      this.player.interrupt();
+      void this.options.classroom.correct(this.sessionKey, target, text).then(() => {
+        this.player.asked(true);
+        this.correctTarget = null;
+        this.renderCorrectBar();
+        this.setStatus(this.t('wb.asking'));
+      }).catch((error: unknown) => this.setStatus(toGrindError(error).message));
+    }, 'dsh-grind-wb-correct-submit');
+    this.button(this.correctBarEl, this.t('wb.circleCancel'), () => {
+      this.correctTarget = null;
+      this.renderCorrectBar();
+    });
+  }
+
+  private sendQuestion(): void {
+    const rawText = this.askInput.value.trim();
+    const selected = this.selectedTextInBoard();
+    let spot = this.circled;
+    if (!spot && selected) {
+      const active = this.view?.lecture.cursor;
+      const at = active ? stepKey(active.segmentId, active.step) : this.firstStepKey();
+      spot = circledFromText(selected, at);
+    }
+    if (!rawText) {
+      this.setStatus(this.t('wb.askRequired'));
+      return;
+    }
+    this.player.interrupt();
+    this.setStatus(this.t('wb.asking'));
+    void this.options.classroom.ask(this.sessionKey, { text: rawText, ...(spot ? { circled: spot } : {}) }).then(() => {
+      this.player.asked(true);
+      this.askInput.value = '';
+      this.setCircled(null);
+    }).catch((error: unknown) => this.setStatus(toGrindError(error).message));
+  }
+
+  private selectedTextInBoard(): string {
+    const doc = this.el.ownerDocument;
+    const selection = doc.getSelection?.() ?? (typeof window !== 'undefined' ? window.getSelection?.() : null);
+    const text = selection?.toString().trim() ?? '';
+    if (!text || !selection?.rangeCount) return '';
+    try {
+      const range = selection.getRangeAt(0);
+      return this.sheetEl.contains(range.commonAncestorContainer) ? text : '';
+    } catch {
+      return '';
+    }
+  }
+
+  private onPlayerState(): void {
+    if (this.disposed) return;
+    const state = this.player.getView();
+    this.playButton.textContent = state.phase === 'playing' ? this.t('wb.pause') : this.t('wb.play');
+    this.playButton.setAttribute('aria-pressed', String(state.phase === 'playing'));
+    this.paceButton.textContent = state.pace === 'flow' ? this.t('wb.paceFlow') : this.t('wb.paceStep');
+    this.paceButton.setAttribute('aria-pressed', String(state.pace === 'flow'));
+    this.readingButton.setAttribute('aria-pressed', String(state.reading));
+    this.captionEl.textContent = state.caption || (state.phase === 'ready' ? this.t('wb.play') : '');
+    this.captionEl.setAttribute('data-phase', state.phase);
+    const rateSelect = this.dockEl.querySelector<HTMLSelectElement>('[data-role="rate-select"]');
+    if (rateSelect && rateSelect.value !== String(state.rate)) rateSelect.value = String(state.rate);
+    this.renderGuessPanel();
+    const signature = this.boardSignature();
+    if (signature !== this.lastBoardSignature) this.renderBoard();
+    else this.updateProgressiveUnits();
+  }
+
+  private boardSignature(): string {
+    const state = this.player.getView();
+    const replySignature = (this.view?.segments ?? []).map((segment) => `${segment.id}:${segment.reply ?? ''}:${segment.dropped ? 1 : 0}:${segment.anchor ?? ''}`).join(',');
+    return `${state.active}|${state.beats.length}|${state.phase}|${state.caption}|${replySignature}|${this.player.progressOfBeat(state.active) >= 1 ? 'done' : 'part'}|${state.rate}|${state.reading}`;
+  }
+
+  private syncFromService(): void {
+    const service = this.options.classroom.service;
+    const view = service.peek(this.sessionKey);
+    if (!view) return;
+    this.view = view;
+    if (this.pendingPut.size === 0 && this.pendingDrop.size === 0) {
+      this.jots = [...service.jots(this.sessionKey)];
+      this.history.clear();
+    }
+    this.player.load(view.segments, view.lecture.cursor, view.lecture.raised);
+    this.renderAll(false);
+  }
+
+  private renderAll(forcePanels: boolean): void {
+    if (!this.groupsHostEl || this.disposed) return;
+    this.renderBoard();
+    this.renderJots();
+    this.renderCircleBar();
+    this.renderCorrectBar();
+    this.renderGuessPanel();
+    this.renderPanels(forcePanels);
+  }
+
+  private renderBoard(): void {
+    if (!this.groupsHostEl) return;
+    const wrap = this.sheetWrapEl;
+    const scrollTop = wrap.scrollTop, scrollLeft = wrap.scrollLeft;
+    if (this.boardScope) {
+      this.removeChild(this.boardScope);
+      this.boardScope = null;
+    }
+    const scope = this.addChild(new Component());
+    this.boardScope = scope;
+    this.groupsHostEl.replaceChildren();
+    this.lastBoardSignature = this.boardSignature();
+    const state = this.player.getView();
+    const groups = foldBoard(state.beats, state.reading);
+    const bySegment = new Map((this.view?.segments ?? []).map((segment) => [segment.id, segment]));
+    const ctx = {
+      owner: scope,
+      t: (key: string, params?: Readonly<Record<string, string | number>>) => this.t(key, params),
+      locale: this.locale,
+      activeBeat: state.active,
+      progressOf: (beat: number) => beat < 0 ? 1 : this.player.progressOfBeat(beat),
+      elapsedMsOf: (beat: number) => beat < 0 ? Infinity : this.player.elapsedOf(beat),
+      durationMsOf: (beat: number) => beat < 0 ? 0 : (this.player.durationOf(beat) || actionMs(this.beatAction(beat), speechMs(aloudOf(this.beatSay(beat)), state.rate))),
+      onAnswer: (segmentId: string, reply: string | null) => this.answerSegment(segmentId, reply),
+      onWonder: (text: string) => {
+        this.player.interrupt();
+        void this.options.classroom.ask(this.sessionKey, { text }).then(() => this.player.asked(true)).catch((error: unknown) => this.setStatus(toGrindError(error).message));
+      },
+      onReplayPart: (segmentId: string) => { this.player.replayFrom(segmentId); this.player.play(); },
+      onCorrect: (segmentId: string) => {
+        this.correctTarget = segmentId;
+        this.renderCorrectBar();
+        this.correctBarEl.querySelector<HTMLInputElement>('input')?.focus();
+      },
+      onRedraw: (segmentId: string) => {
+        this.player.interrupt();
+        void segmentId;
+        const zh = this.locale === 'zh';
+        void this.options.classroom.ask(this.sessionKey, {
+          text: zh ? '刚才那张图没有画出来，请换一种更简单的画法，用新的编号重画。' : 'That picture did not render. Please draw it again in a simpler way with a new id.',
+        }).then(() => this.player.asked(true)).catch((error: unknown) => this.setStatus(toGrindError(error).message));
+      },
+      pointOverrides: this.pointOverrides,
+      onPointMove: (item: { action: { id: string } }, point: { name?: string | undefined }, x: number, y: number) => {
+        this.pointOverrides.set(`${item.action.id}:${point.name ?? 'p'}`, { x, y });
+      },
+      getPicture: (pick: string) => this.picturesCache.get(pick),
+      requestPicture: (pick: string) => this.loadPicture(pick),
+      ...(this.options.integrations?.renderExperiment ? { renderExperiment: this.options.integrations.renderExperiment } : {}),
+      ...(this.options.integrations?.renderDocument ? { renderDocument: this.options.integrations.renderDocument } : {}),
+      labStore: this.labStore,
+      onFrame: (fn: () => void) => this.player.onFrame(fn),
+    };
+    if (groups.length === 0) {
+      const empty = this.groupsHostEl.appendChild(this.groupsHostEl.ownerDocument.createElement('div'));
+      empty.className = 'dsh-grind-wb-note';
+      empty.setAttribute('data-role', 'board-empty');
+      empty.textContent = this.t('wb.partEmpty');
+    }
+    for (const group of groups) renderGroup(this.groupsHostEl, group, bySegment.get(group.segmentId), ctx);
+    wrap.scrollTop = scrollTop;
+    wrap.scrollLeft = scrollLeft;
+    if (this.circled) highlightCircled(this.sheetEl, this.circled);
+    this.renderJots();
+    const focusKey = focusOf(groups, state.beats, state.active);
+    if (focusKey && focusKey !== this.lastFocusKey) {
+      this.lastFocusKey = focusKey;
+      const target = [...this.groupsHostEl.querySelectorAll<HTMLElement>('[data-at], [data-group-key]')]
+        .find((el) => el.getAttribute('data-at') === focusKey || el.getAttribute('data-group-key') === focusKey.split(':')[0]);
+      target?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }
+
+  private beatAction(beatIndex: number): Action | undefined {
+    return this.player.getView().beats[beatIndex]?.step.do;
+  }
+
+  private beatSay(beatIndex: number): string {
+    return this.player.getView().beats[beatIndex]?.step.say ?? '';
+  }
+
+  private updateProgressiveUnits(): void {
+    const state = this.player.getView();
+    if (state.phase !== 'playing') return;
+    const activeItem = this.groupsHostEl.querySelector<HTMLElement>(`.dsh-grind-wb-item[data-beat="${state.active}"]`);
+    if (!activeItem) return;
+    const progress = this.player.progressOfBeat(state.active);
+    if (activeItem.getAttribute('data-kind') === 'write') {
+      const units = activeItem.querySelectorAll<HTMLElement>('[data-u]');
+      const limit = Math.ceil(units.length * progress);
+      units.forEach((unit, index) => unit.classList.toggle('dsh-grind-wb-unit-hidden', index >= limit));
+    } else if (activeItem.getAttribute('data-kind') === 'derive') {
+      const rows = activeItem.querySelectorAll<HTMLElement>('[data-u]');
+      const limit = Math.ceil(rows.length * progress);
+      rows.forEach((row, index) => { row.style.display = index < limit ? '' : 'none'; });
+    }
+  }
+
+  private renderPanels(force: boolean): void {
+    const retellState = (this.view?.lecture.retells ?? []).map((round) => `${round.no}:${round.back ? `${round.back.say}:${round.back.marks.length}` : 'open'}:${round.lines.length}`).join(',');
+    const signature = `${this.notesOpen}|${this.retellOpen}|${this.draftLines.length}|${retellState}|${this.view?.segments.length ?? 0}|${this.circled?.at ?? ''}|${this.circled?.spots.join(',') ?? ''}`;
+    if (!force && signature === this.lastPanelSignature) return;
+    this.lastPanelSignature = signature;
+    if (this.panelScope) {
+      this.removeChild(this.panelScope);
+      this.panelScope = null;
+    }
+    this.notesHostEl.replaceChildren();
+    this.retellHostEl.replaceChildren();
+    this.exportOutputEl = null;
+    this.notesHostEl.style.display = this.notesOpen ? 'block' : 'none';
+    this.retellHostEl.style.display = this.retellOpen ? 'block' : 'none';
+    if (!this.notesOpen && !this.retellOpen) return;
+    const scope = this.addChild(new Component());
+    this.panelScope = scope;
+    if (this.notesOpen && this.view) {
+      renderNotesPanel(this.notesHostEl, {
+        owner: scope,
+        t: (key, params) => this.t(key, params),
+        view: this.view,
+        points: this.options.points ?? this.options.classroom.pointsOf(this.sessionKey),
+        onExportMarkdown: () => this.exportMarkdown(),
+        onExportSavedNotes: () => this.exportSavedNotes().then(() => undefined),
+        onExportShared: () => this.exportSharedLesson(),
+        onLocate: (at) => this.locateAt(at),
+      });
+      this.exportOutputEl = this.notesHostEl.querySelector<HTMLDivElement>('[data-export-output]');
+    }
+    if (this.retellOpen && this.view) {
+      renderRetellPanel(this.retellHostEl, {
+        owner: scope,
+        t: (key, params) => this.t(key, params),
+        locale: this.locale,
+        view: this.view,
+        draftLines: this.draftLines,
+        draftText: this.draftText,
+        circled: this.circled,
+        onDraftText: (text) => { this.draftText = text; },
+        onAddLine: (text, circled) => {
+          if (this.draftLines.length >= 12) return;
+          this.draftLines = [...this.draftLines, { text, ...(circled ? { circled } : {}) }];
+          this.draftText = '';
+          this.renderPanels(true);
+        },
+        onRemoveLine: (index) => {
+          this.draftLines = this.draftLines.filter((_, i) => i !== index);
+          this.renderPanels(true);
+        },
+        onSubmit: async () => {
+          if (this.draftText.trim() && this.draftLines.length < 12) {
+            const text = this.draftText.trim();
+            this.draftLines = [...this.draftLines, { text, ...(this.circled ? { circled: this.circled } : {}) }];
+            this.draftText = '';
+          }
+          if (this.draftLines.length === 0) { this.setStatus(this.t('wb.askRequired')); return; }
+          const lines = this.draftLines;
+          this.draftLines = [];
+          await this.options.classroom.tell(this.sessionKey, lines);
+          this.renderPanels(true);
+          this.setStatus(this.t('wb.asking'));
+        },
+        onLocate: (at) => this.locateAt(at),
+        onClearCircled: () => this.setCircled(null),
+      });
+    }
+  }
+
+  private showExportText(text: string, message: string): void {
+    if (!this.notesOpen) {
+      this.notesOpen = true;
+      this.retellOpen = false;
+      this.renderPanels(true);
+    }
+    if (!this.exportOutputEl) {
+      this.exportOutputEl = this.notesHostEl.querySelector<HTMLDivElement>('[data-export-output]');
+    }
+    if (!this.exportOutputEl) {
+      this.exportOutputEl = this.notesHostEl.appendChild(this.el.ownerDocument.createElement('div'));
+      this.exportOutputEl.setAttribute('data-export-output', 'true');
+    }
+    this.exportOutputEl.replaceChildren();
+    const doc = this.el.ownerDocument;
+    const status = doc.createElement('div');
+    status.className = 'dsh-grind-wb-note';
+    status.textContent = message;
+    const area = doc.createElement('textarea');
+    area.readOnly = true;
+    area.value = text;
+    area.className = 'dsh-grind-wb-export-area';
+    area.setAttribute('data-role', 'export-text');
+    this.exportOutputEl.append(status, area);
+    this.setStatus(message);
+  }
+
+  async exportMarkdown(): Promise<void> {
+    if (!this.view) return;
+    const points = this.options.points ?? this.options.classroom.pointsOf(this.sessionKey) ?? [];
+    const markdown = lessonSheetMarkdown(this.view, points);
+    const request: LessonExportRequest = {
+      kind: 'markdown',
+      filename: `${this.options.lessonId}-notes.md`,
+      markdown,
+    };
+    try {
+      if (this.options.integrations?.exportLesson) {
+        const result = await this.options.integrations.exportLesson(request);
+        this.showExportText(markdown, result.path ? this.t('wb.exported', { path: result.path }) : result.message ?? this.t('wb.notes'));
+        return;
+      }
+      if (this.options.controller) {
+        const result = await this.options.controller.exportLessonNotes(this.options.courseId, this.options.lessonId);
+        this.showExportText(markdown, this.t('wb.exported', { path: result.path }));
+        return;
+      }
+      this.showExportText(markdown, this.t('wb.notes'));
+    } catch (error) {
+      this.setStatus(toGrindError(error).message);
+    }
+  }
+
+  async exportSharedLesson(): Promise<void> {
+    if (!this.view) return;
+    const readPicture = async (pick: string): Promise<Picture | undefined> => this.picturesCache.get(pick) ?? await this.options.pictures?.read(pick);
+    try {
+      const shared: SharedLesson = await sharedOf(this.view, { read: readPicture });
+      const request: LessonExportRequest = {
+        kind: 'shared-lesson',
+        filename: `${this.options.lessonId}-lesson.json`,
+        data: shared,
+      };
+      if (this.options.integrations?.exportLesson) {
+        const result = await this.options.integrations.exportLesson(request);
+        const message = result.path ? this.t('wb.exported', { path: result.path }) : result.message ?? this.t('wb.shareReady', { count: shared.parts.length });
+        this.showExportText(JSON.stringify(shared, null, 2), message);
+      } else {
+        this.showExportText(JSON.stringify(shared, null, 2), this.t('wb.shareReady', { count: shared.parts.length }));
+      }
+    } catch (error) {
+      this.setStatus(toGrindError(error).message);
+    }
+  }
+
+  async exportSavedNotes(): Promise<SavedNotes | null> {
+    if (!this.view) return null;
+    await this.flushJots();
+    const readPicture = async (pick: string): Promise<Picture | undefined> => this.picturesCache.get(pick) ?? await this.options.pictures?.read(pick);
+    const saved = await notesOf(this.view, {
+      jots: this.jots,
+      look: { width: this.sheetEl.clientWidth || 800, font: 'system-ui', size: 'medium' },
+      points: this.options.points ?? this.options.classroom.pointsOf(this.sessionKey),
+      pictures: { read: readPicture },
+    });
+    if (this.options.integrations?.exportLesson) {
+      await this.options.integrations.exportLesson({ kind: 'saved-notes', filename: `${this.options.lessonId}-notes.json`, data: saved });
+      this.showExportText(JSON.stringify(saved, null, 2), this.t('wb.notes'));
+    } else {
+      this.showExportText(JSON.stringify(saved, null, 2), this.t('wb.notes'));
+    }
+    return saved;
+  }
+
+  private answerSegment(segmentId: string, reply: string | null): void {
+    const segment = this.view?.segments.find((item) => item.id === segmentId);
+    if (!segment || segment.reply !== undefined) return;
+    void this.options.classroom.answer(this.sessionKey, segmentId, reply).then(() => {
+      this.renderAll(false);
+    }).catch((error: unknown) => this.setStatus(toGrindError(error).message));
+  }
+
+  private loadPicture(pick: string): void {
+    if (this.picturesCache.has(pick) || this.picturesPending.has(pick) || !this.options.pictures) return;
+    this.picturesPending.add(pick);
+    void this.options.pictures.read(pick).then((picture) => {
+      this.picturesPending.delete(pick);
+      if (picture && !this.disposed) {
+        this.picturesCache.set(pick, picture);
+        this.renderBoard();
+      }
+    }).catch(() => this.picturesPending.delete(pick));
+  }
+
+  private renderGuessPanel(): void {
+    if (!this.guessHostEl) return;
+    const state = this.player.getView();
+    if (state.phase !== 'guessing') {
+      if (this.guessScope) { this.removeChild(this.guessScope); this.guessScope = null; }
+      if (this.guessHostEl.childElementCount > 0) this.guessHostEl.replaceChildren();
+      this.guessFormOpen = false;
+      return;
+    }
+    const beat = state.beats[state.active];
+    const action = beat?.step.do;
+    const invite = inviteOf(action);
+    if (!beat || !action || invite === undefined) return;
+    const key = `${beat.key}|${this.guessFormOpen}`;
+    if (this.guessHostEl.getAttribute('data-signature') === key) return;
+    this.guessHostEl.setAttribute('data-signature', key);
+    if (this.guessScope) this.removeChild(this.guessScope);
+    this.guessHostEl.replaceChildren();
+    const scope = this.addChild(new Component());
+    this.guessScope = scope;
+
+    const doc = this.guessHostEl.ownerDocument;
+    const box = doc.createElement('div');
+    box.className = 'dsh-grind-wb-panel';
+    box.setAttribute('data-panel', 'guess');
+    const label = doc.createElement('div');
+    label.className = 'dsh-grind-wb-line';
+    renderInlineMath(label, invite);
+    box.appendChild(label);
+    const row = doc.createElement('div');
+    row.className = 'dsh-grind-wb-toolbar';
+    box.appendChild(row);
+    guessButton(row, scope, this.t('wb.guessListen'), () => this.player.decide(null), 'dsh-grind-wb-guess-listen');
+    guessButton(row, scope, this.t('wb.guessTry'), () => {
+      this.guessFormOpen = true;
+      this.guessDraft = defaultGuessFor(action);
+      this.renderGuessPanel();
+    }, 'dsh-grind-wb-guess-try');
+
+    if (this.guessFormOpen) {
+      const form = box.appendChild(doc.createElement('div'));
+      if (action.type === 'plot') this.buildSketchPad(form, action, scope);
+      else if (action.type === 'bars') {
+        this.guessDraft ??= action.items.map(() => 0);
+        action.items.forEach((item, i) => this.numberInput(form, scope, item.label, this.guessDraft![i] ?? 0, (value) => {
+          const next = [...this.guessDraft!];
+          next[i] = value;
+          this.guessDraft = next;
+        }));
+      } else if (action.type === 'molecule') {
+        this.guessDraft ??= [90, 90];
+        const current = [...this.guessDraft];
+        this.guessDraft = current;
+        this.numberInput(form, scope, 'a', current[0] ?? 90, (value) => { current[0] = value; this.guessDraft = [...current]; });
+        this.numberInput(form, scope, 'b', current[1] ?? 90, (value) => { current[1] = value; this.guessDraft = [...current]; });
+      } else if (action.type === 'circuit') {
+        const draft = [...(this.guessDraft ?? action.ohms.map(() => 2))];
+        this.guessDraft = draft;
+        draft.forEach((current, i) => {
+          const select = doc.createElement('select');
+          for (const [value, labelText] of [['0', '0'], ['1', '1'], ['2', '2']] as const) {
+            const option = doc.createElement('option');
+            option.value = value;
+            option.textContent = labelText;
+            select.appendChild(option);
+          }
+          select.value = String(current);
+          form.appendChild(select);
+          scope.registerDomEvent(select, 'change', () => { draft[i] = Number(select.value); this.guessDraft = [...draft]; });
+        });
+      } else {
+        let initial = this.guessDraft?.[0] ?? 0;
+        if (action.type === 'physics') {
+          const spec = modelOf(action.model);
+          const scale = spec ? scaleOf(action.model, settings(spec, action)) : undefined;
+          if (scale && (initial < scale.min || initial > scale.max)) initial = (scale.min + scale.max) / 2;
+          this.guessDraft = [initial];
+        }
+        this.numberInput(form, scope, 'value', initial, (value) => { this.guessDraft = [value]; });
+      }
+      guessButton(form, scope, this.t('wb.send'), () => {
+        const candidate = this.guessDraft ?? defaultGuessFor(action);
+        if (guessIsValid(action, candidate)) {
+          this.guessFormOpen = false;
+          this.player.decide(candidate);
+          this.guessHostEl.removeAttribute('data-signature');
+        } else {
+          this.setStatus(this.t('wb.askRequired'));
+        }
+      }, 'dsh-grind-wb-guess-submit');
+    }
+    this.guessHostEl.appendChild(box);
+  }
+
+  private buildSketchPad(form: HTMLElement, action: Extract<Action, { type: 'plot' }>, owner: Component): void {
+    const doc = form.ownerDocument;
+    const svg = doc.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 360 150');
+    svg.setAttribute('class', 'dsh-grind-wb-svg');
+    svg.classList.add('dsh-grind-wb-sketch');
+    svg.setAttribute('data-role', 'guess-sketch');
+    const poly = doc.createElementNS(SVG_NS, 'polyline');
+    poly.setAttribute('fill', 'none');
+    poly.setAttribute('stroke', 'var(--interactive-accent)');
+    poly.setAttribute('stroke-width', '2.5');
+    svg.appendChild(poly);
+    form.appendChild(svg);
+    owner.registerDomEvent(svg as unknown as HTMLElement, 'pointerdown', (pointer) => {
+      this.guessSketch = [];
+      const start = this.sketchDataPoint(pointer, svg, action);
+      this.guessSketch.push(start);
+      this.guessDraft = sampleSketch41(this.guessSketch, action.xMin, action.xMax);
+      poly.setAttribute('points', `${((start.x - action.xMin) / (action.xMax - action.xMin || 1)) * 360},${150 - start.y * 15}`);
+      this.drag = {
+        kind: 'sketch', startClientX: pointer.clientX, startClientY: pointer.clientY, lastClientX: pointer.clientX, lastClientY: pointer.clientY,
+        lastRefX: 0, lastRefY: 0, beforeJots: [], dropIds: new Set(), points: [], sketchSvg: svg, sketchPoly: poly, sketchAction: action,
+      };
+    });
+  }
+
+  private sketchDataPoint(ev: PointerEvent, svg: SVGSVGElement, action: Extract<Action, { type: 'plot' }>): { x: number; y: number } {
+    const rect = svg.getBoundingClientRect();
+    const px = Math.max(0, Math.min(360, ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 360));
+    const py = Math.max(0, Math.min(150, ((ev.clientY - rect.top) / Math.max(1, rect.height)) * 150));
+    return { x: action.xMin + (px / 360) * (action.xMax - action.xMin), y: (150 - py) / 15 };
+  }
+
+  private numberInput(parent: HTMLElement, owner: Component, labelText: string, value: number, onChange: (value: number) => void): void {
+    const doc = parent.ownerDocument;
+    const label = doc.createElement('label');
+    label.className = 'dsh-grind-wb-inline-label';
+    const span = doc.createElement('span');
+    span.textContent = labelText;
+    const input = doc.createElement('input');
+    input.type = 'number';
+    input.value = String(value);
+    owner.registerDomEvent(input, 'input', () => onChange(Number(input.value)));
+    label.append(span, input);
+    parent.appendChild(label);
+  }
+
+  private onPointerDown(event: PointerEvent): void {
+    if (this.disposed || (event.button !== undefined && event.button !== 0)) return;
+    const target = event.target as Element | null;
+    if (target?.closest('button, input, textarea, select, a')) return;
+    const sheetPoint = this.toReferencePoint(event.clientX, event.clientY);
+    if (this.circleMode) {
+      const boxEl = this.el.ownerDocument.createElement('div');
+      boxEl.className = 'dsh-grind-wb-circle-box';
+      this.sheetEl.appendChild(boxEl);
+      this.drag = {
+        kind: 'circle', startClientX: event.clientX, startClientY: event.clientY, lastClientX: event.clientX, lastClientY: event.clientY,
+        lastRefX: sheetPoint.x, lastRefY: sheetPoint.y, beforeJots: [], dropIds: new Set(), points: [], boxEl,
+      };
+      this.updateCircleBox(boxEl, event.clientX, event.clientY);
+      event.preventDefault();
+      return;
+    }
+    if (this.penTool === 'pen' || this.penTool === 'mark') {
+      this.drag = {
+        kind: 'stroke', startClientX: event.clientX, startClientY: event.clientY, lastClientX: event.clientX, lastClientY: event.clientY,
+        lastRefX: sheetPoint.x, lastRefY: sheetPoint.y, beforeJots: [...this.jots], dropIds: new Set(), points: [sheetPoint.x, sheetPoint.y], strokeKind: this.penTool,
+      };
+      this.drawStrokePreview(this.drag.points, this.penTool);
+      event.preventDefault();
+      return;
+    }
+    if (this.penTool === 'eraser') {
+      this.drag = {
+        kind: 'erase', startClientX: event.clientX, startClientY: event.clientY, lastClientX: event.clientX, lastClientY: event.clientY,
+        lastRefX: sheetPoint.x, lastRefY: sheetPoint.y, beforeJots: [...this.jots], dropIds: new Set(), points: [],
+      };
+      this.eraseAtPoint(sheetPoint.x, sheetPoint.y);
+      event.preventDefault();
+      return;
+    }
+    if (this.penTool === 'text') {
+      if (this.jotTextValue.trim()) this.placeTextJot(sheetPoint.x, sheetPoint.y, this.jotTextValue.trim());
+      else this.jotTextInput?.focus();
+      return;
+    }
+    const hit = [...this.jots].reverse().find((jot) => jotHits(jot, sheetPoint.x, sheetPoint.y, 12));
+    if (hit) {
+      this.drag = {
+        kind: 'move', startClientX: event.clientX, startClientY: event.clientY, lastClientX: event.clientX, lastClientY: event.clientY,
+        lastRefX: sheetPoint.x, lastRefY: sheetPoint.y, beforeJots: [...this.jots], dropIds: new Set(), points: [], moving: hit, movingId: hit.id,
+      };
+    }
+  }
+
+  private onPointerMove(event: PointerEvent): void {
+    const drag = this.drag;
+    if (!drag || this.disposed) return;
+    drag.lastClientX = event.clientX;
+    drag.lastClientY = event.clientY;
+    if (drag.kind === 'circle' && drag.boxEl) {
+      this.updateCircleBox(drag.boxEl, event.clientX, event.clientY);
+      return;
+    }
+    if (drag.kind === 'sketch') {
+      const action = drag.sketchAction, svg = drag.sketchSvg, poly = drag.sketchPoly;
+      if (action && svg && poly) {
+        this.guessSketch.push(this.sketchDataPoint(event, svg, action));
+        poly.setAttribute('points', this.guessSketch.map((p) => `${((p.x - action.xMin) / (action.xMax - action.xMin || 1)) * 360},${150 - p.y * 15}`).join(' '));
+        this.guessDraft = sampleSketch41(this.guessSketch, action.xMin, action.xMax);
+      }
+      return;
+    }
+    const point = this.toReferencePoint(event.clientX, event.clientY);
+    const dx = point.x - drag.lastRefX, dy = point.y - drag.lastRefY;
+    drag.lastRefX = point.x;
+    drag.lastRefY = point.y;
+    if (drag.kind === 'stroke') {
+      const prevX = drag.points[drag.points.length - 2] ?? point.x, prevY = drag.points[drag.points.length - 1] ?? point.y;
+      if (Math.hypot(point.x - prevX, point.y - prevY) < 1.5) return;
+      drag.points.push(point.x, point.y);
+      this.drawStrokePreview(drag.points, drag.strokeKind ?? 'pen');
+    } else if (drag.kind === 'erase') {
+      this.eraseAtPoint(point.x, point.y);
+    } else if (drag.kind === 'move' && drag.moving && drag.movingId) {
+      const moved = moveJot(drag.moving, dx, dy);
+      drag.moving = moved;
+      this.jots = this.jots.map((jot) => jot.id === drag.movingId ? moved : jot);
+      this.renderJots();
+    }
+  }
+
+  private onPointerUp(_event: PointerEvent): void {
+    const drag = this.drag;
+    if (!drag) return;
+    this.drag = null;
+    if (drag.kind === 'sketch') return;
+    if (drag.kind === 'circle') {
+      const region = this.boxRegion(drag.boxEl, drag.startClientX, drag.startClientY, drag.lastClientX, drag.lastClientY);
+      drag.boxEl?.remove();
+      const found = circledFromRegion(this.sheetEl, region);
+      this.setCircleMode(false);
+      if (found) this.setCircled(found);
+      return;
+    }
+    this.clearPenCanvas();
+    if (drag.kind === 'stroke' && drag.points.length >= 4) {
+      const kind = drag.strokeKind ?? 'pen';
+      const stroke: Jot = kind === 'pen'
+        ? { kind: 'pen', id: jotId(), at: this.nearestAt(), color: this.jotColor, unit: REF_JOT_WIDTH, dots: drag.points.slice(0, 800) }
+        : { kind: 'mark', id: jotId(), at: this.nearestAt(), color: this.jotColor, unit: REF_JOT_WIDTH, dots: drag.points.slice(0, 800) };
+      this.applyJotEdit({ put: [stroke], drop: [] });
+      return;
+    }
+    if (drag.kind === 'erase') {
+      if (drag.dropIds.size > 0) {
+        const change: JotChange = { put: [], drop: [...drag.dropIds] };
+        this.history.record(drag.beforeJots, change);
+        this.queueJotChange(change);
+      }
+      return;
+    }
+    if (drag.kind === 'move' && drag.moving && drag.movingId) {
+      this.applyJotEdit({ put: [drag.moving], drop: [] });
+    }
+  }
+
+  private cancelDrag(): void {
+    if (!this.drag) return;
+    const kind = this.drag.kind;
+    const box = this.drag.boxEl;
+    this.drag = null;
+    if (kind === 'erase' || kind === 'move') this.syncJotsFromServiceQuietly();
+    this.clearPenCanvas();
+    box?.remove();
+  }
+
+  private clearPenCanvas(): void {
+    try {
+      this.penCanvas.getContext('2d')?.clearRect(0, 0, this.penCanvas.width, this.penCanvas.height);
+    } catch { /* canvas 2d optional in test DOM */ }
+  }
+
+  private drawStrokePreview(points: readonly number[], kind: 'pen' | 'mark'): void {
+    try {
+      const width = this.sheetEl.clientWidth || 800, height = this.sheetEl.scrollHeight || 600;
+      if (this.penCanvas.width !== width) this.penCanvas.width = width;
+      if (this.penCanvas.height !== height) this.penCanvas.height = height;
+      const ctx = this.penCanvas.getContext('2d');
+      if (!ctx) return;
+      ctx.clearRect(0, 0, width, height);
+      ctx.beginPath();
+      const scale = width / REF_JOT_WIDTH;
+      for (let i = 0; i + 1 < points.length; i += 2) {
+        if (i === 0) ctx.moveTo(points[i]! * scale, points[i + 1]! * scale);
+        else ctx.lineTo(points[i]! * scale, points[i + 1]! * scale);
+      }
+      ctx.strokeStyle = kind === 'pen' ? '#2b6cb0' : '#ffd84d';
+      ctx.lineWidth = kind === 'pen' ? 2.2 : 12;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    } catch { /* persisted as SVG on release */ }
+  }
+
+  private updateCircleBox(box: HTMLElement, clientX: number, clientY: number): void {
+    const drag = this.drag;
+    if (!drag) return;
+    const sheetRect = this.sheetEl.getBoundingClientRect();
+    box.style.left = `${Math.min(drag.startClientX, clientX) - sheetRect.left}px`;
+    box.style.top = `${Math.min(drag.startClientY, clientY) - sheetRect.top}px`;
+    box.style.width = `${Math.abs(clientX - drag.startClientX)}px`;
+    box.style.height = `${Math.abs(clientY - drag.startClientY)}px`;
+  }
+
+  private boxRegion(box: HTMLElement | undefined, sx: number, sy: number, lx: number, ly: number): { x: number; y: number; width: number; height: number } {
+    const rect = box?.getBoundingClientRect();
+    if (rect && (rect.width > 0 || rect.height > 0)) return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+    return { x: Math.min(sx, lx), y: Math.min(sy, ly), width: Math.abs(lx - sx), height: Math.abs(ly - sy) };
+  }
+
+  private toReferencePoint(clientX: number, clientY: number): { x: number; y: number } {
+    const rect = this.sheetEl.getBoundingClientRect();
+    const width = Math.max(200, this.sheetEl.clientWidth || rect.width || REF_JOT_WIDTH);
+    const factor = REF_JOT_WIDTH / width;
+    return { x: (clientX - rect.left) * factor, y: (clientY - rect.top) * factor };
+  }
+
+  private eraseAtPoint(x: number, y: number): void {
+    if (!this.drag) return;
+    const result = eraseJotsAt(this.jots, x, y, 12);
+    if (result.drop.length > 0) {
+      for (const id of result.drop) this.drag.dropIds.add(id);
+      this.jots = result.jots;
+      this.renderJots();
+    }
+  }
+
+  private nearestAt(): string {
+    const cursor = this.view?.lecture.cursor;
+    if (cursor) return stepKey(cursor.segmentId, cursor.step);
+    return this.firstStepKey();
+  }
+
+  private firstStepKey(): string {
+    const first = this.view?.segments.find((segment) => !segment.dropped)?.id ?? 's1';
+    return `${first}:0`;
+  }
+
+  private placeTextJotAtCenter(): void {
+    const text = this.jotTextValue.trim();
+    if (!text) { this.setStatus(this.t('wb.askRequired')); return; }
+    this.placeTextJot(REF_JOT_WIDTH * 0.3, 120, text);
+  }
+
+  private placeTextJot(x: number, y: number, text: string): void {
+    const jot: Jot = {
+      kind: 'text', id: jotId(), at: this.nearestAt(), color: this.jotColor, unit: REF_JOT_WIDTH,
+      x, y, text: text.slice(0, 1000),
+    };
+    this.applyJotEdit({ put: [jot], drop: [] });
+  }
+
+  private renderJots(): void {
+    if (!this.jotsSvg) return;
+    const doc = this.jotsSvg.ownerDocument;
+    const width = Math.max(200, this.sheetEl.clientWidth || 800);
+    const height = Math.max(300, this.sheetEl.scrollHeight || 600);
+    this.jotsSvg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    this.jotsSvg.replaceChildren();
+    for (const el of this.groupsHostEl.querySelectorAll('.dsh-grind-wb-lit')) el.classList.remove('dsh-grind-wb-lit');
+    for (const jot of this.jots) {
+      if (jot.kind === 'pen' || jot.kind === 'mark') {
+        const scale = width / jot.unit;
+        const scaledDots = jot.dots.map((value) => value * scale);
+        const poly = doc.createElementNS(SVG_NS, 'polyline');
+        poly.setAttribute('points', dotsToPolyline(scaledDots));
+        poly.setAttribute('fill', 'none');
+        poly.setAttribute('stroke', JOT_COLOR_VALUES[jot.color]);
+        poly.setAttribute('stroke-width', String((jot.kind === 'mark' ? 14 : 2.4) * scale));
+        if (jot.kind === 'mark') poly.setAttribute('stroke-opacity', '0.35');
+        poly.setAttribute('stroke-linecap', 'round');
+        poly.setAttribute('stroke-linejoin', 'round');
+        poly.setAttribute('data-jot-id', jot.id);
+        this.jotsSvg.appendChild(poly);
+      } else if (jot.kind === 'text') {
+        const scale = width / jot.unit;
+        const textEl = doc.createElementNS(SVG_NS, 'text');
+        textEl.setAttribute('x', String(jot.x * scale));
+        textEl.setAttribute('y', String(jot.y * scale));
+        textEl.setAttribute('font-size', String(16 * scale));
+        textEl.setAttribute('fill', JOT_COLOR_VALUES[jot.color]);
+        textEl.setAttribute('data-jot-id', jot.id);
+        textEl.setAttribute('data-at', jot.at);
+        textEl.textContent = jot.text;
+        this.jotsSvg.appendChild(textEl);
+      } else if (jot.kind === 'lit') {
+        const item = [...this.groupsHostEl.querySelectorAll<HTMLElement>('[data-at]')].find((el) => el.getAttribute('data-at') === jot.at);
+        for (const el of item?.querySelectorAll<HTMLElement>('[data-spot]') ?? []) {
+          if (jot.spots.includes(el.getAttribute('data-spot') ?? '')) el.classList.add('dsh-grind-wb-lit');
+        }
+      }
+    }
+  }
+
+  private queueJotChange(change: JotChange): void {
+    for (const id of change.drop) {
+      this.pendingPut.delete(id);
+      this.pendingDrop.add(id);
+    }
+    for (const jot of change.put) {
+      this.pendingDrop.delete(jot.id);
+      this.pendingPut.set(jot.id, structuredClone(jot));
+    }
+    this.scheduleJotSave();
+  }
+
+  private scheduleJotSave(): void {
+    if (this.jotTimer !== undefined) window.clearTimeout(this.jotTimer);
+    this.jotTimer = window.setTimeout(() => {
+      this.jotTimer = undefined;
+      void this.flushJots();
+    }, 450);
+  }
+
+  private takePendingJotBatch(): JotChange | null {
+    if (this.pendingPut.size === 0 && this.pendingDrop.size === 0) return null;
+    const batch: JotChange = { put: [...this.pendingPut.values()], drop: [...this.pendingDrop] };
+    this.pendingPut.clear();
+    this.pendingDrop.clear();
+    return batch;
+  }
+
+  private syncJotsFromServiceQuietly(): void {
+    if (this.pendingPut.size === 0 && this.pendingDrop.size === 0) {
+      this.jots = [...this.options.classroom.service.jots(this.sessionKey)];
+      this.renderJots();
+    }
+  }
+
+  private async cancelRun(): Promise<void> {
+    if (this.options.controller) await this.options.controller.cancel(this.options.courseId).catch(() => undefined);
+    this.player.pause();
+    this.setStatus(this.t('wb.cancelRun'));
+  }
+
+  private onKeyDown(event: KeyboardEvent): void {
+    const target = event.target as HTMLElement | null;
+    const inInput = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+      event.preventDefault();
+      this.undoJots();
+      return;
+    }
+    if (inInput) return;
+    if (event.code === 'Space' || event.key === ' ') {
+      event.preventDefault();
+      if (this.player.getView().phase === 'playing') this.player.pause();
+      else this.player.play();
+    } else if (event.key === 'ArrowRight') this.player.nextStep();
+  }
+
+  private renderEmptyWithRetry(): void {
+    this.groupsHostEl.replaceChildren();
+    this.button(this.groupsHostEl, this.t('wb.retry'), () => void this.refresh(), 'dsh-grind-wb-retry');
+    const note = this.groupsHostEl.ownerDocument.createElement('div');
+    note.textContent = this.t('wb.partEmpty');
+    this.groupsHostEl.appendChild(note);
+  }
+
+  private setStatus(text: string): void {
+    if (this.statusEl) this.statusEl.textContent = text;
+  }
+
+  private button(parent: HTMLElement, text: string, onClick: () => void, className?: string): HTMLButtonElement {
+    return guessButton(parent, this, text, onClick, className);
+  }
+}
+
+function guessButton(parent: HTMLElement, owner: Component, text: string, onClick: () => void, className?: string): HTMLButtonElement {
+  const doc = parent.ownerDocument;
+  const el = doc.createElement('button');
+  el.type = 'button';
+  el.textContent = text;
+  if (className) el.className = className;
+  parent.appendChild(el);
+  owner.registerDomEvent(el, 'click', onClick);
+  return el;
+}
+
+export interface WhiteboardRouteOptions {
+  readonly classroom?: LectureClassroom;
+  readonly classroomFor?: (ctx: ShellRouteContext) => LectureClassroom;
+  readonly voice?: Voice | ((ctx: ShellRouteContext) => Voice | undefined);
+  readonly pictures?: Pick<PictureLibrary, 'read'>;
+  readonly integrations?: WhiteboardIntegrationPorts;
+  readonly glass?: boolean;
+  readonly autoPlay?: boolean;
+}
+
+/** Route factory for the frozen shell route registry (`routes: { whiteboard: createWhiteboardRouteRenderer(...) }`). */
+export function createWhiteboardRouteRenderer(options: WhiteboardRouteOptions = {}): RouteRenderer {
+  return async (ctx: ShellRouteContext) => {
+    const route = ctx.route;
+    if (route.kind !== 'whiteboard') return;
+    const classroom = options.classroom ?? options.classroomFor?.(ctx);
+    registerBoardMessages(ctx.i18n);
+    if (!classroom) {
+      const root = ctx.containerEl.appendChild(ctx.containerEl.ownerDocument.createElement('div'));
+      root.className = 'dsh-grind-wb-missing-classroom';
+      const message = root.appendChild(ctx.containerEl.ownerDocument.createElement('div'));
+      message.textContent = ctx.i18n.t('whiteboard.unavailable');
+      ctx.controls.button(root, ctx.component, {
+        text: ctx.i18n.t('whiteboard.openLesson'),
+        onClick: () => {
+          void ctx.controller.openLesson(route.courseId, route.lessonId, ctx.signal)
+            .then(() => ctx.refresh())
+            .catch(() => undefined);
+        },
+      });
+      return { dispose: () => root.remove() };
+    }
+    const voice = typeof options.voice === 'function' ? options.voice(ctx) : options.voice;
+    const view = new WhiteboardClassroomView({
+      parentEl: ctx.containerEl,
+      app: ctx.app,
+      courseId: route.courseId,
+      lessonId: route.lessonId,
+      classroom,
+      i18n: ctx.i18n,
+      events: ctx.events,
+      controller: ctx.controller,
+      ...(voice ? { voice } : {}),
+      ...(options.pictures ? { pictures: options.pictures } : {}),
+      ...(options.integrations ? { integrations: options.integrations } : {}),
+      ...(options.glass !== undefined ? { glass: options.glass } : {}),
+      ...(options.autoPlay !== undefined ? { autoPlay: options.autoPlay } : {}),
+    });
+    ctx.component.addChild(view);
+    ctx.updateChrome({ lessonTitle: classroom.service.peek(view.sessionKey)?.lecture.topic ?? route.lessonId });
+    return {
+      dispose: () => {
+        ctx.component.removeChild(view);
+      },
+      refresh: () => view.refresh(),
+    };
+  };
+}
