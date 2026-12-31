@@ -3,6 +3,8 @@ import { builtinModules } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import process from 'process';
 
+import { pdfReaderEmbedPlugin } from './src/platform/documents/pdfBundle.ts';
+
 export const externals = [
   'obsidian',
   'electron',
@@ -58,12 +60,12 @@ const manifestPlugin = {
 const mode = process.argv[2] ?? 'production';
 
 if (mode === 'watch') {
-  const context = await esbuild.context({ ...buildOptions, plugins: [manifestPlugin], logLevel: 'info' });
+  const context = await esbuild.context({ ...buildOptions, plugins: [pdfReaderEmbedPlugin(), manifestPlugin], logLevel: 'info' });
   await context.watch();
 } else {
   await esbuild.build({
     ...buildOptions,
     minify: mode === 'production',
-    plugins: [manifestPlugin],
+    plugins: [pdfReaderEmbedPlugin(), manifestPlugin],
   });
 }
