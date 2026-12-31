@@ -1,6 +1,6 @@
 import { Plugin } from 'obsidian';
 
-import type { GrindServicePorts, GrindSettings } from '../contracts';
+import type { GrindServicePorts, GrindSettings, PartialGrindDomainMap } from '../contracts';
 import { GrindError } from '../contracts/errors';
 import { createLogger, MemoryLogSink } from '../contracts/logger';
 import { normalizeVaultRoot } from '../contracts/paths';
@@ -67,6 +67,10 @@ export class GrindPlugin extends Plugin {
   /** Composition root entry point for attaching T10–T23 service implementations. */
   setServicePorts(ports: Partial<GrindServicePorts>): void {
     this.servicePorts = { ...this.servicePorts, ...ports };
+  }
+
+  setDomainControllers(domains: PartialGrindDomainMap): void {
+    this.controller.registerDomains(domains);
   }
 
   registerServiceCleanup(cleanup: () => void | Promise<void>): void {

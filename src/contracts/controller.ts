@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import type { GrindDomainKey, GrindDomainMap, PartialGrindDomainMap } from './controllerDomains';
 import type { AcpSessionId, CourseId, RunId } from './ids';
 import { GrindLocaleSchema } from './settings';
 
@@ -44,7 +45,9 @@ export interface CreateCourseResult {
 
 export interface ControllerOperationResult {
   readonly courseId: CourseId;
+  /** Vault file revision (write-queue version), NOT `plan.rev`. */
   readonly revision: number;
+  readonly planRev?: number | undefined;
   readonly runId?: RunId | undefined;
 }
 
@@ -90,6 +93,13 @@ export interface GrindController {
   ): Promise<ControllerOperationResult>;
   answerRecall(cardId: string, choice: number, signal?: AbortSignal): Promise<RecallAnswerResult>;
   exportLessonNotes(courseId: CourseId, lessonId: string, signal?: AbortSignal): Promise<ExportLessonNotesResult>;
+  /**
+   * Typed domain sub-controller lookup for full-version extensions (course admin,
+   * topics, gauge, lecture controls, voice, transfer, model). Views use this instead
+   * of touching services directly. Throws `GrindError` with `service_unavailable`
+   * when the domain has not been wired by the composition root yet.
+   */
+  domain<K extends GrindDomainKey>(key: K): GrindDomainMap[K];
 }
 
 export interface CourseCallContext {
@@ -124,8 +134,8 @@ export interface GrindServicePorts {
     courseId: CourseId,
     lessons: readonly RouteLessonInput[],
     call: CourseCallContext,
-  ): Promise<{ readonly revision: number }>;
-  confirmRoute(courseId: CourseId, call: CourseCallContext): Promise<{ readonly revision: number }>;
+  ): Promise<{ readonly revision: number; readonly planRev?: number | undefined }>;
+  confirmRoute(courseId: CourseId, call: CourseCallContext): Promise<{ readonly revision: number; readonly planRev?: number | undefined }>;
   openLesson(courseId: CourseId, lessonId: string, call: CourseCallContext): Promise<{ readonly revision: number }>;
   ask(courseId: CourseId, text: string, call: CourseCallContext): Promise<{ readonly revision: number }>;
   cancelRun(courseId: CourseId, runId: RunId): Promise<void>;
@@ -138,4 +148,10 @@ export interface GrindServicePorts {
   ): Promise<{ readonly revision: number }>;
   answerRecall(cardId: string, choice: number, call: StandaloneCallContext): Promise<RecallAnswerResult>;
   exportLessonNotes(courseId: CourseId, lessonId: string, call: CourseCallContext): Promise<ExportLessonNotesResult>;
+}
+
+/** Composition-root interface implemented by DefaultGrindController to attach domain controllers. */
+export interface GrindDomainRegistryHost {
+  registerDomains(domains: PartialGrindDomainMap): void;
+  clearDomains(): void;
 }

@@ -1,6 +1,7 @@
 import type {
   ContentBlock,
   InitializeResponse,
+  McpServer,
   PromptResponse,
   RequestPermissionRequest,
   RequestPermissionResponse,
@@ -9,7 +10,7 @@ import type {
 } from '@agentclientprotocol/sdk';
 
 import type { AcpSessionId, CourseId } from './ids';
-import type { GrindLocale, GrindSettings } from './settings';
+import type { GrindLocale, GrindSettings, ReasoningEffort } from './settings';
 
 export type ACPInitializeResponse = InitializeResponse;
 export type { ContentBlock, PromptResponse, RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionUpdate };
@@ -26,8 +27,14 @@ export interface AgentLaunchSpec {
 export interface AgentCapabilities {
   readonly protocolVersion: 1;
   readonly mcp: { readonly stdio: boolean; readonly http: boolean };
+  /** Supports `session/load` (history replay) per migration-plan §4.5 fallback step 2. */
+  readonly load: boolean;
+  /** Supports `session/resume` without replay per migration-plan §4.5 fallback step 1. */
   readonly resume: boolean;
+  /** Supports `session/list` for discovering persistent agent sessions. */
+  readonly list: boolean;
   readonly close: boolean;
+  /** Backend-level image protocol support. Does NOT prove the selected model accepts image input. */
   readonly images: boolean;
   readonly systemPromptAppend: boolean;
   readonly workspaceInstructions: boolean;
@@ -51,6 +58,42 @@ export interface ACPSession {
   cancel(): Promise<void>;
   close(): Promise<void>;
   setConfigOption(configId: string, value: string | boolean): Promise<readonly SessionConfigOption[]>;
+}
+
+export interface SessionBinding {
+  readonly courseId: CourseId;
+  readonly agentId: string;
+  readonly acpSessionId: AcpSessionId;
+  readonly model?: string | undefined;
+  readonly effort?: ReasoningEffort | undefined;
+}
+
+export interface OpenSessionRequest {
+  readonly courseId: CourseId;
+  readonly agentId: string;
+  /** Absolute per-course workspace directory; never the Vault root. */
+  readonly cwd: string;
+  readonly mcpServers: readonly McpServer[];
+  readonly model?: string | undefined;
+  readonly effort?: ReasoningEffort | undefined;
+  /** Persisted binding from a previous run when restoring after restart. */
+  readonly previousBinding?: SessionBinding | undefined;
+  /** Local summary injected when resuming by starting a fresh session. */
+  readonly courseSummary?: string | undefined;
+}
+
+/**
+ * Per-course ACP session manager contract (one managed process per course in v0.1,
+ * serial prompts, cancel waits for terminal state, resume -> load -> fresh-session
+ * recovery order, close=false falls back to process exit).
+ */
+export interface ACPSessionManager {
+  openSession(request: OpenSessionRequest, signal?: AbortSignal): Promise<ACPSession>;
+  getSession(courseId: CourseId): ACPSession | undefined;
+  listBindings(): readonly SessionBinding[];
+  cancel(courseId: CourseId): Promise<void>;
+  closeSession(courseId: CourseId): Promise<void>;
+  closeAll(): Promise<void>;
 }
 
 export interface InstructionContext {
@@ -81,6 +124,8 @@ export interface AgentAdapter {
   resolveLaunch(settings: GrindSettings): Promise<AgentLaunchSpec>;
   readCapabilities(response: ACPInitializeResponse): AgentCapabilities;
   selectModel(session: ACPSession, selection: ModelSelection): Promise<void>;
+  /** Optional model-level modality check for `book_read look:true` (AgentCapabilities.images is protocol-only). */
+  modelSupportsImages?(session: ACPSession): Promise<boolean>;
   prepareInstructions(context: InstructionContext): Promise<InstructionPlan>;
 }
 

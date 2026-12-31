@@ -124,6 +124,8 @@ describe('FakeACPAgent and AgentAdapter / ACPSession contracts', () => {
         return {
           protocolVersion: 1,
           mcp: { stdio: true, http: Boolean(response.agentCapabilities?.mcpCapabilities?.http) },
+          load: Boolean(response.agentCapabilities?.loadSession),
+          list: Boolean(response.agentCapabilities?.sessionCapabilities?.list),
           resume: Boolean(response.agentCapabilities?.sessionCapabilities?.resume),
           close: Boolean(response.agentCapabilities?.sessionCapabilities?.close),
           images: Boolean(response.agentCapabilities?.promptCapabilities?.image),
@@ -172,6 +174,35 @@ describe('FakeACPAgent and AgentAdapter / ACPSession contracts', () => {
     expect(fake.getConfigOptions(sessionInfo.sessionId)[0]).toMatchObject({ currentValue: 'fake-model-b' });
     const plan = await adapter.prepareInstructions({ courseId, workspaceDir: '/tmp/adapter-ws', locale: 'zh' });
     expect(plan.workspaceInstructions?.relativePath).toBe('AGENTS.md');
+    fake.dispose();
+  });
+});
+
+describe('FakeACPAgent session/load and session/list capabilities', () => {
+  it('supports session/list by default and session/load when enabled', async () => {
+    const fake = new FakeACPAgent({ capabilities: { supportsLoad: true } });
+    const { ctx } = await connectPair(fake);
+    const init = await ctx.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
+    expect(init.agentCapabilities?.loadSession).toBe(true);
+    expect(init.agentCapabilities?.sessionCapabilities?.list).toBeDefined();
+
+    const first = await ctx.request(methods.agent.session.new, { cwd: '/tmp/l1', mcpServers: [] });
+    await ctx.request(methods.agent.session.new, { cwd: '/tmp/l2', mcpServers: [] });
+    const listed = await ctx.request(methods.agent.session.list, {});
+    expect(listed.sessions.map((s) => s.sessionId)).toEqual([first.sessionId, 'acp-native-2']);
+
+    await ctx.request(methods.agent.session.load, { sessionId: first.sessionId, cwd: '/tmp/l1', mcpServers: [] });
+    expect(fake.loadedSessionIds).toEqual([first.sessionId]);
+    fake.dispose();
+  });
+
+  it('rejects session/load and session/list when not advertised', async () => {
+    const fake = new FakeACPAgent({ capabilities: { supportsLoad: false, supportsList: false } });
+    const { ctx } = await connectPair(fake);
+    await ctx.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
+    const session = await ctx.request(methods.agent.session.new, { cwd: '/tmp/l1', mcpServers: [] });
+    await expect(ctx.request(methods.agent.session.load, { sessionId: session.sessionId, cwd: '/tmp/l1', mcpServers: [] })).rejects.toThrow();
+    await expect(ctx.request(methods.agent.session.list, {})).rejects.toThrow();
     fake.dispose();
   });
 });

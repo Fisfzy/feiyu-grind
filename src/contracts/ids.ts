@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 import { GrindError } from './errors';
 
 declare const brand: unique symbol;
@@ -64,3 +66,18 @@ export function splitCourseLessonKey(key: string): { courseId: string; lessonId?
   if (!match || match[1] === undefined) return { courseId: key };
   return { courseId: match[1], ...(match[2] !== undefined ? { lessonId: match[2] } : {}) };
 }
+
+/**
+ * Domain draft version `Plan.rev` (route draft version, integer >= 1, returned by
+ * `course_plan` as `rev`). This is NOT the Vault file `revision` from
+ * `RepositorySnapshot.revision` and NOT `ConceptMap.rev` / `Blueprint.rev`.
+ */
+export type PlanRevision = number;
+
+export const INITIAL_PLAN_REVISION: PlanRevision = 1;
+
+export function isPlanRevision(value: unknown): value is PlanRevision {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1;
+}
+
+export const PlanRevisionSchema = z.number().int().min(1);

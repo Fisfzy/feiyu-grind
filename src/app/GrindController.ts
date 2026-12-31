@@ -8,12 +8,14 @@ import type {
   CreateCourseResult,
   ExportLessonNotesResult,
   GrindController as IGrindController,
+  GrindDomainRegistryHost,
   GrindServicePorts,
   OpenLessonResult,
   RecallAnswerResult,
   RouteLessonInput,
 } from '../contracts/controller';
 import { CreateCourseInputSchema, RouteLessonInputSchema } from '../contracts/controller';
+import type { GrindDomainKey, GrindDomainMap, PartialGrindDomainMap } from '../contracts/controllerDomains';
 import { GrindError, toGrindError } from '../contracts/errors';
 import type { GrindEventBus, RunKind } from '../contracts/events';
 import type { CourseId, RunId } from '../contracts/ids';
@@ -33,7 +35,8 @@ export interface DefaultGrindControllerOptions {
   readonly createRunId?: () => RunId;
 }
 
-export class DefaultGrindController implements IGrindController {
+export class DefaultGrindController implements IGrindController, GrindDomainRegistryHost {
+  private readonly domains = new Map<GrindDomainKey, unknown>();
   private readonly activeRuns = new Map<CourseId, ActiveRun>();
   private readonly epochs = new Map<CourseId, number>();
   private readonly queues = new Map<CourseId, Promise<unknown>>();
@@ -89,7 +92,12 @@ export class DefaultGrindController implements IGrindController {
         const result = await port(courseId, parsed, call);
         this.recordRevision(courseId, result.revision);
         this.options.events.emit('route:updated', { courseId, revision: result.revision });
-        return { courseId, revision: result.revision, runId: call.runId };
+        return {
+          courseId,
+          revision: result.revision,
+          ...(result.planRev !== undefined ? { planRev: result.planRev } : {}),
+          runId: call.runId,
+        };
       }),
     );
   }
@@ -100,7 +108,12 @@ export class DefaultGrindController implements IGrindController {
         const port = requirePort(this.options.getPorts().confirmRoute);
         const result = await port(courseId, call);
         this.recordRevision(courseId, result.revision);
-        return { courseId, revision: result.revision, runId: call.runId };
+        return {
+          courseId,
+          revision: result.revision,
+          ...(result.planRev !== undefined ? { planRev: result.planRev } : {}),
+          runId: call.runId,
+        };
       }),
     );
   }
@@ -213,8 +226,39 @@ export class DefaultGrindController implements IGrindController {
     }
   }
 
+  domain<K extends GrindDomainKey>(key: K): GrindDomainMap[K] {
+    this.assertActive();
+    const found = this.domains.get(key);
+    if (!found) throw new GrindError('service_unavailable', `控制器领域尚未接入: ${key}`);
+    return found as GrindDomainMap[K];
+  }
+
+  registerDomains(domains: PartialGrindDomainMap): void {
+    this.assertActive();
+    for (const [key, value] of Object.entries(domains) as [GrindDomainKey, unknown][]) {
+      if (value !== undefined) this.domains.set(key, value);
+    }
+  }
+
+  clearDomains(): void {
+    for (const value of this.domains.values()) {
+      const maybeDisposable = value as { dispose?: () => unknown };
+      if (typeof maybeDisposable.dispose === 'function') {
+        try {
+          void Promise.resolve(maybeDisposable.dispose()).catch((error: unknown) => {
+            this.options.logger.warn('Domain dispose failed', { error: error instanceof Error ? error.message : String(error) });
+          });
+        } catch (error) {
+          this.options.logger.warn('Domain dispose failed', { error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+    }
+    this.domains.clear();
+  }
+
   dispose(): void {
     if (this.disposed) return;
+    this.clearDomains();
     this.disposed = true;
     for (const key of new Set([...this.activeRuns.keys(), ...this.queues.keys()])) {
       this.epochs.set(key, (this.epochs.get(key) ?? 0) + 1);
@@ -224,6 +268,7 @@ export class DefaultGrindController implements IGrindController {
     for (const [, run] of active) run.controller.abort();
     this.queues.clear();
     this.revisions.clear();
+    this.domains.clear();
     const cancelPort = this.options.getPorts().cancelRun;
     if (cancelPort) {
       for (const [courseId, run] of active) {

@@ -22,6 +22,7 @@ export interface FakeCapabilityOverrides {
   readonly supportsResume: boolean;
   readonly supportsClose: boolean;
   readonly supportsLoad: boolean;
+  readonly supportsList: boolean;
   readonly images: boolean;
   readonly mcpHttp: boolean;
   readonly configOptions: boolean;
@@ -79,6 +80,7 @@ export class FakeACPAgent {
   readonly cancelledSessionIds: string[] = [];
   readonly closedSessionIds: string[] = [];
   readonly resumedSessionIds: string[] = [];
+  readonly loadedSessionIds: string[] = [];
   crashCount = 0;
 
   constructor(options: FakeACPAgentOptions = {}) {
@@ -90,6 +92,7 @@ export class FakeACPAgent {
         supportsResume: true,
         supportsClose: true,
         supportsLoad: false,
+        supportsList: true,
         images: true,
         mcpHttp: true,
         configOptions: true,
@@ -113,6 +116,7 @@ export class FakeACPAgent {
             },
             mcpCapabilities: { http: this.options.capabilities.mcpHttp, sse: false },
             sessionCapabilities: {
+              ...(this.options.capabilities.supportsList ? { list: {} } : {}),
               ...(this.options.capabilities.supportsResume ? { resume: {} } : {}),
               ...(this.options.capabilities.supportsClose ? { close: {} } : {}),
             },
@@ -139,6 +143,21 @@ export class FakeACPAgent {
         };
         this.sessions.set(sessionId, entry);
         return { sessionId, configOptions: entry.configOptions.length ? entry.configOptions : null };
+      })
+      .onRequest(methods.agent.session.load, ({ params }) => {
+        if (!this.options.capabilities.supportsLoad) throw RequestError.methodNotFound(methods.agent.session.load);
+        const entry = this.sessions.get(params.sessionId);
+        if (!entry || entry.closed) throw RequestError.resourceNotFound(params.sessionId);
+        this.loadedSessionIds.push(params.sessionId);
+        return {};
+      })
+      .onRequest(methods.agent.session.list, () => {
+        if (!this.options.capabilities.supportsList) throw RequestError.methodNotFound(methods.agent.session.list);
+        return {
+          sessions: [...this.sessions.values()]
+            .filter((entry) => !entry.closed)
+            .map((entry) => ({ sessionId: entry.info.sessionId, cwd: entry.info.cwd, updatedAt: new Date().toISOString() })),
+        };
       })
       .onRequest(methods.agent.session.prompt, async ({ params, client }) => this.handlePrompt(params, client))
       .onNotification(methods.agent.session.cancel, ({ params }) => {

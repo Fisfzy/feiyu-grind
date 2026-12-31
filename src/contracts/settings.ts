@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { GrindError } from './errors';
-import { normalizeVaultRoot } from './paths';
+import { isAbsolutePathString, normalizeVaultRoot } from './paths';
 
 export const AGENT_BACKEND_KINDS = ['dsh', 'claude', 'codex', 'custom'] as const;
 export type AgentBackendKind = (typeof AGENT_BACKEND_KINDS)[number];
@@ -12,6 +12,11 @@ export type GrindLocale = z.infer<typeof GrindLocaleSchema>;
 export const ReasoningEffortSchema = z.enum(['default', 'low', 'medium', 'high']);
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 
+/**
+ * Non-secret settings persisted through `Plugin.loadData()/saveData()` under the
+ * plugin id `obsidsh-grind`. Secrets never live here: they go to Obsidian
+ * SecretStorage under the keys in SECRET_STORAGE_KEYS.
+ */
 export const GrindSettingsSchema = z.object({
   schemaVersion: z.literal(1),
   backend: z.enum(AGENT_BACKEND_KINDS),
@@ -23,6 +28,10 @@ export const GrindSettingsSchema = z.object({
   vaultRoot: z.string().min(1),
   defaultCourseKind: z.enum(['short', 'long']),
   locale: GrindLocaleSchema,
+  picturesEnabled: z.boolean(),
+  externalStorageDir: z
+    .string()
+    .refine((value) => value === '' || isAbsolutePathString(value), 'External storage directory must be an absolute path or empty'),
 });
 
 export type GrindSettings = z.infer<typeof GrindSettingsSchema>;
@@ -38,7 +47,17 @@ export const DEFAULT_GRIND_SETTINGS: GrindSettings = {
   vaultRoot: 'DSH-Grind',
   defaultCourseKind: 'short',
   locale: 'zh',
+  picturesEnabled: true,
+  externalStorageDir: '',
 };
+
+/** Obsidian SecretStorage IDs (lowercase letters, digits and dashes only). */
+export const SECRET_STORAGE_KEYS = {
+  deepseekApiKey: 'deepseek-api-key',
+  openaiCompatibleTtsApiKey: 'openai-tts-api-key',
+} as const;
+
+export type SecretStorageKey = (typeof SECRET_STORAGE_KEYS)[keyof typeof SECRET_STORAGE_KEYS];
 
 export function normalizeGrindSettings(raw: unknown): GrindSettings {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {

@@ -15,6 +15,8 @@ const SETTING_KEYS = new Set<string>([
   'vaultRoot',
   'defaultCourseKind',
   'locale',
+  'picturesEnabled',
+  'externalStorageDir',
 ]);
 
 export class GrindSettingTab extends PluginSettingTab {
@@ -123,6 +125,27 @@ export class GrindSettingTab extends PluginSettingTab {
             short: '短时间搞懂',
             long: '长期自学',
           },
+        },
+      },
+      {
+        name: '真实图片',
+        desc: '允许白板检索并展示带授权来源的真实照片',
+        control: {
+          type: 'toggle',
+          key: 'picturesEnabled',
+        },
+      },
+      {
+        name: '外部桌面存储目录',
+        desc: '可选的 Vault 外绝对目录，用于 GPT-SoVITS 模型、语音缓存等大文件；留空使用系统应用支持目录',
+        control: {
+          type: 'text',
+          key: 'externalStorageDir',
+          placeholder: '/Library/Application Support/obsidsh-grind（默认自动选择）',
+          validate: (value) =>
+            value === '' || value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value)
+              ? undefined
+              : '请填写绝对路径，或留空使用默认目录',
         },
       },
       {

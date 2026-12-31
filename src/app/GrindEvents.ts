@@ -21,6 +21,11 @@ export class GrindEventBus implements IGrindEventBus {
     return this.add(event, listener as (payload: unknown) => void, false);
   }
 
+  subscribe<K extends GrindEventName>(event: K, listener: GrindEventListener<K>): () => void {
+    const sub = this.on(event, listener);
+    return () => sub.unsubscribe();
+  }
+
   once<K extends GrindEventName>(event: K, listener: GrindEventListener<K>): EventSubscription {
     return this.add(event, listener as (payload: unknown) => void, true);
   }

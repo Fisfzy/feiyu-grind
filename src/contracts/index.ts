@@ -1,6 +1,6 @@
 export * from './agent';
 export * from './controller';
-export * from './errors';
+export * from './controllerDomains';
 export * from './events';
 export * from './ids';
 export * from './logger';
