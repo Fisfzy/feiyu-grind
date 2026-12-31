@@ -6,7 +6,7 @@ import { GrindError } from '../contracts/errors';
 import { createLogger, MemoryLogSink } from '../contracts/logger';
 import { normalizeVaultRoot } from '../contracts/paths';
 import { DEFAULT_GRIND_SETTINGS, GrindSettingsSchema, normalizeGrindSettings } from '../contracts/settings';
-import { resolveVaultAbsolutePath } from '../platform/vault';
+import type { PermissionConfirmHandler } from '../core/tools/base/permissions';
 import type { GrindShellRegistration } from '../views/shell/registerShell';
 import { openGrindRoute, registerGrindShell } from '../views/shell/registerShell';
 import type { ShellRoute } from '../views/shell/routes';
@@ -16,15 +16,20 @@ import { GrindEventBus } from './GrindEvents';
 import type { GrindRuntime } from './GrindRuntime';
 import { createGrindRuntime } from './GrindRuntime';
 import { GrindSettingTab } from './GrindSettingTab';
+import { createModalPermissionConfirm } from './PermissionConfirmModal';
 
 export type { GrindRuntime, GrindRuntimeOptions } from './GrindRuntime';
 export { createGrindRuntime } from './GrindRuntime';
 
 export interface GrindPluginOptions {
   readonly runtimeFactory?: (plugin: GrindPlugin) => GrindRuntime;
+  readonly mainJsPath?: string;
+  readonly permissionConfirm?: PermissionConfirmHandler;
 }
 
 export class GrindPlugin extends Plugin {
+  static bundleFilePath: string | undefined;
+
   readonly logSink = new MemoryLogSink();
   readonly logger = createLogger(this.logSink.push, 'grind');
   readonly events = new GrindEventBus(this.logger.child('events'));
@@ -49,6 +54,7 @@ export class GrindPlugin extends Plugin {
 
   override async onload(): Promise<void> {
     await this.loadSettings();
+    const mainJsPath = this.resolveMainJsPath();
     this.runtime = this.pluginOptions.runtimeFactory
       ? this.pluginOptions.runtimeFactory(this)
       : createGrindRuntime({
@@ -56,9 +62,8 @@ export class GrindPlugin extends Plugin {
           getSettings: () => this.settings,
           events: this.events,
           logger: this.logger.child('runtime'),
-          ...(this.manifest.dir
-            ? { mainJsPath: resolveVaultAbsolutePath(this.app.vault, `${this.manifest.dir}/main.js`) }
-            : {}),
+          permissionConfirm: this.pluginOptions.permissionConfirm ?? createModalPermissionConfirm(this.app),
+          ...(mainJsPath !== undefined ? { mainJsPath } : {}),
         });
     const initialRuntime = this.runtime;
     await initialRuntime.ready;
@@ -175,6 +180,7 @@ export class GrindPlugin extends Plugin {
     if (!this.runtime) return;
     const previous = this.runtime;
     await previous.dispose().catch(() => undefined);
+    const mainJsPath = this.resolveMainJsPath();
     const next = this.pluginOptions.runtimeFactory
       ? this.pluginOptions.runtimeFactory(this)
       : createGrindRuntime({
@@ -182,13 +188,21 @@ export class GrindPlugin extends Plugin {
           getSettings: () => this.settings,
           events: this.events,
           logger: this.logger.child('runtime'),
-          ...(this.manifest.dir
-            ? { mainJsPath: resolveVaultAbsolutePath(this.app.vault, `${this.manifest.dir}/main.js`) }
-            : {}),
+          permissionConfirm: this.pluginOptions.permissionConfirm ?? createModalPermissionConfirm(this.app),
+          ...(mainJsPath !== undefined ? { mainJsPath } : {}),
         });
     await next.ready;
     this.runtime = next;
     this.applyRuntimeServices(next);
+  }
+
+  private resolveMainJsPath(): string | undefined {
+    if (this.pluginOptions.mainJsPath) return this.pluginOptions.mainJsPath;
+    const dir = this.manifest.dir;
+    const adapter = this.app.vault.adapter as unknown as { getFullPath?: (relativePath: string) => string };
+    if (dir && typeof adapter.getFullPath === 'function') return adapter.getFullPath(`${dir}/main.js`);
+    if (GrindPlugin.bundleFilePath) return GrindPlugin.bundleFilePath;
+    return undefined;
   }
 
   private applyRuntimeServices(runtime: GrindRuntime): void {

@@ -3,7 +3,6 @@ import type { App } from 'obsidian';
 import { TFile } from 'obsidian';
 
 import type { ACPSessionManagerTimeouts, SessionPermissionHandler } from '../acp/core';
-import { cancelledPermissionResponse } from '../acp/core';
 import type { AgentProviderRegistry, ProviderAdapterOptions, SecretStorageLike } from '../acp/providers';
 import {
   createAgentProviderRegistry,
@@ -13,7 +12,7 @@ import {
   resolveCourseAgentWorkspaceDir,
 } from '../acp/providers';
 import { CourseAgentSessionService } from '../acp/providers';
-import type { ACPSession, AgentCapabilities, ModelSelection, RequestPermissionRequest, RequestPermissionResponse } from '../contracts/agent';
+import type { ACPSession, AgentCapabilities, ModelSelection } from '../contracts/agent';
 import type { CourseCallContext, CreateCourseInput, GrindServicePorts } from '../contracts/controller';
 import type { ModelDomainController, PartialGrindDomainMap } from '../contracts/controllerDomains';
 import { GrindError } from '../contracts/errors';
@@ -38,20 +37,19 @@ import { LibraryAccessPolicy, LibraryShelf } from '../core/library';
 import type { Span } from '../core/model/book/types';
 import { localDay } from '../core/model/course/types';
 import { courseContextText, courseProtocolText } from '../core/protocols';
+import type { PermissionConfirmHandler } from '../core/tools/base/permissions';
+import { matchRegisteredTeachingToolName, TeachingPermissionGate } from '../core/tools/base/permissions';
 import { TeachingToolRegistry } from '../core/tools/base/TeachingToolRegistry';
 import { createBookReadTool, registerBookReadTool } from '../core/tools/book';
 import { registerLectureTools } from '../core/tools/lecture';
 import type { LoopbackMCPRoute } from '../mcp';
-import { buildStdioBridgeLaunchFromRoute, LoopbackMCPServer, toACPHttpMcpServer } from '../mcp';
+import { buildStdioBridgeLaunchFromRoute, LoopbackMCPServer, TEACHING_MCP_SERVER_NAME, toACPHttpMcpServer } from '../mcp';
 import type { VaultRepositories } from '../platform/vault';
-import { createVaultRepositories, getDesktopVaultBasePath, resolveVaultAbsolutePath } from '../platform/vault';
+import { createVaultRepositories, getDesktopVaultBasePath } from '../platform/vault';
 import { createWhiteboardRouteRenderer } from '../views/board';
 import type { LessonExportPort } from '../views/board/ports';
 import { createCourseLearningRouteRenderers, createCourseShellDataSource } from '../views/course';
 import type { PartialShellRouteRenderers, ShellDataSource } from '../views/shell/types';
-
-const TEACHING_TOOL_NAME_PATTERN =
-  /(?:^|__|[^a-z])(course_ask|course_plan|course_quiz|course_gauge|course_topics|whiteboard_teach|whiteboard_listen|whiteboard_pictures|book_read|tutor_ask|tutor_judge|tutor_state|tutor_intake|tutor_map|tutor_blueprint)(?:$|[^a-z_])/i;
 
 export interface CoursePromptReportEntry {
   readonly runId: RunId;
@@ -75,6 +73,7 @@ export interface GrindRuntimeOptions {
   readonly mainJsPath?: string;
   readonly nodeCommand?: string;
   readonly permissionHandler?: SessionPermissionHandler;
+  readonly permissionConfirm?: PermissionConfirmHandler;
   readonly providerOptions?: ProviderAdapterOptions;
   readonly timeouts?: Partial<ACPSessionManagerTimeouts>;
   /** Optional override for unit tests/custom embedding; defaults to real ACP sessions. */
@@ -90,6 +89,8 @@ export interface GrindRuntime {
   readonly classroom: LectureClassroom;
   readonly shelf: LibraryShelf;
   readonly providerRegistry: AgentProviderRegistry;
+  readonly permissionGate: TeachingPermissionGate;
+  readonly mainJsPath: string | undefined;
   readonly servicePorts: GrindServicePorts;
   readonly domainControllers: PartialGrindDomainMap;
   readonly shellData: ShellDataSource;
@@ -113,30 +114,6 @@ interface StoredMaterialGrants {
 function emptyGrants(): StoredMaterialGrants {
   return { version: 1, grants: {} };
 }
-
-function isTeachingToolRequest(request: RequestPermissionRequest): boolean {
-  const title = request.toolCall?.title ?? '';
-  return TEACHING_TOOL_NAME_PATTERN.test(title) || /obsidsh[-_]teaching|obsidsh[-_]grind/i.test(title);
-}
-
-/** Default policy: auto-allow obsidsh teaching MCP tools; cancel other permission requests. */
-export const allowTeachingToolsPermissionHandler: SessionPermissionHandler = (
-  request: RequestPermissionRequest,
-): Promise<RequestPermissionResponse> => {
-  if (!isTeachingToolRequest(request)) return Promise.resolve(cancelledPermissionResponse());
-  const options = request.options ?? [];
-  const preferred =
-    options.find((option) => option.kind === 'allow_once') ??
-    options.find((option) => option.kind === 'allow_always') ??
-    options[0];
-  if (!preferred) return Promise.resolve(cancelledPermissionResponse());
-  return Promise.resolve({
-    outcome: {
-      outcome: 'selected',
-      optionId: preferred.optionId,
-    },
-  });
-};
 
 function secretStorageOf(app: App): SecretStorageLike | undefined {
   const candidate = app.secretStorage as SecretStorageLike | undefined;
@@ -262,7 +239,7 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
 
   const resolveMainJsPath = (): string => {
     if (options.mainJsPath) return options.mainJsPath;
-    return resolveVaultAbsolutePath(vault, `${vault.configDir}/plugins/obsidsh-grind/main.js`);
+    throw new GrindError('validation', 'stdio MCP bridge 需要由宿主显式注入 mainJsPath');
   };
 
   const resolveNodeCommand = (): string => {
@@ -283,6 +260,17 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
     throw new GrindError('unsupported_capability', 'Agent 既不支持 HTTP 也不支持 stdio MCP');
   };
 
+  const permissionGate = new TeachingPermissionGate(
+    options.permissionConfirm ?? (async () => 'cancel'),
+    {
+      autoAllowTeachingTools: true,
+      autoAllowReadOnly: false,
+      isInternalTeachingTool: (request) =>
+        matchRegisteredTeachingToolName(request.toolCall.name, registry, [TEACHING_MCP_SERVER_NAME]) !== null,
+    },
+  );
+  const gatePermissionHandler: SessionPermissionHandler = (request) => permissionGate.handle(request);
+
   const setAgentStatus = (courseId: CourseId, status: AgentSessionStatus): void => {
     if (!lastStatusByCourse.has(courseId)) lastCourseStatusOrder.push(courseId);
     lastStatusByCourse.set(courseId, status);
@@ -300,7 +288,7 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
       vaultRootAbsolutePath: vaultBase,
       bindingStore,
       ...(secretStorage ? { secretStorage } : {}),
-      permissionHandler: options.permissionHandler ?? allowTeachingToolsPermissionHandler,
+      permissionHandler: options.permissionHandler ?? gatePermissionHandler,
       events,
       logger: logger.child(`agent-${kind}`),
       ...(options.timeouts ? { timeouts: options.timeouts } : {}),
@@ -615,6 +603,8 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
     classroom,
     shelf,
     providerRegistry,
+    permissionGate,
+    mainJsPath: options.mainJsPath,
     servicePorts,
     domainControllers,
     shellData,
@@ -665,6 +655,7 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
     dispose() {
       if (disposePromise) return disposePromise;
       disposePromise = (async () => {
+        permissionGate.dispose();
         for (const subscription of subscriptions) subscription.unsubscribe();
         for (const pair of sessionByCourse.values()) {
           await pair.session.close().catch(() => undefined);

@@ -8,5 +8,6 @@ if (process.argv.includes(MCP_BRIDGE_FLAG)) {
   );
 } else {
   const { GrindPlugin } = require('./app/GrindPlugin') as typeof GrindPluginModule;
+  GrindPlugin.bundleFilePath = __filename;
   module.exports = { GrindPlugin, default: GrindPlugin };
 }

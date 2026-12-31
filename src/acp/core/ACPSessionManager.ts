@@ -403,6 +403,7 @@ export class ACPSessionManager implements ACPSessionManagerContract {
         agent: clientConnection.agent,
         connectionSignal: clientConnection.signal,
         capabilities,
+        mcpServers: negotiatedMcpServers,
         logger: this.logger,
         ...(this.options.events ? { events: this.options.events } : {}),
         ...(this.options.permissionHandler ? { permissionHandler: this.options.permissionHandler } : {}),

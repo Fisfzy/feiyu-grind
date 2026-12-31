@@ -22,6 +22,7 @@ describe('production build contract', () => {
     expect(readFileSync(stylesCss, 'utf8')).toContain('dsh-grind-');
 
     const script = `
+      const mainJsPathForAssert = ${JSON.stringify(mainJs)};
       const Module = require('node:module');
       const assert = require('node:assert/strict');
       class FakePlugin {}
@@ -39,6 +40,7 @@ describe('production build contract', () => {
       assert.equal(typeof GrindClass, 'function');
       assert.equal(GrindClass, exported.GrindPlugin);
       assert.equal(Object.getPrototypeOf(GrindClass), FakePlugin);
+      assert.equal(GrindClass.bundleFilePath, mainJsPathForAssert);
       assert.equal(typeof GrindClass.prototype.onload, 'function');
       assert.equal(typeof GrindClass.prototype.onunload, 'function');
       process.stdout.write('CJS_PLUGIN_OK');

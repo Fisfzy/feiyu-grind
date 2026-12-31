@@ -8,7 +8,14 @@ export {
   renderACPContentBlock,
 } from './ACPEventNormalizer';
 export { ACPProcess, type ACPProcessExit, type ACPProcessOptions } from './ACPProcess';
-export { ACPSession, type ACPSessionOptions, type PromptOptions, type SessionPermissionHandler } from './ACPSession';
+export {
+  ACPSession,
+  type ACPSessionOptions,
+  type PermissionHandlerContext,
+  type PromptOptions,
+  type SessionPermissionHandler,
+  type TrackedToolPermissionMetadata,
+} from './ACPSession';
 export {
   ACPSessionManager,
   type ACPSessionManagerOptions,
