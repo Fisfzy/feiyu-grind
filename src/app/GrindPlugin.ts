@@ -99,6 +99,20 @@ export class GrindPlugin extends Plugin {
           });
       },
     });
+    this.addCommand({
+      id: 'open-share-modal',
+      name: this.settings.locale === 'zh' ? '打开课程分享与导出' : 'Open course share and export',
+      callback: () => {
+        this.runtime?.openShareModal();
+      },
+    });
+    this.addCommand({
+      id: 'migrate-dsh-history',
+      name: this.settings.locale === 'zh' ? '从 DSH-Grind 迁移历史记录' : 'Migrate history from DSH-Grind',
+      callback: () => {
+        this.runtime?.openShareModal();
+      },
+    });
     this.addSettingTab(new GrindSettingTab(this.app, this));
     this.register(() => {
       this.controller.dispose();

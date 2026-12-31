@@ -173,5 +173,5 @@ export function PlaceOnAxis({ x, y, width, height, zero, unit, vertical = false,
 }
 
 export function hostDocument(): Document {
-  return window['document'];
+  return (typeof window !== 'undefined' ? window['document'] : undefined) as Document;
 }

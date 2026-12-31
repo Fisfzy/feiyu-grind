@@ -1,7 +1,18 @@
 import type { Component } from 'obsidian';
 
-import type { PhysicsAction } from '../../core/model/lecture/types';
-import type { ClipAction, ExamAction, PageAction, SavedNotes, SharedLesson } from '../../core/model/lecture/types';
+import type { CourseId } from '../../contracts/ids';
+import type {
+  Circled,
+  ClipAction,
+  ExamAction,
+  LectureView,
+  Locale,
+  PageAction,
+  PhysicsAction,
+  SavedNotes,
+  SharedLesson,
+  ToldLine,
+} from '../../core/model/lecture/types';
 
 export interface ExperimentRenderContext {
   readonly action: PhysicsAction;
@@ -21,6 +32,27 @@ export type DocumentRenderPort = (
   owner: Component,
 ) => void | Promise<void> | (() => void);
 
+export interface RetellRenderContext {
+  readonly owner: Component;
+  readonly view: LectureView;
+  readonly locale: Locale;
+  readonly subscribeLecture: (listener: (view: LectureView) => void) => () => void;
+  readonly pickBoardSpot: () => Circled | null;
+  readonly tell: (lines: readonly ToldLine[]) => Promise<unknown>;
+}
+
+/** T32 spoken Feynman retell component hook mounted in the whiteboard retell drawer. */
+export type RetellRenderPort = (container: HTMLElement, context: RetellRenderContext) => void | (() => void);
+
+export interface ShareOpenContext {
+  readonly courseId: CourseId;
+  readonly lessonId: string;
+  readonly courseTitle?: string | undefined;
+}
+
+/** T34 native share/export modal hook opened from the whiteboard dock. */
+export type ShareOpenPort = (context: ShareOpenContext) => void;
+
 export interface LessonExportRequest {
   readonly kind: 'markdown' | 'saved-notes' | 'shared-lesson';
   readonly filename: string;
@@ -38,5 +70,7 @@ export type LessonExportPort = (request: LessonExportRequest) => Promise<LessonE
 export interface WhiteboardIntegrationPorts {
   readonly renderExperiment?: ExperimentRenderPort;
   readonly renderDocument?: DocumentRenderPort;
+  readonly renderRetell?: RetellRenderPort;
+  readonly openShare?: ShareOpenPort;
   readonly exportLesson?: LessonExportPort;
 }

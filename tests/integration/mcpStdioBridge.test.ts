@@ -121,6 +121,7 @@ await build({
   target: 'es2022',
   charset: 'utf8',
   loader: { '.webp': 'dataurl' },
+  alias: { 'virtual:grind-pdf-reader': ${JSON.stringify(resolve(root, 'tests/stubs/virtualPdfReader.ts'))} },
   external: ['obsidian', 'electron', ...builtinModules, 'node:*'],
   outfile: ${JSON.stringify(mainJsPath)},
   sourcemap: false,

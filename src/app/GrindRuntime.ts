@@ -24,6 +24,8 @@ import type { GrindSettings } from '../contracts/settings';
 import type { CourseLearningModule } from '../core/course';
 import { createCourseLearningModule } from '../core/course';
 import type { CoursePromptBridge, CoursePromptOptions } from '../core/course/prompt';
+import type { DesktopDocumentPipeline } from '../core/documents/pipeline';
+import type { ExportService } from '../core/export';
 import type { LectureClassroom, LectureService, PictureLibrary } from '../core/lecture';
 import {
   BinaryPictureStorage,
@@ -34,6 +36,7 @@ import {
 } from '../core/lecture';
 import type { LibraryBook } from '../core/library';
 import { LibraryAccessPolicy, LibraryShelf } from '../core/library';
+import type { DshMigrationReport } from '../core/migration/types';
 import type { Span } from '../core/model/book/types';
 import { localDay } from '../core/model/course/types';
 import { courseContextText, courseProtocolText } from '../core/protocols';
@@ -42,16 +45,31 @@ import { matchRegisteredTeachingToolName, TeachingPermissionGate } from '../core
 import { TeachingToolRegistry } from '../core/tools/base/TeachingToolRegistry';
 import { createBookReadTool, registerBookReadTool } from '../core/tools/book';
 import { registerLectureTools } from '../core/tools/lecture';
+import type { VoiceSuite } from '../core/voice/suite';
 import { createDeepSeekWeb, TextbookService, WebCourseService } from '../core/web';
 import type { LoopbackMCPRoute } from '../mcp';
 import { buildStdioBridgeLaunchFromRoute, LoopbackMCPServer, TEACHING_MCP_SERVER_NAME, toACPHttpMcpServer } from '../mcp';
+import type { DesktopVoiceSuiteOptions } from '../platform/audio';
+import type { CreateDesktopDocumentOptions } from '../platform/documents';
 import type { VaultRepositories } from '../platform/vault';
 import { createVaultRepositories, getDesktopVaultBasePath } from '../platform/vault';
 import { createWhiteboardRouteRenderer } from '../views/board';
-import type { LessonExportPort } from '../views/board/ports';
+import type { LessonExportPort, ShareOpenContext } from '../views/board/ports';
 import { createCourseLearningRouteRenderers, createCourseShellDataSource } from '../views/course';
+import { createExperimentRenderPort } from '../views/labs';
+import { openShareModal as openNativeShareModal, type ShareModal } from '../views/share';
 import type { PartialShellRouteRenderers, ShellDataSource } from '../views/shell/types';
 import { createDshHomeRouteRenderer } from './createHomeRoute';
+import {
+  createDocumentRenderPort,
+  createRuntimeDocumentBackend,
+  createRuntimeExportService,
+  createRuntimeShareHandlers,
+  createRuntimeVoiceSuite,
+  createSpokenRetellPort,
+  createWhiteboardVoiceAdapter,
+  defaultDshHomeDir,
+} from './runtimeIntegrations';
 
 export interface CoursePromptReportEntry {
   readonly runId: RunId;
@@ -79,6 +97,10 @@ export interface GrindRuntimeOptions {
   readonly permissionHandler?: SessionPermissionHandler;
   readonly permissionConfirm?: PermissionConfirmHandler;
   readonly providerOptions?: ProviderAdapterOptions;
+  readonly documentOptions?: CreateDesktopDocumentOptions;
+  readonly voiceOptions?: Partial<DesktopVoiceSuiteOptions>;
+  readonly voiceSuite?: VoiceSuite;
+  readonly appSupportDir?: string;
   readonly timeouts?: Partial<ACPSessionManagerTimeouts>;
   /** Optional override for unit tests/custom embedding; defaults to real ACP sessions. */
   readonly promptBridge?: CoursePromptBridge & { cancel?(courseId: CourseId): Promise<void> };
@@ -92,6 +114,11 @@ export interface GrindRuntime {
   readonly lectureService: LectureService;
   readonly classroom: LectureClassroom;
   readonly shelf: LibraryShelf;
+  readonly documentBackend: DesktopDocumentPipeline;
+  readonly webCourses: WebCourseService;
+  readonly textbooks: TextbookService;
+  readonly voiceSuite: VoiceSuite;
+  readonly exportService: ExportService;
   readonly providerRegistry: AgentProviderRegistry;
   readonly permissionGate: TeachingPermissionGate;
   readonly mainJsPath: string | undefined;
@@ -100,6 +127,8 @@ export interface GrindRuntime {
   readonly shellData: ShellDataSource;
   readonly shellRoutes: PartialShellRouteRenderers;
   readonly ready: Promise<void>;
+  openShareModal(context?: Partial<ShareOpenContext>): ShareModal;
+  migrateDsh(sourceDir?: string): Promise<DshMigrationReport>;
   getSessionService(courseId?: CourseId): CourseAgentSessionService;
   reconnectCourse(courseId: CourseId, signal?: AbortSignal): Promise<ACPSession>;
   getPromptHistory(courseId: CourseId): readonly CoursePromptReportEntry[];
@@ -218,6 +247,30 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
     root,
     access,
   });
+  const documentBackend = createRuntimeDocumentBackend({
+    app,
+    repos,
+    shelf,
+    root,
+    now,
+    override: options.documentOptions,
+  });
+  const unregisterDocuments = shelf.registerDocumentBackend(documentBackend);
+  const ownsVoiceSuite = options.voiceSuite === undefined;
+  const voiceSuite =
+    options.voiceSuite ??
+    createRuntimeVoiceSuite({
+      vaultBaseDir: vaultBase,
+      getSettings,
+      secretStorage: options.providerOptions?.secretStorage ?? secretStorageOf(app),
+      appSupportDir: options.appSupportDir,
+      override: options.voiceOptions,
+    });
+  subscriptions.push(
+    events.on('settings:changed', ({ settings }) => {
+      voiceSuite.setLocale(settings.locale);
+    }),
+  );
   const bookTool = createBookReadTool({ shelf, access });
   const disposeBookTool = registerBookReadTool(registry, bookTool, {
     shelf,
@@ -591,6 +644,32 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
   });
   const webCourses = new WebCourseService({ deepseek: deepseekWeb, shelf });
   const textbooks = new TextbookService();
+  const exportService = createRuntimeExportService({
+    app,
+    module: createdModule,
+    repos,
+    shelf,
+    pictures: pictureLibrary,
+    now,
+  });
+  const { handlers: shareHandlers, migrateDsh } = createRuntimeShareHandlers({
+    app,
+    exportService,
+    repos,
+    root,
+    events,
+    now,
+  });
+  const openShareModal = (context?: Partial<ShareOpenContext>): ShareModal =>
+    openNativeShareModal(app, {
+      app,
+      locale: getSettings().locale,
+      defaultDshSourceDir: defaultDshHomeDir(),
+      handlers: shareHandlers,
+      ...(context?.courseId ? { courseId: context.courseId } : {}),
+      ...(context?.lessonId ? { lessonId: context.lessonId } : {}),
+      ...(context?.courseTitle ? { courseTitle: context.courseTitle } : {}),
+    });
 
   const shellRoutes: PartialShellRouteRenderers = {
     home: createDshHomeRouteRenderer({
@@ -600,6 +679,7 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
       shelf,
       webCourses,
       textbooks,
+      voiceSuite,
       getSettings,
       updateSettings: options.updateSettings,
       grantBookForCourse,
@@ -609,13 +689,22 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
     ...createCourseLearningRouteRenderers(createdModule.course),
     whiteboard: createWhiteboardRouteRenderer({
       classroom,
+      voice: (ctx) => createWhiteboardVoiceAdapter(voiceSuite, () => ctx.i18n.getLocale()),
       ...(pictureLibrary ? { pictures: pictureLibrary } : {}),
-      integrations: { exportLesson },
+      integrations: {
+        renderExperiment: createExperimentRenderPort(),
+        renderDocument: createDocumentRenderPort(shelf, documentBackend),
+        renderRetell: createSpokenRetellPort(voiceSuite),
+        openShare: (shareCtx) => {
+          openShareModal(shareCtx);
+        },
+        exportLesson,
+      },
     }),
   };
 
   const ready = (async () => {
-    await Promise.all([loadGrants(), createdModule.ready()]);
+    await Promise.all([loadGrants(), createdModule.ready(), voiceSuite.load().catch(() => undefined)]);
   })();
 
   let disposePromise: Promise<void> | undefined;
@@ -628,6 +717,11 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
     lectureService,
     classroom,
     shelf,
+    documentBackend,
+    webCourses,
+    textbooks,
+    voiceSuite,
+    exportService,
     providerRegistry,
     permissionGate,
     mainJsPath: options.mainJsPath,
@@ -636,6 +730,8 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
     shellData,
     shellRoutes,
     ready,
+    openShareModal,
+    migrateDsh,
     getSessionService(courseId?: CourseId) {
       return courseId !== undefined ? serviceForCourse(courseId) : getService();
     },
@@ -696,6 +792,9 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
         routes.clear();
         routeResults.clear();
         await mcp.close().catch(() => undefined);
+        if (ownsVoiceSuite) voiceSuite.dispose();
+        unregisterDocuments();
+        await documentBackend.dispose().catch(() => undefined);
         shelf.dispose();
         disposeLectureTools();
         disposeCourseTools();

@@ -491,7 +491,17 @@ export class WhiteboardClassroomView extends Component {
       if (this.retellOpen) this.notesOpen = false;
       this.renderPanels(true);
     }, 'dsh-grind-wb-toggle-retell');
-    this.button(this.dockEl, this.t('wb.exportShared'), () => void this.exportSharedLesson(), 'dsh-grind-wb-share');
+    this.button(this.dockEl, this.t('wb.exportShared'), () => {
+      if (this.options.integrations?.openShare) {
+        this.options.integrations.openShare({
+          courseId: this.options.courseId,
+          lessonId: this.options.lessonId,
+          ...(this.view?.lecture.topic ? { courseTitle: this.view.lecture.topic } : {}),
+        });
+        return;
+      }
+      void this.exportSharedLesson();
+    }, 'dsh-grind-wb-share');
     this.button(this.dockEl, `${this.t('wb.background')}: ${this.t('wb.glass')}`, () => {
       this.glass.setEnabled(!this.glass.isEnabled());
     }, 'dsh-grind-wb-toggle-glass');
@@ -851,41 +861,58 @@ export class WhiteboardClassroomView extends Component {
       this.exportOutputEl = this.notesHostEl.querySelector<HTMLDivElement>('[data-export-output]');
     }
     if (this.retellOpen && this.view) {
-      renderRetellPanel(this.retellHostEl, {
-        owner: scope,
-        t: (key, params) => this.t(key, params),
-        locale: this.locale,
-        view: this.view,
-        draftLines: this.draftLines,
-        draftText: this.draftText,
-        circled: this.circled,
-        onDraftText: (text) => { this.draftText = text; },
-        onAddLine: (text, circled) => {
-          if (this.draftLines.length >= 12) return;
-          this.draftLines = [...this.draftLines, { text, ...(circled ? { circled } : {}) }];
-          this.draftText = '';
-          this.renderPanels(true);
-        },
-        onRemoveLine: (index) => {
-          this.draftLines = this.draftLines.filter((_, i) => i !== index);
-          this.renderPanels(true);
-        },
-        onSubmit: async () => {
-          if (this.draftText.trim() && this.draftLines.length < 12) {
-            const text = this.draftText.trim();
-            this.draftLines = [...this.draftLines, { text, ...(this.circled ? { circled: this.circled } : {}) }];
+      if (this.options.integrations?.renderRetell) {
+        this.retellHostEl.replaceChildren();
+        const cleanup = this.options.integrations.renderRetell(this.retellHostEl, {
+          owner: scope,
+          view: this.view,
+          locale: this.locale,
+          subscribeLecture: (listener) =>
+            this.options.classroom.service.subscribe(this.sessionKey, () => {
+              const latest = this.options.classroom.service.peek(this.sessionKey);
+              if (latest) listener(latest);
+            }),
+          pickBoardSpot: () => this.circled,
+          tell: (lines) => this.options.classroom.tell(this.sessionKey, lines),
+        });
+        if (typeof cleanup === 'function') scope.register(cleanup);
+      } else {
+        renderRetellPanel(this.retellHostEl, {
+          owner: scope,
+          t: (key, params) => this.t(key, params),
+          locale: this.locale,
+          view: this.view,
+          draftLines: this.draftLines,
+          draftText: this.draftText,
+          circled: this.circled,
+          onDraftText: (text) => { this.draftText = text; },
+          onAddLine: (text, circled) => {
+            if (this.draftLines.length >= 12) return;
+            this.draftLines = [...this.draftLines, { text, ...(circled ? { circled } : {}) }];
             this.draftText = '';
-          }
-          if (this.draftLines.length === 0) { this.setStatus(this.t('wb.askRequired')); return; }
-          const lines = this.draftLines;
-          this.draftLines = [];
-          await this.options.classroom.tell(this.sessionKey, lines);
-          this.renderPanels(true);
-          this.setStatus(this.t('wb.asking'));
-        },
-        onLocate: (at) => this.locateAt(at),
-        onClearCircled: () => this.setCircled(null),
-      });
+            this.renderPanels(true);
+          },
+          onRemoveLine: (index) => {
+            this.draftLines = this.draftLines.filter((_, i) => i !== index);
+            this.renderPanels(true);
+          },
+          onSubmit: async () => {
+            if (this.draftText.trim() && this.draftLines.length < 12) {
+              const text = this.draftText.trim();
+              this.draftLines = [...this.draftLines, { text, ...(this.circled ? { circled: this.circled } : {}) }];
+              this.draftText = '';
+            }
+            if (this.draftLines.length === 0) { this.setStatus(this.t('wb.askRequired')); return; }
+            const lines = this.draftLines;
+            this.draftLines = [];
+            await this.options.classroom.tell(this.sessionKey, lines);
+            this.renderPanels(true);
+            this.setStatus(this.t('wb.asking'));
+          },
+          onLocate: (at) => this.locateAt(at),
+          onClearCircled: () => this.setCircled(null),
+        });
+      }
     }
   }
 

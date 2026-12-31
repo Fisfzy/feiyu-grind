@@ -25,6 +25,8 @@ describe('GrindPlugin load / settings / unload lifecycle', () => {
       'continue-study',
       'open-review',
       'learn-from-current-note',
+      'open-share-modal',
+      'migrate-dsh-history',
     ]);
     const tab = tabs[0]!;
     expect(tab.getSettingDefinitions().length).toBeGreaterThanOrEqual(8);
@@ -133,7 +135,7 @@ describe('GrindPlugin load / settings / unload lifecycle', () => {
       const plugin = new GrindPlugin(app, createPluginManifest());
       await loadPlugin(plugin);
       expect(settingTabsOf(plugin)).toHaveLength(1);
-      expect(plugin.events.listenerCount()).toBe(3);
+      expect(plugin.events.listenerCount()).toBe(4);
       plugin.registerInterval(window.setInterval(() => undefined, 500));
       await plugin.updateSettings({ model: `cycle-model-${i}` });
       unloadPlugin(plugin);

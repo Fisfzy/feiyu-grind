@@ -8,13 +8,13 @@ import type { GrindSettings } from '../contracts/settings';
 import type { CourseLearningModule } from '../core/course';
 import { importCoursePackage } from '../core/export/coursePackage';
 import type { LibraryBook, LibraryShelf } from '../core/library';
-import type { Span } from '../core/model/book/types';
+import type { Chapter, Span } from '../core/model/book/types';
 import type { Course } from '../core/model/course/types';
 import type { ActivityDay } from '../core/model/study';
 import type { VoiceSuite } from '../core/voice/suite';
 import type { TextbookService, WebCourseService } from '../core/web';
 import type { VaultRepositories } from '../platform/vault';
-import type { ComposerActions, ComposerBookItem, ComposerVaultNoteOption } from '../views/composer';
+import type { ComposerActions, ComposerBookItem, ComposerTocNode, ComposerVaultNoteOption } from '../views/composer';
 import { ComposerComponent, kindOf } from '../views/composer';
 import { createDesignKit } from '../views/design';
 import type { HomeActivitySnapshot, HomeDataProvider, HomeModelSummary, HomeOpenTarget, HomeVoiceSummary } from '../views/home';
@@ -44,6 +44,16 @@ const BACKEND_SHORT_NAME: Record<GrindSettings['backend'], string> = {
   codex: 'Codex',
   custom: 'Custom ACP',
 };
+
+function chaptersToToc(chapters: readonly Chapter[] | undefined): readonly ComposerTocNode[] | undefined {
+  if (!chapters || chapters.length === 0) return undefined;
+  return chapters.map((chapter): ComposerTocNode => ({
+    title: chapter.title,
+    from: chapter.from,
+    to: chapter.to,
+    ticked: 'all',
+  }));
+}
 
 function formatModelLabel(settings: GrindSettings): string {
   const backend = BACKEND_SHORT_NAME[settings.backend];
@@ -246,12 +256,14 @@ export function createDshHomeRouteRenderer(options: CreateHomeRouteOptions): Rou
               : null;
         if (!imported) return null;
         attachedBooks.set(imported.book.id, imported.book);
+        const toc = chaptersToToc(imported.book.chapters);
         return {
           id: imported.book.id,
           name: imported.book.name,
           kind: imported.book.kind,
           status: 'ready',
           pages: imported.book.pages,
+          ...(toc ? { toc } : {}),
           source: option.path,
         };
       },
@@ -266,33 +278,29 @@ export function createDshHomeRouteRenderer(options: CreateHomeRouteOptions): Rou
               { signal: ctx.signal },
             );
             attachedBooks.set(imported.book.id, imported.book);
+            const toc = chaptersToToc(imported.book.chapters);
+            const isScan =
+              imported.book.kind === 'pdf' &&
+              Array.isArray(imported.book.blank) &&
+              imported.book.blank.length > 0 &&
+              imported.book.blank.length >= imported.book.pages;
             items.push({
               id: imported.book.id,
               name: imported.book.name,
               kind: imported.book.kind,
-              status: 'ready',
+              status: isScan ? 'scan' : 'ready',
               pages: imported.book.pages,
+              ...(toc ? { toc } : {}),
               source: file.name,
             });
           } catch (error) {
-            if (detected !== 'text') {
-              items.push({
-                id: `pending-${file.name}-${Date.now()}`,
-                name: file.name,
-                kind: detected,
-                status: 'ready',
-                pages: 1,
-                source: file.name,
-              });
-            } else {
-              items.push({
-                id: `failed-${file.name}-${Date.now()}`,
-                name: file.name,
-                kind: detected,
-                status: 'failed',
-                error: error instanceof Error ? error.message : String(error),
-              });
-            }
+            items.push({
+              id: `failed-${file.name}-${Date.now()}`,
+              name: file.name,
+              kind: detected,
+              status: 'failed',
+              error: error instanceof Error ? error.message : String(error),
+            });
           }
         }
         return items;
@@ -343,15 +351,38 @@ export function createDshHomeRouteRenderer(options: CreateHomeRouteOptions): Rou
           locale: options.getSettings().locale,
           controls: ctx.controls,
           onUseBook: (book) => {
-            onPicked({
-              id: `textbook-${book.id}`,
-              name: book.title,
-              kind: 'text',
-              role: 'book',
-              status: 'ready',
-              pages: book.pages ?? 1,
-              source: book.url,
-            });
+            const summaryLines = [
+              `# ${book.title}`,
+              ...(book.original && book.original !== book.title ? [`Original: ${book.original}`] : []),
+              ...(book.author ? [`Author: ${book.author}`] : []),
+              ...(book.url ? [`URL: ${book.url}`] : []),
+            ];
+            const bytes = new TextEncoder().encode(`${summaryLines.join('\n')}\n`);
+            void options.shelf
+              .importTextFile({ name: `${book.title}.md`, bytes }, { signal: ctx.signal })
+              .then((imported) => {
+                attachedBooks.set(imported.book.id, imported.book);
+                onPicked({
+                  id: imported.book.id,
+                  name: book.title,
+                  kind: 'text',
+                  role: 'book',
+                  status: 'ready',
+                  pages: imported.book.pages,
+                  source: book.url,
+                });
+              })
+              .catch(() => {
+                onPicked({
+                  id: `textbook-${book.id}`,
+                  name: book.title,
+                  kind: 'text',
+                  role: 'book',
+                  status: 'ready',
+                  pages: book.pages ?? 1,
+                  source: book.url,
+                });
+              });
           },
         });
         ctx.component.addChild(panel);

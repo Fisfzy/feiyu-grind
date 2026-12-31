@@ -7,6 +7,7 @@ export default defineConfig({
       { find: /^@\//, replacement: `${resolve('src')}/` },
       { find: /^@test\//, replacement: `${resolve('tests')}/` },
       { find: /^obsidian$/, replacement: resolve('tests/obsidian/mock.ts') },
+      { find: /^virtual:grind-pdf-reader$/, replacement: resolve('tests/stubs/virtualPdfReader.ts') },
     ],
   },
   test: {
