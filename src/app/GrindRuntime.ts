@@ -271,7 +271,13 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
       voiceSuite.setLocale(settings.locale);
     }),
   );
-  const bookTool = createBookReadTool({ shelf, access });
+  const bookTool = createBookReadTool({
+    shelf,
+    access,
+    onRead: async ({ courseId, bookId }) => {
+      await activeModule().store.recordReading(courseId, bookId);
+    },
+  });
   const disposeBookTool = registerBookReadTool(registry, bookTool, {
     shelf,
     access,
@@ -581,6 +587,14 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
           }
         }
       }
+      for (const courseBook of input.books ?? []) {
+        const libBook = await shelf.getBook(courseBook.id, call.signal).catch(() => null);
+        if (libBook) await grantBookForCourse(call.courseId, libBook, call.signal, courseBook.picks);
+      }
+      for (const file of input.exam?.files ?? []) {
+        const libBook = await shelf.getBook(file.id, call.signal).catch(() => null);
+        if (libBook) await grantBookForCourse(call.courseId, libBook, call.signal);
+      }
       return basePorts.createCourse(enriched, call);
     },
   };
@@ -677,6 +691,7 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
       module: createdModule,
       repos,
       shelf,
+      documentBackend,
       webCourses,
       textbooks,
       voiceSuite,

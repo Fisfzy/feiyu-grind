@@ -282,6 +282,8 @@ export class CourseService {
         topic: parsed.goal,
         locale: parsed.locale ?? 'zh',
         ...(mapped.source ? { source: mapped.source } : {}),
+        ...(parsed.books && parsed.books.length > 0 ? { books: parsed.books } : {}),
+        ...(parsed.exam ? { exam: parsed.exam } : {}),
       },
       call.signal,
     );

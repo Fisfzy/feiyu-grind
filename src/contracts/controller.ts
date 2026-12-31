@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import type { CourseExam } from '../core/model/book/exam';
+import type { CourseBook } from '../core/model/book/types';
 import type { GrindDomainKey, GrindDomainMap, PartialGrindDomainMap } from './controllerDomains';
 import type { AcpSessionId, CourseId, RunId } from './ids';
 import { GrindLocaleSchema } from './settings';
@@ -15,12 +17,55 @@ export const CourseSourceSchema = z.discriminatedUnion('type', [
 ]);
 export type CourseSource = z.infer<typeof CourseSourceSchema>;
 
+const MaterialSheet = z.number().int().min(1);
+const MaterialCuts = z.array(z.object({ page: MaterialSheet, x: z.number(), y: z.number(), w: z.number(), h: z.number(), low: z.number().optional() })).min(1);
+
+const CourseBookInputSchema: z.ZodType<CourseBook> = z.object({
+  id: z.string().regex(/^b[0-9a-f]{10}$/),
+  name: z.string(),
+  kind: z.enum(['pdf', 'word', 'slides', 'photos', 'web', 'text']),
+  pages: MaterialSheet,
+  shift: z.number().int().nonnegative().optional(),
+  chapters: z.array(z.object({ title: z.string(), level: z.union([z.literal(1), z.literal(2)]), from: MaterialSheet, to: MaterialSheet })),
+  picks: z.array(z.tuple([MaterialSheet, MaterialSheet])).min(1),
+  source: z.object({ url: z.url(), by: z.enum(['direct', 'deepseek']), from: MaterialSheet }).optional(),
+  article: z.object({
+    title: z.string().optional(),
+    parts: z.array(z.object({ id: z.string(), kind: z.enum(['figure', 'table', 'formula']), no: z.string(), text: z.string(), cuts: MaterialCuts })),
+  }).optional(),
+});
+
+const CourseExamInputSchema: z.ZodType<CourseExam> = z.object({
+  files: z.array(z.object({ id: z.string().regex(/^b[0-9a-f]{10}$/), name: z.string(), kind: z.enum(['pdf', 'word', 'slides', 'photos', 'web', 'text']), pages: MaterialSheet })).min(1).max(24),
+  papers: z.array(z.object({
+    key: z.string().regex(/^[a-z]$/),
+    book: z.string().regex(/^b[0-9a-f]{10}$/),
+    name: z.string(),
+    from: MaterialSheet,
+    to: MaterialSheet,
+    questions: z.array(z.object({
+      id: z.string().regex(/^[a-z]\d{1,3}$/),
+      by: z.literal('tutor').optional(),
+      no: z.string(),
+      at: z.tuple([MaterialSheet, z.number().int().nonnegative()]),
+      marks: z.number().optional(),
+      start: z.string(),
+      cuts: MaterialCuts,
+    })),
+  })).max(26),
+  topics: z.array(z.object({ id: z.string().regex(/^t\d{1,2}$/), name: z.string(), questions: z.array(z.string().regex(/^[a-z]\d{1,3}$/)), pages: z.object({ book: z.string().regex(/^b[0-9a-f]{10}$/), from: MaterialSheet, to: MaterialSheet }) })).optional(),
+  aside: z.array(z.string().regex(/^[a-z]\d{1,3}$/)).optional(),
+  picked: z.array(z.string().regex(/^t\d{1,2}$/)).optional(),
+});
+
 export const CreateCourseInputSchema = z.object({
   goal: z.string().trim().min(1).max(500),
   kind: CourseKindSchema,
   source: CourseSourceSchema.optional(),
   locale: GrindLocaleSchema.optional(),
   model: z.string().optional(),
+  books: z.array(CourseBookInputSchema).min(1).max(24).optional(),
+  exam: CourseExamInputSchema.optional(),
 });
 export type CreateCourseInput = z.infer<typeof CreateCourseInputSchema>;
 

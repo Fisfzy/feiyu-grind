@@ -6,6 +6,7 @@ import type { CourseId } from '../contracts/ids';
 import { asCourseId } from '../contracts/ids';
 import type { GrindSettings } from '../contracts/settings';
 import type { CourseLearningModule } from '../core/course';
+import type { DesktopDocumentPipeline } from '../core/documents/pipeline';
 import { importCoursePackage } from '../core/export/coursePackage';
 import type { LibraryBook, LibraryShelf } from '../core/library';
 import type { Chapter, Span } from '../core/model/book/types';
@@ -21,6 +22,7 @@ import type { HomeActivitySnapshot, HomeDataProvider, HomeModelSummary, HomeOpen
 import { DshHomeView } from '../views/home';
 import type { RouteMountResult, RouteRenderer } from '../views/shell/types';
 import { TextbookRecommendComponent, WebCoursesComponent } from '../views/web';
+import { buildCourseMaterials, recognizeScanBook } from './courseMaterials';
 import { HomeModelModal, HomeVoiceModal, SampleLessonModal } from './HomeModals';
 
 export interface CreateHomeRouteOptions {
@@ -28,6 +30,7 @@ export interface CreateHomeRouteOptions {
   readonly module: CourseLearningModule;
   readonly repos: VaultRepositories;
   readonly shelf: LibraryShelf;
+  readonly documentBackend: DesktopDocumentPipeline;
   readonly webCourses: WebCourseService;
   readonly textbooks: TextbookService;
   readonly voiceSuite?: VoiceSuite | undefined;
@@ -227,22 +230,23 @@ export function createDshHomeRouteRenderer(options: CreateHomeRouteOptions): Rou
     const composerActions: ComposerActions = {
       getActiveNoteSource: (): CourseSource | null => ctx.data.getCurrentNoteSource?.() ?? null,
       onStart: async ({ goal, kind, source, books }) => {
+        const materials = await buildCourseMaterials(books, {
+          getBook: (id) => Promise.resolve(attachedBooks.get(id) ?? null).then(async (cached) => cached ?? options.shelf.getBook(id, ctx.signal).catch(() => null)),
+          findArticle: (bookId) => options.documentBackend.articleForBook(bookId).then((r) => r?.found).catch(() => undefined),
+          splitExam: (bookId) => options.documentBackend.splitExamForBook(bookId).catch(() => ({ likely: false, papers: [] })),
+        });
         const created = await ctx.controller.createCourse(
           {
             goal,
             kind,
             locale: ctx.i18n.getLocale(),
             ...(source ? { source } : {}),
+            ...(materials.books ? { books: materials.books } : {}),
+            ...(materials.exam ? { exam: materials.exam } : {}),
           },
           ctx.signal,
         );
         if (ctx.signal.aborted) return;
-        for (const item of books) {
-          const libBook = attachedBooks.get(item.id);
-          if (!libBook) continue;
-          const spans: readonly Span[] | undefined = item.selectedPages?.map(([from, to]): Span => [from, to]);
-          await options.grantBookForCourse(created.courseId, libBook, ctx.signal, spans).catch(() => undefined);
-        }
         ctx.navigate({ kind: 'course', courseId: created.courseId });
       },
       onPickVaultNotes: () => Promise.resolve(collectVaultNoteOptions(options.app)),
@@ -390,6 +394,12 @@ export function createDshHomeRouteRenderer(options: CreateHomeRouteOptions): Rou
           ctx.component.removeChild(panel);
           panel.el.remove();
         };
+      },
+      onRecognizeScan: async (item) => {
+        const updated = await recognizeScanBook(options.documentBackend, options.shelf, item, ctx.signal, options.now);
+        const libBook = await options.shelf.getBook(item.id, ctx.signal).catch(() => null);
+        if (libBook) attachedBooks.set(libBook.id, libBook);
+        return updated;
       },
       onImportCourseFile: async (file) => {
         const rawText = await file.text();
