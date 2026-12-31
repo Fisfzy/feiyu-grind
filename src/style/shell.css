@@ -1,0 +1,339 @@
+@keyframes dsh-grind-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.dsh-grind-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  padding: var(--size-4-2);
+  overflow: hidden;
+  color: var(--text-normal);
+  background: var(--background-primary);
+}
+
+.dsh-grind-topbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+  padding-bottom: var(--size-4-2);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.dsh-grind-back-button {
+  flex: 0 0 auto;
+}
+
+.dsh-grind-breadcrumbs {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dsh-grind-breadcrumb-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--size-4-1);
+  min-width: 0;
+}
+
+.dsh-grind-breadcrumb-item {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-breadcrumb-current {
+  color: var(--text-normal);
+  font-weight: var(--font-semibold);
+}
+
+.dsh-grind-breadcrumb-sep {
+  color: var(--text-faint);
+  user-select: none;
+}
+
+.dsh-grind-breadcrumb-link {
+  padding: 0 var(--size-4-1);
+  color: var(--text-muted);
+  background: transparent;
+  box-shadow: none;
+}
+
+.dsh-grind-breadcrumb-link:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+
+.dsh-grind-route-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.dsh-grind-route-container {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-3);
+  min-width: 0;
+  padding: var(--size-4-1) 0;
+}
+
+.dsh-grind-section-title {
+  margin-top: var(--size-4-2);
+  margin-bottom: var(--size-4-1);
+  color: var(--text-normal);
+  font-size: var(--font-ui-medium);
+  font-weight: var(--font-semibold);
+}
+
+.dsh-grind-button,
+.dsh-grind-control button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-button:focus-visible,
+.dsh-grind-input:focus-visible,
+.dsh-grind-textarea:focus-visible,
+.dsh-grind-select:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
+
+.dsh-grind-input,
+.dsh-grind-textarea {
+  width: 100%;
+  max-width: 100%;
+}
+
+.dsh-grind-textarea {
+  min-height: calc(var(--size-4-12, 48px) + var(--size-4-6, 24px));
+  resize: vertical;
+}
+
+.dsh-grind-setting {
+  margin-bottom: var(--size-4-2);
+}
+
+.dsh-grind-setting-control {
+  flex-wrap: wrap;
+}
+
+.dsh-grind-form-status {
+  min-height: var(--size-4-5);
+  margin: var(--size-4-1) 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-is-error,
+.dsh-grind-error {
+  color: var(--text-error);
+}
+
+.dsh-grind-agent-status {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: var(--size-4-1) var(--size-4-2);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  color: var(--text-muted);
+  background: var(--background-secondary);
+  font-size: var(--font-ui-small);
+}
+
+.dsh-grind-agent-status[data-agent-status='running'] {
+  color: var(--text-normal);
+  border-color: var(--interactive-accent);
+}
+
+.dsh-grind-agent-status[data-agent-status='crashed'] {
+  color: var(--text-error);
+}
+
+.dsh-grind-continue-row,
+.dsh-grind-review-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+}
+
+.dsh-grind-goal-form,
+.dsh-grind-course-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-1);
+  padding: var(--size-4-2);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+
+.dsh-grind-course-list,
+.dsh-grind-lesson-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-1);
+}
+
+.dsh-grind-course-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.dsh-grind-course-open,
+.dsh-grind-lesson-item {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-course-title,
+.dsh-grind-whiteboard-title {
+  color: var(--text-normal);
+  font-size: var(--font-ui-large);
+  font-weight: var(--font-semibold);
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-phase-badge {
+  display: inline-block;
+  margin-top: var(--size-4-1);
+  padding: var(--size-2-1, 2px) var(--size-4-1);
+  border-radius: var(--radius-s);
+  color: var(--text-muted);
+  background: var(--background-modifier-hover);
+  font-size: var(--font-ui-smaller);
+}
+
+.dsh-grind-async {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+}
+
+.dsh-grind-async-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  min-width: 0;
+}
+
+.dsh-grind-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--size-4-2);
+  padding: var(--size-4-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  color: var(--text-muted);
+  background: var(--background-secondary);
+}
+
+.dsh-grind-state-title {
+  color: var(--text-normal);
+  font-weight: var(--font-semibold);
+}
+
+.dsh-grind-state-error {
+  border-color: var(--text-error);
+}
+
+.dsh-grind-state-error .dsh-grind-state-title {
+  color: var(--text-error);
+}
+
+.dsh-grind-state-cancelled .dsh-grind-state-title {
+  color: var(--text-muted);
+}
+
+.dsh-grind-state-message {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-spinner {
+  width: var(--size-4-4);
+  height: var(--size-4-4);
+  border: 2px solid var(--background-modifier-border);
+  border-top-color: var(--interactive-accent);
+  border-radius: 50%;
+  animation: dsh-grind-spin 0.8s linear infinite;
+}
+
+.dsh-grind-empty-note {
+  padding: var(--size-4-2);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-whiteboard-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+}
+
+.dsh-grind-whiteboard-controls .dsh-grind-input {
+  flex: 1 1 160px;
+  width: auto;
+}
+
+.dsh-grind-whiteboard-mount {
+  min-height: var(--size-4-12, 48px);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+}
+
+.dsh-grind-review-card,
+.dsh-grind-review-finish {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-3);
+}
+
+.dsh-grind-review-progress {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.dsh-grind-review-choices {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--size-4-1);
+}
+
+.dsh-grind-review-choice {
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-review-result {
+  color: var(--text-normal);
+  font-weight: var(--font-semibold);
+}
