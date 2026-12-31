@@ -1,3 +1,5 @@
+import { Component } from 'obsidian';
+
 import { toGrindError } from '@/contracts/errors';
 import type { RecallCard, RecallView as RecallViewModel } from '@/core/model/recall';
 import type { RecallService } from '@/core/recall/RecallService';
@@ -55,8 +57,16 @@ export function createRecallPageRouteRenderer(options: RecallPageRendererOptions
 
     let disposed = false;
     let renderEpoch = 0;
+    let renderScope: Component | null = null;
+
+    const freshScope = (): Component => {
+      if (renderScope) ctx.component.removeChild(renderScope);
+      renderScope = ctx.component.addChild(new Component());
+      return renderScope;
+    };
 
     const renderFeedbackCard = (card: RecallCard, model: RecallViewModel): void => {
+      const scope = freshScope();
       root.replaceChildren();
       const header = createDiv({ className: 'dsh-grind-recall-top' }, doc);
       header.appendChild(createDiv({ className: 'dsh-grind-review-progress', text: t.progress(Math.min(state.index + 1, model.cards.length), model.cards.length) }, doc));
@@ -128,7 +138,7 @@ export function createRecallPageRouteRenderer(options: RecallPageRendererOptions
               resultEl.appendChild(createDiv({ className: 'dsh-grind-review-why', text: `${t.why}: ${state.feedback.why}` }, doc));
             }
             resultEl.appendChild(createDiv({ className: 'dsh-grind-muted', text: t.nextDue(state.feedback.due) }, doc));
-            const nextBtn = ctx.controls.button(resultEl, ctx.component, {
+            const nextBtn = ctx.controls.button(resultEl, scope, {
               text: t.next,
               cta: true,
               onClick: () => {
@@ -151,7 +161,7 @@ export function createRecallPageRouteRenderer(options: RecallPageRendererOptions
       };
 
       card.options.forEach((optionLabel, choiceIndex) => {
-        const btn = ctx.controls.button(choicesEl, ctx.component, {
+        const btn = ctx.controls.button(choicesEl, scope, {
           text: optionLabel,
           className: 'dsh-grind-review-choice',
           onClick: () => {
@@ -170,7 +180,7 @@ export function createRecallPageRouteRenderer(options: RecallPageRendererOptions
 
       const actions = createDiv({ className: 'dsh-grind-review-actions' }, doc);
       box.appendChild(actions);
-      const submitBtn = ctx.controls.button(actions, ctx.component, {
+      const submitBtn = ctx.controls.button(actions, scope, {
         text: t.submit,
         cta: true,
         onClick: () => {
@@ -182,7 +192,7 @@ export function createRecallPageRouteRenderer(options: RecallPageRendererOptions
         },
       });
       submitBtn.el.setAttribute('data-action', 'submit-recall');
-      const unsureBtn = ctx.controls.button(actions, ctx.component, {
+      const unsureBtn = ctx.controls.button(actions, scope, {
         text: t.unsure,
         onClick: () => submitChoice(null),
       });
@@ -202,15 +212,16 @@ export function createRecallPageRouteRenderer(options: RecallPageRendererOptions
     };
 
     const renderSummary = (model: RecallViewModel): void => {
+      const scope = freshScope();
       root.replaceChildren();
       const box = createDiv({ className: 'dsh-grind-review-finish', attrs: { 'data-review-summary': `${state.rightCount}/${state.doneCount}` } }, doc);
       box.appendChild(createDiv({ className: 'dsh-grind-section-title', text: t.finish }, doc));
       box.appendChild(createDiv({ text: t.summary(state.rightCount, state.doneCount) }, doc));
-      ctx.controls.button(box, ctx.component, {
+      ctx.controls.button(box, scope, {
         text: t.restart,
         onClick: () => void load(),
       }).el.setAttribute('data-action', 'reload-recall');
-      ctx.controls.button(box, ctx.component, {
+      ctx.controls.button(box, scope, {
         text: t.home,
         onClick: () => ctx.navigate({ kind: 'home' }),
       }).el.setAttribute('data-action', 'recall-back-home');
@@ -240,10 +251,11 @@ export function createRecallPageRouteRenderer(options: RecallPageRendererOptions
       state.selected = undefined;
       render();
       if (model.cards.length === 0) {
+        const scope = freshScope();
         root.replaceChildren();
         const empty = createDiv({ className: 'dsh-grind-empty-note', text: t.empty, attrs: { 'data-recall-empty': 'true' } }, doc);
         root.appendChild(empty);
-        ctx.controls.button(root, ctx.component, { text: t.home, onClick: () => ctx.navigate({ kind: 'home' }) });
+        ctx.controls.button(root, scope, { text: t.home, onClick: () => ctx.navigate({ kind: 'home' }) });
         renderComing(model, root);
       }
     };

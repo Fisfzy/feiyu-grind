@@ -12,6 +12,8 @@ export function printHtmlInHiddenFrame(html: string, doc?: Document): PrintFrame
   iframe.className = 'dsh-grind-print-frame';
   iframe.hidden = true;
   iframe.setAttribute('aria-hidden', 'true');
+  iframe.setAttribute('sandbox', 'allow-scripts allow-modals');
+  iframe.setAttribute('referrerpolicy', 'no-referrer');
   iframe.srcdoc = html;
   targetDoc.body.appendChild(iframe);
 
@@ -28,6 +30,8 @@ export function printHtmlInHiddenFrame(html: string, doc?: Document): PrintFrame
     if (removed) return;
     try {
       iframe.contentWindow?.print();
+    } catch {
+      // Sandboxed frame origin may block direct print() calls; removal timer still runs.
     } finally {
       targetDoc.defaultView?.setTimeout(removeFrame, 60_000);
     }

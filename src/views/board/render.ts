@@ -1,6 +1,7 @@
 import katex from 'katex';
 import type { Component } from 'obsidian';
 
+import { mountBulbBoard, mountSchematicBoard } from '../../circuit/board';
 import { diagramFacts, } from '../../core/model/circuit/lesson';
 import { pointRE, wireRE,xOf, yOf } from '../../core/model/circuit/plan';
 import { judged, rightOf } from '../../core/model/lecture/ask';
@@ -718,7 +719,31 @@ function renderCircuit(el: HTMLElement, item: Extract<Item, { kind: 'circuit' }>
   });
   svgText(svg, left + w, top + h + 24, `total ${Number(solved.total.toFixed(3))} A · ${action.wiring}`, 'end', 12);
   if (action.label) svgText(svg, left, 20, action.label, 'start', 12);
-  void ctx;
+
+  const doc = el.ownerDocument;
+  const toggleLabel = ctx.locale === 'zh' ? '电路工作台（开关 / 灯泡故障）' : 'Circuit workbench (switch / bulb faults)';
+  const slot = doc.createElement('div');
+  slot.className = 'dsh-grind-circuit-workbench-slot';
+  let mounted: { destroy(): void } | undefined;
+  const toggle = button(el, ctx.owner, toggleLabel, () => {
+    if (mounted) {
+      mounted.destroy();
+      mounted = undefined;
+      slot.replaceChildren();
+      slot.removeAttribute('data-circuit-board-mounted');
+      toggle.setAttribute('aria-pressed', 'false');
+      return;
+    }
+    mounted = mountBulbBoard(slot, { action: liveActionOf(item) as CircuitAction, zh: ctx.locale === 'zh', interactive: true });
+    slot.setAttribute('data-circuit-board-mounted', 'bulb');
+    toggle.setAttribute('aria-pressed', 'true');
+  }, 'dsh-grind-circuit-workbench-toggle');
+  toggle.setAttribute('aria-pressed', 'false');
+  el.appendChild(slot);
+  ctx.owner.register(() => {
+    mounted?.destroy();
+    mounted = undefined;
+  });
 }
 
 function renderSchematic(el: HTMLElement, item: Extract<Item, { kind: 'schematic' }>, ctx: RenderContext): void {
@@ -750,7 +775,31 @@ function renderSchematic(el: HTMLElement, item: Extract<Item, { kind: 'schematic
   const summary = el.appendChild(el.ownerDocument.createElement('div'));
   summary.className = 'dsh-grind-wb-caption-meta';
   summary.textContent = facts;
-  void ctx;
+
+  const doc = el.ownerDocument;
+  const toggleLabel = ctx.locale === 'zh' ? '改接线与测量工作台' : 'Rewire and measure workbench';
+  const slot = doc.createElement('div');
+  slot.className = 'dsh-grind-circuit-workbench-slot';
+  let mounted: { destroy(): void } | undefined;
+  const toggle = button(el, ctx.owner, toggleLabel, () => {
+    if (mounted) {
+      mounted.destroy();
+      mounted = undefined;
+      slot.replaceChildren();
+      slot.removeAttribute('data-circuit-board-mounted');
+      toggle.setAttribute('aria-pressed', 'false');
+      return;
+    }
+    mounted = mountSchematicBoard(slot, { schematic: current, zh: ctx.locale === 'zh', editable: true });
+    slot.setAttribute('data-circuit-board-mounted', 'schematic');
+    toggle.setAttribute('aria-pressed', 'true');
+  }, 'dsh-grind-circuit-workbench-toggle');
+  toggle.setAttribute('aria-pressed', 'false');
+  el.appendChild(slot);
+  ctx.owner.register(() => {
+    mounted?.destroy();
+    mounted = undefined;
+  });
 }
 
 function renderRay(el: HTMLElement, item: Extract<Item, { kind: 'ray' }>, ctx: RenderContext): void {

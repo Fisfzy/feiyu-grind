@@ -81,6 +81,8 @@ export interface ComposerActions {
   onOpenTextbooks?(host: HTMLElement, topic: string, onPicked: (book: ComposerBookItem) => void): void | (() => void);
   /** A `.json` course file someone shared. Reject to say it could not be imported. */
   onImportCourseFile?(file: File): Promise<void>;
+  /** Runs confirmed local OCR on an unread scan and returns the refreshed tray item. */
+  onRecognizeScan?(book: ComposerBookItem): Promise<ComposerBookItem | null>;
   onRemoveBook?(bookId: string): void;
   /** The note the learner has open, when there is one. */
   getActiveNoteSource?(): CourseSource | null;

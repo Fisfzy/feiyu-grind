@@ -1,3 +1,5 @@
+import { Component } from 'obsidian';
+
 import { toGrindError } from '@/contracts/errors';
 import type { CoursePageModel, CourseService } from '@/core/course/CourseService';
 import { waysCopy } from '@/core/course/intake';
@@ -33,7 +35,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
     if (ctx.route.kind !== 'course') return {};
     const courseId = ctx.route.courseId;
     const service = options.service;
-    const viewCtx: CourseViewContext = {
+    const baseViewCtx: CourseViewContext = {
       app: ctx.app,
       containerEl: ctx.containerEl,
       component: ctx.component,
@@ -47,6 +49,8 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
       signal: ctx.signal,
       locale: ctx.i18n.getLocale(),
     };
+    let viewCtx = baseViewCtx;
+    let renderScope: Component | null = null;
     const copy = copyFor(viewCtx, ctx.i18n.getLocale());
     const doc = ctx.containerEl.ownerDocument;
     const root = createDiv({ className: 'dsh-grind-course-page', attrs: { 'data-course-id': courseId } }, doc);
@@ -83,6 +87,9 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
       currentModel = model;
       routeState.selectedLessonId = state.selectedLessonId ?? model.openLessonId;
       ctx.updateChrome({ courseTitle: model.title });
+      if (renderScope) ctx.component.removeChild(renderScope);
+      renderScope = ctx.component.addChild(new Component());
+      viewCtx = { ...baseViewCtx, component: renderScope };
       headerEl.replaceChildren();
       adminHost.replaceChildren();
       bodyEl.replaceChildren();

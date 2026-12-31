@@ -1,3 +1,4 @@
+import { mountQuestionFigure } from '@/circuit/question';
 import type { CoursePageModel } from '@/core/course/CourseService';
 import { createDiv } from '@/views/shared/dom';
 
@@ -75,6 +76,17 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
   const card = createDiv({ className: 'dsh-grind-quiz-card', attrs: { 'data-question-index': String(idx), 'data-answered': String(answered) } }, doc);
   root.appendChild(card);
   card.appendChild(createDiv({ className: 'dsh-grind-quiz-question', text: item.question }, doc));
+  if (item.circuit || item.lab) {
+    const figureHost = createDiv({ className: 'dsh-grind-quiz-figure', attrs: { 'data-question-figure': item.circuit ? 'circuit' : 'lab' } }, doc);
+    card.appendChild(figureHost);
+    const figure = mountQuestionFigure(figureHost, {
+      ...(item.circuit ? { circuit: item.circuit } : {}),
+      ...(item.lab ? { lab: item.lab } : {}),
+      answered,
+      zh: model.locale !== 'en',
+    });
+    ctx.component.register(() => figure.destroy());
+  }
 
   const optionButtons: { el: HTMLButtonElement; setCta: (cta: boolean) => void }[] = [];
   const optionsHost = createDiv({ className: 'dsh-grind-quiz-options' }, doc);

@@ -265,6 +265,7 @@ class PaperCard {
   private frontKey = '';
   private progressEl: HTMLParagraphElement | undefined;
   private hintEl: HTMLParagraphElement | undefined;
+  private scanBtn: HTMLButtonElement | undefined;
   private segEl: HTMLDivElement | undefined;
   private segKey = '';
   private toc: TocView | undefined;
@@ -366,14 +367,31 @@ class PaperCard {
       this.progressEl?.remove();
       this.progressEl = undefined;
     }
-    // A scan nobody has read yet: say so, the chapters wait
-    if (phase === 'unread') {
-      this.hintEl ??= createEl('p', {}, this.doc);
-      if (this.hintEl.parentElement !== this.head) (this.progressEl ?? this.statusEl).after(this.hintEl);
-      this.hintEl.textContent = books.scan.whole(book.pages ?? 0, book.kind === 'photos');
+    // A scan nobody has read yet: offer local offline OCR and say what it costs
+    if (phase === 'unread' || phase === 'scanning') {
+      if (phase === 'unread') {
+        this.hintEl ??= createEl('p', {}, this.doc);
+        if (this.hintEl.parentElement !== this.head) (this.progressEl ?? this.statusEl).after(this.hintEl);
+        this.hintEl.textContent = book.error
+          ? `${books.scan.whole(book.pages ?? 0, book.kind === 'photos')} ${book.error}`
+          : books.scan.whole(book.pages ?? 0, book.kind === 'photos');
+        this.scanBtn ??= createEl('button', { className: 'dt2-btn dt2-btn-quiet', attrs: { type: 'button', 'data-dt2-action': 'read-scan' } }, this.doc);
+        this.scanBtn.textContent = books.scan.read(book.pages ?? 0);
+        this.scanBtn.disabled = typeof book.progress === 'number';
+        if (!this.scanBtn.parentElement) (this.hintEl ?? this.statusEl).after(this.scanBtn);
+      } else {
+        this.hintEl?.remove();
+        this.hintEl = undefined;
+        this.scanBtn ??= createEl('button', { className: 'dt2-btn dt2-btn-quiet', attrs: { type: 'button', 'data-dt2-action': 'read-scan' } }, this.doc);
+        this.scanBtn.textContent = books.scan.reading;
+        this.scanBtn.disabled = true;
+        if (!this.scanBtn.parentElement) this.statusEl.after(this.scanBtn);
+      }
     } else {
       this.hintEl?.remove();
       this.hintEl = undefined;
+      this.scanBtn?.remove();
+      this.scanBtn = undefined;
     }
   }
 
@@ -613,6 +631,24 @@ export class PaperPickerComponent extends ObsidianComponent {
     }
     this.setPending(this.pending - 1);
     if (this.isLoaded) this.store.addBooks(items);
+  }
+
+  private async recognizeScan(bookId: string): Promise<void> {
+    const recognize = this.actions.onRecognizeScan?.bind(this.actions);
+    if (!recognize || this.isLocked()) return;
+    const book = this.store.getSnapshot().books.find((one) => one.id === bookId);
+    if (!book || book.status !== 'scan' || book.progress !== undefined) return;
+    this.store.updateBook({ ...book, progress: 0.05, error: undefined });
+    try {
+      const updated = await recognize(book);
+      if (!this.isLoaded) return;
+      const current = this.store.getSnapshot().books.find((one) => one.id === bookId);
+      if (current) this.store.updateBook(updated ?? { ...book, progress: undefined });
+    } catch (error) {
+      if (!this.isLoaded) return;
+      const current = this.store.getSnapshot().books.find((one) => one.id === bookId);
+      if (current) this.store.updateBook({ ...book, progress: undefined, error: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   /** Files dropped on the composer: a `.json` is a course someone shared, the rest is material. */
@@ -1036,6 +1072,9 @@ export class PaperPickerComponent extends ObsidianComponent {
         return;
       case 'take-course':
         this.courseInput.click();
+        return;
+      case 'read-scan':
+        if (card) void this.recognizeScan(card.id);
         return;
       case 'drop-paper':
         if (card) {
