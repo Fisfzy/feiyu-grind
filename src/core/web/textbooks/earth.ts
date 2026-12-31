@@ -1,0 +1,167 @@
+import type { Title } from '../../model/book/textbook'
+
+const book = { subject: 'earth', checked: '2026-12-27', edition: null, pages: null, format: 'PDF', access: 'download' } as const
+const hk = 'https://hkss.cedd.gov.hk/hkss/sc/publications-and-resources/educational-materials/hong-kong-geology/'
+const hko = 'https://www.hko.gov.hk/tc/education/friends_hko/e-newsletter/vol101/Educational_package_on_climate_change_v2.html'
+const vt = 'https://vtechworks.lib.vt.edu/items/ea151149-ff36-420a-891a-99ea8aa79d27'
+const met = 'https://www.eoas.ubc.ca/books/Practical_Meteorology/'
+const iu = 'https://scholarworks.iu.edu/dspace/items/08b385bb-2b27-4f2e-afa1-8a7a2a144ce7'
+const utah = 'https://www.schools.utah.gov/curr/science'
+const astro = 'https://www.tup.tsinghua.edu.cn/booksCenter/book_04587003.html'
+
+export const earth: Title[] = [
+  {
+    ...book, id: 'hk-geology', title: '香港地质：四亿年的旅程', original: 'Hong Kong Geology – A 400-Million Year Journey',
+    author: '苏伟贤、邓丽君、萧伟立', year: 2009, edition: '1', language: 'zh', level: 'high',
+    audience: ['想从身边的山和海岸学地质', 'Secondary students interested in rocks and landforms'],
+    needs: ['能读简单的地图', 'Basic map reading'],
+    why: ['对着岩石照片认矿物，再用野外考察卡找地貌变化的证据。', 'Identify minerals in photos, then use field cards to trace changes in the landscape.'],
+    caveat: ['案例集中在香港。PDF 为繁体中文和英文，网页有简体中文。', 'Hong Kong examples. The PDF pairs traditional Chinese with English.'],
+    chapters: {
+      geography: ['第 3–4 章，读地形和辨认侵蚀痕迹', 'Ch. 3–4, surveying and erosion'],
+      geomorphology: ['第 4、9 章，风化和地形变化', 'Ch. 4 and 9, weathering and changing landforms'],
+      geology: ['第 1–2 章，从岩石到板块', 'Ch. 1–2, minerals, rocks and plates'],
+      tectonics: ['第 2 章，板块怎样移动', 'Ch. 2, moving plates'],
+    },
+    url: hk + 'home/index.html', pdf: 'https://hkss.cedd.gov.hk/hkss/filemanager/en/content_120/HK-Geology-A-400-million-year-journey.pdf',
+    bytes: 34318666, format: 'HTML / PDF', license: '© CEDD 2009 · 禁止擅自翻印', evidence: hk + 'index.html', source: '香港土木工程拓展署',
+  },
+  {
+    ...book, id: 'oss-ocean-air', title: '海洋科学序列教材 G6–G8 · 海洋与大气如何互动', original: 'Ocean Science Sequence, Grades 6–8, Unit 1',
+    author: 'UC Berkeley Lawrence Hall of Science · 李弘善、周品翔、邱忆群、李佳璇 译', year: 2024, language: 'zh', level: 'middle',
+    audience: ['想弄清海水为什么会流动', 'Grades 6–8, curious about what moves ocean water'],
+    needs: ['能比较温度、读简单的表格', 'Comparing temperatures and reading tables'],
+    why: ['从水槽中不同温度和盐度的水怎么流，推想海里的洋流是怎么形成的。', 'Compare currents in model tanks to see how temperature and salt affect ocean circulation.'],
+    caveat: ['繁体中文，带课堂活动指导。自学时可以直接看图表和讨论题。', 'Traditional Chinese with classroom instructions. For solo reading, focus on the figures and questions.'],
+    chapters: {
+      ocean: ['第 1-3、1-7 至 1-8 节，储热和洋流', 'Secs. 1-3 and 1-7 to 1-8, heat storage and currents'],
+      currents: ['第 1-7 至 1-8 节，温度、盐度和洋流', 'Secs. 1-7 to 1-8, temperature, salinity and currents'],
+      meteorology: ['第 1-9 至 1-11 节，风和降雨', 'Secs. 1-9 to 1-11, wind and rain'],
+      geography: ['第 1-3 至 1-4 节，海洋和各地气温', 'Secs. 1-3 to 1-4, the ocean and world temperatures'],
+    },
+    url: 'https://www.namr.gov.tw/ch/home.jsp?dataserno=202401160001&id=34&mcustomize=publication_view.jsp&parentpath=0',
+    pdf: 'https://www.namr.gov.tw/filedownload?dsid=namrebook&file=namrebook%2F202408211522291.pdf&filedisplay=%E6%B5%B7%E6%B4%8B%E8%88%87%E5%A4%A7%E6%B0%A3%E5%A6%82%E4%BD%95%E4%BA%92%E5%8B%95.pdf&flag=namrebook',
+    bytes: 4512344, pages: 140, license: 'OSS · 授权中译本', evidence: 'https://www.namr.gov.tw/ch/home.jsp?dataserno=202306280001&id=36&mcustomize=news_view.jsp&parentpath=0%2C6',
+    source: '国家海洋研究院、国立海洋科技博物馆',
+  },
+  {
+    ...book, id: 'hko-climate', title: '地理电子学习教材套：气候变化', original: '地理電子學習教材套：氣候變化',
+    author: '香港天文台、可观自然教育中心暨天文馆', year: 2026, edition: '2.0', language: 'zh', level: 'high',
+    audience: ['在学气候与环境的高中生', 'High school students studying climate and the environment'],
+    needs: ['能看温度随时间变化的折线图', 'Reading temperature charts'],
+    why: ['用香港和全球的观测记录，比较一个地方的天气和长期气候趋势。', 'Compare Hong Kong and global observations to distinguish local weather from longer trends.'],
+    caveat: ['繁体中文，侧重气候变化。', 'Traditional Chinese, focused on climate change.'],
+    chapters: {
+      climate: ['第 7.1–7.3 节，变化证据和成因', 'Secs. 7.1–7.3, evidence and causes'],
+      environment: ['第 7.4–7.5 节，气候变化的影响和应对', 'Secs. 7.4–7.5, climate impacts and responses'],
+      geography: ['第 7.1–7.3 节，从全球气候看到香港', 'Secs. 7.1–7.3, global and local climate'],
+    },
+    url: hko, pdf: 'https://www.hko.gov.hk/tc/climate_change/ed_package/files/CCpackage_c.pdf', bytes: 9315887,
+    license: 'HKO · 官方公开下载', evidence: hko, source: '香港天文台',
+  },
+  {
+    ...book, id: 'utah-earth', title: 'Earth and Space Science', original: 'Earth and Space Science',
+    author: 'Utah State Board of Education', year: 2023, language: 'en', level: 'high',
+    audience: ['想从太阳、地球与大气开始', 'A first high school earth and space course'],
+    needs: ['能读示意图、比较数量大小', 'Basic diagrams and quantities'],
+    why: ['从太阳能量的来源讲到恒星的一生，可以先读 1 个单元。', 'The opening unit connects the Sun’s energy to how stars live and change.'],
+    caveat: ['按美国犹他州课程编排，题目和考试范围可能不同。', 'Aligned with Utah standards. Your exam topics may differ.'],
+    chapters: {
+      astronomy: ['第 1 单元，太阳能量、宇宙起源和恒星演化', 'Unit 1, solar energy, the universe and stars'],
+      stars: ['第 1.1、1.3 节，太阳和恒星的一生', 'Secs. 1.1 and 1.3, solar energy and stellar lives'],
+      meteorology: ['第 3.4 节，影响天气和气候的因素', 'Sec. 3.4, what controls climate and weather'],
+      climate: ['第 3.5–3.6 节，碳循环与气候变化', 'Secs. 3.5–3.6, carbon and climate trends'],
+    },
+    url: utah, pdf: utah + '/_science_/EarthSpaceOERSciTextbook.pdf', bytes: 99117308,
+    license: 'CC BY-NC-SA 3.0', evidence: utah, source: 'Utah State Board of Education',
+  },
+  {
+    ...book, id: 'neser-earth', title: 'Introduction to Earth Science', original: 'Introduction to Earth Science',
+    author: 'Laura Neser', year: 2025, edition: '2', language: 'en', level: 'college',
+    audience: ['想系统学地球科学', 'An introductory geoscience course'],
+    needs: ['能读地图和地层示意图', 'Reading maps and cross sections'],
+    why: ['按岩石形成的过程分章，配地层图和自测，能对照照片练判断。', 'Trace how rocks form with diagrams and check your reasoning with the online quizzes.'],
+    caveat: ['在学校页面选 low resolution，高清版太大。', 'Choose the low-resolution PDF. The full-resolution file is very large.'],
+    chapters: {
+      geography: ['第 11–14 章，水、海岸、冰川和天气', 'Ch. 11–14, water, coasts, glaciers and weather'],
+      geomorphology: ['第 5、10 章，风化、侵蚀和滑坡', 'Ch. 5 and 10, erosion, weathering and mass wasting'],
+      geology: ['第 3–6 章，矿物和 3 类岩石', 'Ch. 3–6, minerals and the 3 rock types'],
+      tectonics: ['第 2、9 章，板块与地震', 'Ch. 2 and 9, plates and earthquakes'],
+      meteorology: ['第 14 章，气象学入门', 'Ch. 14, meteorology'],
+      ocean: ['第 12 章，海岸与海洋', 'Ch. 12, coasts and oceans'],
+      solar: ['第 17 章，太阳系的起源', 'Ch. 17, origins of the solar system'],
+    },
+    pages: 550, bytes: 30717144, format: 'HTML / PDF / EPUB', url: vt,
+    pdf: 'https://vtechworks.lib.vt.edu/bitstreams/b15f7ea4-f2c3-4a4e-b02c-9ca3d7717675/download',
+    license: 'CC BY-NC-SA 4.0', evidence: vt, source: 'Virginia Tech',
+  },
+  {
+    ...book, id: 'stull-meteorology', title: 'Practical Meteorology', original: 'Practical Meteorology: An Algebra-based Survey of Atmospheric Science',
+    author: 'Roland Stull', year: 2017, edition: '1.02b', language: 'en', level: 'advanced',
+    audience: ['想动手算风速、读天气图', 'Students ready to calculate winds and read weather maps'],
+    needs: ['高中代数、单位换算和力的分解', 'Algebra, units and force components'],
+    why: ['从天气图读出气压的变化，再用受力关系解释风向。', 'Move from pressure patterns on a weather map to the forces that turn the wind.'],
+    caveat: ['有较多计算。可以按章节下载。', 'Calculation-heavy. Chapters are also available separately.'],
+    chapters: { meteorology: ['第 1、9–10 章，大气、天气图和风', 'Ch. 1 and 9–10, atmosphere, maps and winds'] },
+    pages: 944, bytes: 82120107, url: met, pdf: met + 'prmet102/Practical_Meteorology-v1.02b-WholeBookColor.pdf',
+    license: 'CC BY-NC-SA 4.0', evidence: met, source: 'University of British Columbia',
+  },
+  {
+    ...book, id: 'miracosta-ocean', title: 'Introduction to Oceanography', original: 'Introduction to Oceanography',
+    author: 'Phil Stoffer', year: null, language: 'en', level: 'college',
+    audience: ['想把海水、风、波浪和潮汐连起来', 'Students connecting seawater, winds, waves and tides'],
+    needs: ['能读地图，理解密度和温度', 'Map reading, density and temperature'],
+    why: ['先比较海水性质，再看大气和海洋怎样一起流动。', 'Study seawater properties before comparing air and ocean circulation.'],
+    caveat: ['网页在更新，内容可能调整。', 'The college revises this web edition over time.'],
+    chapters: {
+      ocean: ['第 7–11 章，从海水到波浪和潮汐', 'Ch. 7–11, seawater, waves and tides'],
+      currents: ['第 8–9 章，大气环流和洋流', 'Ch. 8–9, atmospheric and ocean circulation'],
+    },
+    url: 'https://gotbooks.miracosta.edu/oceans/index.html', pdf: null, bytes: null, format: 'HTML', access: 'online',
+    license: null, evidence: 'https://gotbooks.miracosta.edu/webmaster.html', source: 'MiraCosta College',
+  },
+  {
+    ...book, id: 'iu-environment', title: 'Environmental Sustainability Science', original: 'Environmental Sustainability Science',
+    author: 'Vicky Meretsky', year: 2026, language: 'en', level: 'college',
+    audience: ['想从污染实例了解环境科学', 'Students exploring how pollution affects the environment'],
+    needs: ['基础生物和化学，读得懂趋势图', 'Basic biology and chemistry, and reading trend charts'],
+    why: ['用风沙案例追踪空气污染，再比较空气和水的污染控制办法。', 'Follow a dust pollution case, then compare controls for air and water pollution.'],
+    caveat: ['涉及环境法规和经济，地区背景会有差别。', 'Law and economics examples may vary by region.'],
+    chapters: {
+      environment: ['第 1–3 章，可持续发展与空气、水污染', 'Ch. 1–3, sustainability, air and water pollution'],
+      pollution: ['第 2–3 章，空气和水污染的成因与治理', 'Ch. 2–3, causes and control of air and water pollution'],
+      climate: ['第 2.2 节和第 6 章，气候与能源', 'Sec. 2.2 and ch. 6, climate and energy'],
+    },
+    bytes: 89642609, format: 'HTML / PDF / EPUB', url: iu, pdf: 'https://scholarworks.iu.edu/dspace/bitstreams/9de476d1-9ad7-4e04-8c5a-605bbab4000a/download',
+    license: 'CC BY-NC 4.0', evidence: iu, source: 'Indiana University Libraries',
+  },
+  {
+    ...book, id: 'yao-astronomy', title: '天文知识基础——你想知道的天文学', original: '天文知识基础——你想知道的天文学',
+    author: '姚建明', year: 2013, edition: '2', language: 'zh', level: 'high',
+    audience: ['想看懂星图、开始观星', 'New sky watchers learning to read star maps'],
+    needs: ['能辨认方位', 'Knowing the compass directions'],
+    why: ['从辨认星座和读星图开始，接着学怎样用望远镜。', 'Start with constellations and star maps, then learn to use a telescope.'],
+    caveat: ['出版较早，新探测任务和观测数据要另查。', 'Use a recent source for new missions and observational data.'],
+    chapters: {
+      astronomy: ['第 2–4 章，星图、天球坐标和望远镜', 'Ch. 2–4, sky charts, coordinates and telescopes'],
+      stars: ['第 8 章，恒星', 'Ch. 8, stars'],
+      solar: ['第 5–6 章，地月系和太阳系', 'Ch. 5–6, Earth, Moon and solar system'],
+    },
+    url: astro, pdf: null, bytes: null, format: 'Print', access: 'buy', license: null, evidence: astro, source: '清华大学出版社',
+  },
+  {
+    ...book, id: 'openstax-astronomy', title: 'Astronomy 2e', original: 'Astronomy', author: 'Andrew Fraknoi, David Morrison, Sidney Wolff',
+    year: 2022, edition: '2', language: 'en', level: 'college',
+    audience: ['从夜空中的现象学天文', 'An introductory astronomy course'],
+    needs: ['基础代数和几何', 'Elementary algebra and geometry'],
+    why: ['从地面看到的天体运动出发，用轨道和引力解释观测结果。', 'Start with motions in the sky and use gravity and orbits to explain them.'],
+    caveat: ['可下载自读。OpenStax 要求把书交给生成式 AI 处理前取得书面许可。', 'Free to read. OpenStax requires written permission before feeding the book into generative AI tools.'],
+    chapters: {
+      astronomy: ['第 2–4 章，观测、轨道和月相', 'Ch. 2–4, sky watching, orbits and Moon phases'],
+      stars: ['第 21–23 章，恒星的诞生和演化', 'Ch. 21–23, birth and evolution of stars'],
+      solar: ['第 7 章，太阳系概览', 'Ch. 7, a tour of the solar system'],
+    },
+    url: 'https://openstax.org/details/books/astronomy-2e', pdf: 'https://assets.openstax.org/oscms-prodcms/media/documents/astronomy-2e_-_WEB.pdf',
+    bytes: 162975061, pages: 1151, format: 'HTML / PDF', license: 'CC BY-NC-SA 4.0', evidence: 'https://openstax.org/books/astronomy-2e/pages/preface', source: 'OpenStax',
+  },
+]
