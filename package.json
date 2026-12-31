@@ -21,6 +21,7 @@
     "@agentclientprotocol/sdk": "1.4.0",
     "@modelcontextprotocol/sdk": "1.32.1",
     "katex": "0.16.47",
+    "pdfjs-dist": "6.3.289",
     "zod": "4.6.7"
   },
   "devDependencies": {
