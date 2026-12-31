@@ -1,3 +1,4 @@
+/* eslint-disable vitest/expect-expect, vitest/no-conditional-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import {expect,it} from 'vitest'
 
 import {response,solution} from '../../../../src/core/model/lecture/labs/differential.js'

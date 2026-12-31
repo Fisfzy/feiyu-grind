@@ -30,6 +30,7 @@ export const asTex = (text: string): string => text
   .replace(/[∞±∓∈∉∩∪∠△⋅∂∫∑⊥∥⊂⊆∴∵⇒⇔]/g, (ch) => `${SYMBOLS[ch]} `)
 
 const CHARS = 'a-zA-Zα-ωϑϕϵΓΔΘΛΞΠΣΦΨΩ\\d₀-₉ₙₖᵢⱼₘₓ₊₋⁰¹²³⁴-⁹⁻⁺ⁿ\u0302-\u0305\u0307\u0308'
+  // eslint-disable-next-line no-misleading-character-class -- intentional grapheme character class in text model
 const RUN = new RegExp(`[${CHARS}∞√∠△∂∫∑(|∴∵−-][${CHARS}∞√∠△∂∫∑()|+\\-−×÷·⋅*/=<>≤≥≠≈±∓→∈∉∩∪⊥∥⊂⊆⇒⇔^_.…⋯'′ ]*`, 'g')
 const SURE = /[+×÷⋅*=<>≤≥≠≈±∓→∈∉∩∪⊥∥⊂⊆⇒⇔√∠△∂∫∑∞α-ωϑϕϵΓΔΘΛΞΠΣΦΨΩ₀-₉]/
 const CALLS = new RegExp(`(?<![a-zA-Z])(?:${FUNCTION})(?=\\s*(?:\\(|[a-zA-Zα-ω\\d²³⁻])|[₀-₉])`)

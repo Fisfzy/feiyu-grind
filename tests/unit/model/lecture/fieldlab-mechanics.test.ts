@@ -1,3 +1,4 @@
+/* eslint-disable vitest/no-conditional-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import {describe,expect,it} from 'vitest'
 
 import {percussion,strikeAt,strikeClock,strikepivot} from '../../../../src/core/model/lecture/labs/fieldlab-percussion.js'

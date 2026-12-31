@@ -1,3 +1,4 @@
+/* eslint-disable vitest/expect-expect, vitest/no-conditional-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import {expect,it} from 'vitest'
 
 import {partial,pulse,pulseAt,squareSum} from '../../../../src/core/model/lecture/labs/spectrum.js'

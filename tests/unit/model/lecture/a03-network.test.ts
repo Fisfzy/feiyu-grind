@@ -1,3 +1,4 @@
+/* eslint-disable vitest/no-conditional-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import { expect, it } from 'vitest'
 
 import { flight } from '../../../../src/core/model/lecture/labs/computer.js'

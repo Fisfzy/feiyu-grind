@@ -9,6 +9,7 @@ export interface Piece { readonly text: string; readonly x: number; readonly bas
 interface Line { base: number; size: number; end: number; pieces: Piece[]; mixed: boolean }
 
 /** 有的 PDF 里汉字是偏旁那一套编码，连写的 ﬁ 也是一个字，换成平常的写法。别的字不动。 */
+  // eslint-disable-next-line no-control-regex -- intentional control-character stripping regex
 export const plainChars = (text: string): string => text.replace(/[\u2e80-\u2fd5\ufb00-\ufb06\u00a0]/g, (ch) => ch.normalize('NFKC')).replace(/[\u0000-\u0008\u000b-\u001f\u200b-\u200d\ufeff]/g, '')
 
 const round = (value: number): number => Math.round(value * 1e4) / 1e4

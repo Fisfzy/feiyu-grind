@@ -1,3 +1,4 @@
+/* eslint-disable vitest/no-conditional-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import { expect,it } from 'vitest'
 
 import { beat,beatMarks,cross,pitch } from '../../../../src/core/model/lecture/labs/music.js'

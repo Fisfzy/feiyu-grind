@@ -54,6 +54,7 @@ export const models:Collection={
     duration:4,primary:'cold',compare:p=>p.hot!<.4?{...p,hot:p.hot!*2}:{...p,cold:p.cold===p.hot!/2?p.hot!*.75:p.hot!/2},
     fields:[['efficiency','循环效率','Cycle efficiency','%'],['work','累计对外做功','Work to date','J'],['hot','累计吸热','Heat in','J'],['cold','累计排热','Heat out','J'],
       ['temperature','温度','Temperature','K'],['volume','体积','Volume','L'],['pressure','压强','Pressure','kPa']],
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-return -- kept verbatim reference numerical code
     data:(p,t,zh)=>{const a=engine(p,t);return a.ok?[a.eta*100,a.work,a.qh,a.qc,a.T,a.V,a.P].map(real):Array(7).fill(zh?'热端过低':'Order reversed')},
     inline:['work','hot','cold','efficiency','temperature','pressure','volume'],
     marks:()=>['A','B','C','D','return'].map((key,i)=>stop(key,i?'完成'+stageName(i-1,true):'开始',i?'After '+stageName(i-1,false):'Start',i)),

@@ -101,6 +101,7 @@ export function solveDC(d:Circuit):Solved|Fault {
   const keys=[...new Set(Object.values(group))].filter(k=>k!==hi&&k!==lo)
   const e=source.value!,n=keys.length
   const rows=keys.map((key,i)=>{
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- kept verbatim reference numerical code
     const row:number[]=Array(n+1).fill(0)
     for(const p of resistors){
       const [a,b]=net(p)
@@ -122,6 +123,7 @@ export function solveDC(d:Circuit):Solved|Fault {
   const volts:Record<string,number>=Object.fromEntries(points.map(p=>[p,u[group[p]!]!]))
   const part:Record<string,Reading>={}
   const incoming:Record<string,number>=Object.fromEntries(points.map(p=>[p,0]))
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- kept verbatim reference numerical code
   const wire:number[]=Array(leads.length).fill(0)
   function record(p:Part,amps:number,v:number){
     part[p.id]={volts:v,amps,watts:amps*v}

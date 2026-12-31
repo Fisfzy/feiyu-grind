@@ -1,3 +1,4 @@
+/* eslint-disable vitest/no-conditional-expect, vitest/valid-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import { describe, expect, it } from 'vitest'
 
 import { keyOf, playbackRate, rulerFor, valueOf } from '../../../../src/core/model/lecture/physics/controls.js'

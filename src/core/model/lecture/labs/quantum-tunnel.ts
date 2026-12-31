@@ -17,6 +17,7 @@ function backward(q:State,b:number,h:number){
 const height=(p:Params,f:number)=>p.shape===1?p.top!*(1-f):p.top!
 export function transmission(p:Params,t:number,slices=256){
   const E=p.energy!,V=p.top!,w=p.width!,k=Math.sqrt(E/electronA),h=w/slices
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- kept verbatim reference numerical code
   const states:State[]=Array(slices+1)
   let q:State={r:1,i:0,dr:0,di:k,log:0}
   states[slices]=q

@@ -14,10 +14,11 @@ import {
   SAFE_TTS_ID,
 } from './tts-types.js'
 
-export * from './tts-types.js'
+export type { CommunityEntry, CommunityJobView, GptSovitsConfig, GptSovitsDevice, GptSovitsInstallJobView, GptSovitsLang, GptSovitsMirror, GptSovitsPhase, GptSovitsPipMirror, GptSovitsStatus, GptSovitsVersion, GptSovitsView, GptSovitsVoice, GptSovitsVoiceView, InstallJobState, OpenAiAudioFormat, OpenAiTtsEndpoint, OpenAiTtsEndpointView, OpenAiTtsVoice, ParsedVoiceChoice, SetupCheckView, TtsConfig, TtsProvider, TtsStateView } from './tts-types.js'
+export { GPTSOVITS_DEVICES, GPTSOVITS_INSTALLABLE, GPTSOVITS_LANGS, GPTSOVITS_MIRRORS, GPTSOVITS_PIP_MIRRORS, GPTSOVITS_VERSIONS, inferVoiceVersion, isAllowedTtsUrl, isLocalOrLanHost, OPENAI_FORMATS, parseVoiceChoice,PIP_MIRROR_URLS, SAFE_TTS_ID, TTS_PROVIDERS, VOICE_PREF_RE } from './tts-types.js'
 
 export const TtsUrlSchema = z.string().trim().min(1).max(400).refine(isAllowedTtsUrl, {
-  message: 'URL must be https://, or http:// for localhost / LAN IP',
+  error: 'URL must be https://, or http:// for localhost / LAN IP',
 })
 
 export const GptSovitsVoiceSchema = z.object({

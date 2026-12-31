@@ -1,3 +1,4 @@
+/* eslint-disable vitest/valid-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import { describe, expect, it } from 'vitest'
 
 import { asRead } from '../../../../src/core/model/lecture/readings.js'

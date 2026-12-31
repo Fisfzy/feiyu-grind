@@ -1,3 +1,4 @@
+/* eslint-disable vitest/expect-expect, vitest/no-conditional-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import {expect,it} from 'vitest'
 
 import {irq,tokenDemo} from '../../../../src/core/model/lecture/labs/learning.js'

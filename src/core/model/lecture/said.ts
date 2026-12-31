@@ -28,6 +28,7 @@ const NUMBER = '零〇一二两三四五六七八九十百千万点半\\da-zA-Z'
 const SPELLED = new RegExp(`(?<=[${NUMBER}])\\s*逗号\\s*(?=[正负${NUMBER}])`, 'g')
 
 /** 表情交给语音，会念成「表情符号，困惑」。算式里的 ➕➖➗ 和 ©、♀ 这些字留着。 */
+  // eslint-disable-next-line no-misleading-character-class -- intentional grapheme character class in text model
 const FACES = /(?![➕➖➗])(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\ufe0f|[☹☺])[\p{Emoji_Modifier}\ufe0f\u200d]*|[\p{Emoji_Modifier}\u200d\ufe0f\u20e3]/gu
 const hasWords = (text: string): boolean => /[\p{L}\p{N}]/u.test(text)
 
