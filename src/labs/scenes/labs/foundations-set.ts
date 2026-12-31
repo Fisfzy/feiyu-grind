@@ -1,0 +1,28 @@
+// @ts-nocheck
+// Native port of dsh-grind src/client/lecture/labs/foundations-set.tsx.
+import {omitted} from "../../../core/model/lecture/labs/foundations-set.js";
+import { Fragment as _Fragment, jsx as _jsx, jsxs as _jsxs } from "../../runtime/jsx-runtime.js";
+import {blue,faint,Guide,ink,MathLine,muted,paper,type SceneProps,seq,spot,Tag,teal,warm} from "./paper.js";
+import {space} from "./plot-paper.js";
+import {Label,Options,Tap} from "./step-paper.js";
+export {Ordinal} from "./m17-ordinal.js";
+// 对角格右侧留出一条竖直通道。原位和新位在同一列，旁边的证据逐行出现。
+export function Cantor({ p, t, compact, zh }: SceneProps) {
+    const { w, h } = space(compact), a = omitted(p, t);
+    const dx = compact ? 44 : 68, dy = compact ? 43 : 34;
+    const X = (j: number) => (compact ? 58 : 75) + dx * j, Y = (i: number) => (compact ? 81 : 73) + dy * i;
+    const row = compact ? 16 : 23, out = compact ? 304 : 250, side = compact ? 338 : 518;
+    const col = p.copy ? warm : teal, r = compact ? 14 : 13;
+    const result = zh ? '排除 ' : 'Excluded ';
+    return _jsxs("g", { children: [_jsx(Options, { "x": w * .09, "y": 22, "w": w * .82, "items": zh ? ['逐位翻转', '原样抄'] : ['Flip diagonal', 'Copy diagonal'], "control": "copy", "selected": p.copy! }), _jsx(Label, { "x": row, "y": compact ? 54 : 48, "width": compact ? 32 : 43, "text": zh ? '行' : 'Row', "size": 15, "tone": muted }), seq(5).map(j => _jsx(Tag, { "key": j, "x": X(j), "y": compact ? 54 : 48, "size": 15, "color": muted, children: j + 1 })), _jsx(Label, { "x": side, "y": compact ? 54 : 48, "width": compact ? 116 : 209, "text": zh ? '只比第 n 位' : 'Compare bit n', "size": 16, "tone": muted }), a.k > 0 && _jsx("rect", { "x": 1, "y": Y(a.k - 1) - dy / 2 + 1, "width": w - 2, "height": dy - 2, "rx": 6, "fill": blue, "fillOpacity": .055 }), a.rows.map((word, i) => {
+                const cy = Y(i), ready = i < a.k, x = X(i), bit = a.output[i];
+                const proof = word[i] + (a.witness[i] ? '  ≠  ' : '  =  ') + bit;
+                const direction = x + (compact ? 18 : 23);
+                return _jsxs("g", { "key": i, children: [_jsx(Tag, { "x": row, "y": cy + 6, "color": ready ? blue : muted, "size": 17, "strong": ready, children: i + 1 }), _jsx(Tap, { "x": row, "y": cy, "w": compact ? 31 : 39, "h": dy - 1, "label": (zh ? '查到第 ' : 'Check through row ') + (i + 1) + (zh ? ' 行' : ''), "control": "time", "value": i + 1 }), [...word].map((v, j) => {
+                            const cx = X(j), diag = i === j;
+                            const title = (zh ? '第 ' : 'Row ') + (i + 1) + (zh ? ' 行第 ' : ' · bit ') + (j + 1) + (zh ? ' 位  ' : '  ') + v;
+                            return _jsxs("g", { "key": j, ...spot('grid' + i + j, title), children: [diag && _jsx("circle", { "cx": cx, "cy": cy, "r": r, "fill": blue, "fillOpacity": ready ? .10 : 0, "stroke": blue, "strokeWidth": ready ? 2.2 : 1.6, "strokeDasharray": ready ? undefined : '3 3' }), _jsx(Tag, { "x": cx, "y": cy + 6, "size": 18, "strong": diag, "color": diag ? blue : ink, children: v }), _jsx(Tap, { "x": cx, "y": cy, "w": dx - 3, "h": dy - 2, "label": title, "control": 'r' + i, "value": p['r' + i]! ^ (16 >> j) })] });
+                        }), _jsx(Tag, { "x": X(4) + dx * .74, "y": cy + 4, "size": 17, "color": muted, children: "\u2026" }), ready && _jsx(_Fragment, { children: [_jsxs("g", { ...spot('trace' + i, proof, 'line'), "pointerEvents": "none", children: [_jsx("path", { "d": 'M' + (x + r - 3) + ' ' + (cy + 8) + ' L' + direction + ' ' + (cy + 13) + ' V' + Math.max(cy + 14, out - 24) + ' L' + (x + 6) + ' ' + (out - 16), "stroke": col, "strokeWidth": i === a.k - 1 ? 2.4 : 1.55, "strokeDasharray": p.copy ? '4 3' : undefined, "fill": "none" }), _jsx("path", { "d": 'M' + (x + 3) + ' ' + (out - 14) + ' l3 -9 6 6 Z', "fill": col })] }), _jsxs("g", { ...spot('proof' + i, (i + 1) + ' · ' + proof), children: [_jsx(Tag, { "x": side - (compact ? 34 : 48), "y": cy + 6, "color": blue, "size": 18, "strong": true, children: word[i] }), _jsx(Tag, { "x": side, "y": cy + 6, "color": col, "size": 19, "strong": true, children: a.witness[i] ? '≠' : '=' }), _jsx(Tag, { "x": side + (compact ? 34 : 48), "y": cy + 6, "color": col, "size": 18, "strong": true, children: bit })] })] })] });
+            }), seq(3).map(i => _jsx("circle", { "key": i, "cx": row, "cy": (Y(4) + out) / 2 + (i - 1) * 4.7, "r": 1.6, "fill": muted })), _jsx(Tag, { "x": row, "y": out + 6, "color": col, "size": 20, "strong": true, children: "b" }), seq(5).map(j => _jsxs("g", { "key": j, children: [_jsx("rect", { "x": X(j) - 16, "y": out - 14, "width": 32, "height": 28, "rx": 5, "fill": paper, "stroke": j < a.k ? col : faint, "strokeWidth": j < a.k ? 2 : 1.4, "strokeDasharray": j < a.k ? undefined : '4 4' }), j < a.k && _jsx(Tag, { "x": X(j), "y": out + 6, "color": col, "strong": true, "id": 'bit' + j, "word": 'b' + (j + 1) + ' · ' + a.output[j], children: a.output[j] })] })), _jsx(Tag, { "x": X(4) + dx * .74, "y": out + 4, "color": muted, children: "\u2026" }), _jsx(Label, { "x": side, "y": out + 6, "width": compact ? 120 : 205, "tone": col, "size": 17, "strong": true, "text": a.k ? result + a.distinct + ' / ' + a.k : '—', "id": "diff" }), _jsx(Guide, { "x": 10, "y": out + 24, "u": w - 10, "v": out + 24, "color": faint, "dash": false }), _jsx(MathLine, { "x": compact ? w / 2 : 116, "y": compact ? 349 : h - 23, "w": 207, "h": 32, "math": p.copy ? 'b_n=a_{nn}' : 'b_n=1-a_{nn}', "size": 18 }), _jsx(Label, { "x": compact ? w / 2 : 420, "y": compact ? h - 14 : h - 18, "width": compact ? w - 16 : 420, "size": 17, "tone": ink, "text": p.copy ? (zh ? '这一位相同，其他位未必相同。' : 'Other bits can still differ.') :
+                    (zh ? '任取第 n 行，第 n 位一定不同。' : 'Every row n differs at bit n.') })] });
+}

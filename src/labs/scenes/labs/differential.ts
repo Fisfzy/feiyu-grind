@@ -1,0 +1,103 @@
+// @ts-nocheck
+// Native port of dsh-grind src/client/lecture/labs/differential.tsx.
+/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unused-vars -- Precompiled typed SVG scene port from dsh-grind; behavior and labels preserved. */
+import {regime,response,solution} from "../../../core/model/lecture/labs/differential.js";
+import {arc,flow,sliceRegion,slopeMap,tangency} from "../../../core/model/lecture/labs/differential-fields.js";
+import type {ComponentType} from "../../runtime/index.js";
+import { Fragment as _Fragment, jsx as _jsx, jsxs as _jsxs } from "../../runtime/jsx-runtime.js";
+import {Arrow,blue,Drag,faint,Guide,MathLine,muted,paper,Pin,poly,type SceneProps,seq,Tag,teal,warm} from "./paper.js";
+import {Axes,clean,Clipped,FreePoint,plane,space} from "./plot-paper.js";
+import {Label,Options,Tap} from "./step-paper.js";
+function Direction({ p, t, zh, compact, counterpart }: SceneProps) {
+    const { w, h } = space(compact), a = solution(p, t), end = solution(p, 4);
+    const b = counterpart ?? p, other = solution(b, 4);
+    const lo = Math.min(-3.4, p.y! - .4, p.x! - .4, b.x! - .4, b.y! - .4), hi = Math.max(4.5, end.y + .5, p.y! + .4, other.y + .5, b.y! + .4);
+    const g = plane(w, h, Math.min(-2, p.x! - .5, b.x! - .5), Math.max(4.5, end.x + .5, other.x + .5), lo, hi, { top: 52, bottom: 62 });
+    const { X, Y } = g;
+    const n = compact ? 10 : 16, dx = (g.r - g.l) / n, dy = (g.b - g.t) / 8;
+    const start = (zh ? '初值 ' : 'Start ') + `(${clean(p.x!)}, ${clean(p.y!)})`;
+    return _jsxs("g", { children: [_jsx(Label, { "x": w / 2, "y": 21, "width": w - 10, "text": start + '\u3000·\u3000' + (zh ? '当前斜率 ' : 'Slope ') + clean(a.slope), "size": 17 }), _jsx(Axes, { "g": g, "xs": [g.x0, g.x1], "ys": [lo, hi], "grid": false }), _jsxs(Clipped, { "g": g, children: [_jsx("path", { "d": `M${g.l} ${Y(g.x0)}L${g.r} ${Y(g.x1)}V${g.b}H${g.l}Z`, "fill": teal, "opacity": .08 }), _jsx(Guide, { "x": g.l, "y": Y(g.x0), "u": g.r, "v": Y(g.x1), "color": teal, "width": 2.4 })] }), _jsx("g", { "opacity": .61, children: seq(n * 8).map(i => {
+                    const x = g.l + (i % n + .5) * dx, y = g.t + (Math.floor(i / n) + .5) * dy;
+                    const slope = -p.k! * (g.u(x) - g.v(y)) * g.sy / g.sx, u = Math.min(dx, dy) * .32 / Math.hypot(1, slope);
+                    return _jsx(Guide, { "key": i, "x": x - u, "y": y - u * slope, "u": x + u, "v": y + u * slope, "color": slope > 0 ? warm : teal, "dash": false, "width": 1.7 });
+                }) }), _jsxs(Clipped, { "g": g, children: [_jsx(Guide, { "x": X(a.x), "y": Y(a.x), "u": X(a.x), "v": Y(a.y), "color": a.slope < 0 ? warm : teal, "width": 6, "dash": false }), _jsx("circle", { "cx": X(a.x), "cy": Y(a.x), "r": 5, "fill": paper, "stroke": teal, "strokeWidth": 2.5 }), _jsx("polyline", { "points": poly(128, f => { const s = solution(p, f * t); return [X(s.x), Y(s.y)]; }), "fill": "none", "stroke": blue, "strokeWidth": 3.1 }), _jsx(Guide, { "x": X(a.x - .42), "y": Y(a.y - .42 * a.slope), "u": X(a.x + .42), "v": Y(a.y + .42 * a.slope), "color": warm, "width": 2.5, "dash": false })] }), _jsx(Pin, { "x": X(a.x), "y": Y(a.y), "id": "solution", "word": `(${clean(a.x)}, ${clean(a.y)})`, "color": warm }), _jsx(FreePoint, { "g": g, "x": p.x!, "y": p.y!, "label": start, "r": 8 }), _jsx(Label, { "x": w * .72, "y": h - 14, "width": w * .53, "text": zh ? '虚线 y = x 上斜率为 0' : 'Dashed y = x · zero slope', "tone": teal, "size": 16 }), _jsx(MathLine, { "x": w * .22, "y": h - 20, "w": w * .4, "math": `y'=${p.k === 1 ? '' : p.k}(x-y)`, "size": 17 })] });
+}
+function Damped({ p, t, compact, zh, counterpart }: SceneProps) {
+    const { w, h } = space(compact), a = response(p, t), end = 10 / Math.min(p.omega!, counterpart?.omega ?? Infinity);
+    const A = Math.max(Math.abs(p.amplitude!), Math.abs(counterpart?.amplitude ?? 0)) || 1, critical = { ...p, zeta: 1 };
+    const g = plane(w, h, 0, end, -1.15 * A, 1.15 * A, { left: 62, right: 42, top: 58, bottom: 99 }), { X, Y } = g;
+    return _jsxs("g", { children: [_jsx(Label, { "x": w / 2, "y": 23, "width": w - 10, "size": 17, "text": regime(p.zeta!, zh) + '   ζ = ' + clean(p.zeta!) + '   ·   ' + clean(a.x, 4) + ' m' }), _jsx(Axes, { "g": g, "xs": [0, end * .5, end], "ys": [-A, 0, A], "x": "t / s", "y": "x / m" }), p.zeta !== 1 && _jsx("polyline", { "points": poly(200, f => [X(t * f), Y(response(critical, t * f).x)]), "fill": "none", "stroke": teal, "strokeWidth": 2.3, "strokeDasharray": "6 4" }), _jsx(Guide, { "x": X(t), "y": Y(0), "u": X(t), "v": Y(a.x), "color": warm, "width": 5, "dash": false }), Math.abs(a.v) > 1e-12 && _jsx(Clipped, { "g": g, children: _jsx(Guide, { "x": X(t) - 30, "u": X(t) + 30, "y": Y(a.x) + a.v * 30 * g.sy / g.sx, "v": Y(a.x) - a.v * 30 * g.sy / g.sx, "color": warm, "width": 2.5, "dash": false }) }), _jsx("polyline", { "points": poly(200, f => [X(t * f), Y(response(p, t * f).x)]), "fill": "none", "stroke": blue, "strokeWidth": 3 }), _jsx(Guide, { "x": X(t), "y": g.t, "u": X(t), "v": g.b, "color": muted }), _jsx(Pin, { "x": X(t), "y": Y(a.x), "id": "x", "word": clean(t) + ' s · ' + clean(a.x) + ' m', "color": warm }), _jsx(Drag, { "cx": X(t), "cy": Y(a.x), "control": "time", "value": g.u }), _jsx(Label, { "x": w * .28, "y": h - 52, "width": w * .52, "size": 16, "text": 'v = ' + clean(a.v, 4) + ' m/s', "tone": warm }), _jsx(Label, { "x": w * .765, "y": h - 52, "width": w * .44, "size": 16, "tone": teal, "text": p.zeta === 1 ? 't = ' + clean(t, 4) + ' s' : (zh ? '虚线 ζ = 1' : 'Dashed ζ = 1') }), [.2, 1, 2].map((z, i) => {
+                const x = w * (i + .5) / 3, on = p.zeta === z;
+                return _jsxs("g", { "key": i, children: [_jsxs(Tag, { "x": x, "y": h - 20, "color": on ? blue : muted, "strong": on, "size": 17, children: ["\u03B6 = ", z] }), on && _jsx(Guide, { "x": x - 15, "y": h - 10, "u": x + 15, "v": h - 10, "width": 2, "dash": false, "color": blue }), _jsx(Tap, { "x": x, "y": h - 25, "value": z, "control": "zeta", "at": "keep", "w": w / 3, "h": 46, "label": regime(z, zh) })] });
+            })] });
+}
+function Gradient({ p, t, zh, compact }: SceneProps) {
+    const { w, h } = space(compact), a = slopeMap(p);
+    const g = plane(w, h, -4.3, 4.3, -4.3, 4.3, { top: 47, bottom: compact ? 117 : 50, right: compact ? 30 : 284, equal: true }), { X, Y } = g;
+    const x = X(a.x), y = Y(a.y), r = Math.min(1.37 * g.sx, 48), c = Math.cos(a.angle), s = Math.sin(a.angle);
+    const u = x + r * c, v = y - r * s, level = Math.hypot(a.x, Math.sqrt(a.b) * a.y);
+    const cx = compact ? w / 2 : 490, cy = compact ? h - 67 : 165;
+    const len = compact ? 159 : 104, ratio = a.length ? a.rate / a.length : 0;
+    const tag = (zh ? '试走方向 ' : 'Test angle ') + p.angle + '°';
+    return _jsxs("g", { children: [_jsx(Label, { "x": w / 2, "y": 20, "width": w - 16, "text": tag + '   ·   ' + (zh ? '方向导数 ' : 'Rate ') + clean(a.rate, 4), "size": 17, "tone": warm }), _jsx(Axes, { "g": g, "grid": false }), _jsx(Clipped, { "g": g, children: [1, 2, 3, 4, 5, 6, level].map((l, i) => _jsx("ellipse", { "key": i, "cx": X(0), "cy": Y(0), "rx": l * g.sx, "ry": l * g.sy / Math.sqrt(a.b), "fill": "none", "stroke": i === 6 ? teal : muted, "strokeOpacity": i === 6 ? .85 : .31, "strokeWidth": i === 6 ? 2 : 1.2 })) }), _jsx(Pin, { "x": X(0), "y": Y(0), "color": teal, "id": "peak", "word": zh ? '顶点 (0, 0)，高度 9' : 'Peak (0, 0), height 9' }), t >= 3 && _jsx(Guide, { "x": x, "y": y, "u": X(0), "v": Y(0), "width": 2.1, "color": teal }), a.length > 0 && t >= 1 && _jsx("g", { children: t < 2 ? _jsxs("g", { children: [_jsx(Arrow, { "x1": x, "y1": y, "x2": x + 1.7 * r * a.gx / a.length, "y2": y, "color": blue }), _jsx(Arrow, { "x1": x, "y1": y, "x2": x, "y2": y - 1.7 * r * a.gy / a.length, "color": blue })] }) : _jsx(Arrow, { "x1": x, "y1": y, "x2": x + 1.85 * r * a.gx / a.length, "y2": y - 1.85 * r * a.gy / a.length, "color": blue, "width": 3.6 }) }), _jsx(Clipped, { "g": g, children: t >= 2 && a.length > 0 && _jsxs("g", { children: [_jsx(Guide, { "x": x - 53 * a.gy / a.length, "y": y - 53 * a.gx / a.length, "u": x + 53 * a.gy / a.length, "v": y + 53 * a.gx / a.length, "color": teal }), _jsx(Guide, { "x": x + 1.85 * r * a.gx / a.length, "y": y - 1.85 * r * a.gy / a.length, "u": x + 1.85 * r * c * ratio, "v": y - 1.85 * r * s * ratio, "color": blue })] }) }), _jsx(Guide, { "x": x, "y": y, "u": u, "v": v, "color": warm, "dash": false, "width": 2.7 }), _jsx(Pin, { "x": u, "y": v, "color": warm, "id": "turn", "word": tag, "r": 6 }), _jsx(FreePoint, { "g": g, "x": a.x, "y": a.y, "label": `(${a.x}, ${a.y})`, "r": 8 }), _jsx(Drag, { "cx": u, "cy": v, "r": Math.min(19, r * .49), "control": "angle", "value": (i, j) => (360 + 180 * Math.atan2(y - j, i - x) / Math.PI) % 360 }), t >= 2 && _jsxs("g", { children: [_jsx(Label, { "x": cx, "y": cy - 22, "width": compact ? 366 : 255, "size": 16, "tone": warm, "text": a.length ? (zh ? '梯度在试走方向的投影' : 'Gradient along test direction') : (zh ? '顶点处各方向都平' : 'Flat in every direction') }), _jsx(Guide, { "x": cx - len, "y": cy, "u": cx + len, "v": cy, "color": faint, "dash": false, "width": 5 }), _jsx(Guide, { "x": cx, "y": cy, "u": cx + ratio * len, "v": cy, "color": warm, "dash": false, "width": 7 }), [-1, 0, 1].map(i => _jsx(Guide, { "key": i, "x": cx + len * i, "y": cy - 7, "u": cx + len * i, "v": cy + 7, "color": blue, "dash": false })), _jsx("circle", { "cx": cx + ratio * len, "cy": cy, "r": 5, "fill": warm }), a.length > 0 && [-1, 1].map(i => _jsx(Tag, { "key": i, "x": cx + i * len, "y": cy + 23, "color": blue, "size": 15, children: clean(i * a.length) }))] }), _jsx(Label, { "x": w / 2, "y": h - 13, "width": w - 15, "size": 17, "tone": blue, "text": t < 1 ? (zh ? '转橙色短杆试一个方向' : 'Turn the orange handle') : (zh ? '梯度 ' : 'Gradient ') + `(${clean(a.gx)}, ${clean(a.gy)})\u3000` + (zh ? '最大斜率 ' : 'Max ') + clean(a.length, 4) })] });
+}
+function Lagrange({ p, t, zh, compact }: SceneProps) {
+    const { w, h } = space(compact), a = tangency(p, t), cx = compact ? w / 2 : 185, cy = compact ? 158 : 157, R = compact ? 91 : 96;
+    const c = Math.cos(a.theta), s = Math.sin(a.theta), x = cx + R * c, y = cy - R * s;
+    const nx = a.m ? a.a / a.m : 0, ny = a.m ? -a.b / a.m : 0;
+    const u = cx + R * nx, v = cy + R * ny, L = R * 1.34;
+    const g = plane(w, h, -1, 1, -1, 1, { left: 18, right: compact ? 18 : 276, top: 34, bottom: compact ? 117 : 47 });
+    const sign = a.high ? a.derivative / a.high : 0;
+    const bx = compact ? 200 : 501, by = compact ? 329 : 165, bar = compact ? 145 : 109;
+    return _jsxs("g", { children: [_jsx(Label, { "x": w / 2, "y": 23, "width": w - 12, "size": 17, "text": (zh ? '目标值 ' : 'Value ') + clean(a.level, 4) + '    ·    ' + (zh ? '沿圆变化率 ' : 'Rate per radian ') + clean(a.derivative, 4) }), _jsx(Guide, { "x": cx - R - 12, "y": cy, "u": cx + R + 12, "v": cy, "color": faint, "dash": false }), _jsx(Guide, { "x": cx, "y": cy - R - 12, "u": cx, "v": cy + R + 12, "color": faint, "dash": false }), _jsx("circle", { "cx": cx, "cy": cy, "r": R, "fill": "none", "stroke": blue, "strokeWidth": 2.2 }), _jsxs(Clipped, { "g": g, children: [a.m > 0 && _jsxs("g", { children: [_jsx(Guide, { "x": u - ny * L, "y": v + nx * L, "u": u + ny * L, "v": v - nx * L, "color": muted }), _jsx(Guide, { "x": x - ny * L, "y": y + nx * L, "u": x + ny * L, "v": y - nx * L, "color": warm, "dash": false, "width": 2.4 }), _jsx(Guide, { "x": x - s * 67, "y": y - c * 67, "u": x + s * 67, "v": y + c * 67, "color": blue, "width": 2 }), _jsx(Arrow, { "x1": x, "y1": y, "x2": x + nx * 32, "y2": y + ny * 32, "color": warm }), _jsx(Guide, { "x": x + nx * 32, "y": y + ny * 32, "u": x - s * 32 * sign, "v": y - c * 32 * sign, "color": teal }), _jsx(Guide, { "x": x, "y": y, "u": x - s * 32 * sign, "v": y - c * 32 * sign, "color": teal, "width": 5, "dash": false })] }), _jsx(Arrow, { "x1": cx, "y1": cy, "x2": x, "y2": y, "color": blue, "dashed": true })] }), _jsx(Pin, { "x": x, "y": y, "color": blue, "r": 8, "outline": true, "id": "point", "word": `(${clean(a.x)}, ${clean(a.y)})` }), _jsx(Drag, { "cx": x, "cy": y, "control": "time", "value": (u, v) => (6 + Math.atan2(cy - v, u - cx) * 3 / Math.PI) % 6 }), _jsx(Label, { "x": bx, "y": by - 23, "width": compact ? 380 : 256, "size": 17, "tone": teal, "text": (zh ? '梯度的切向分量 ' : 'Tangential part ') + clean(a.derivative / a.r, 4) }), _jsx(Guide, { "x": bx - bar, "y": by, "u": bx + bar, "v": by, "color": faint, "width": 4, "dash": false }), _jsx(Guide, { "x": bx, "y": by, "u": bx + bar * sign, "v": by, "color": teal, "width": 6, "dash": false }), _jsx(Guide, { "x": bx, "y": by - 8, "u": bx, "v": by + 8, "color": muted, "dash": false }), _jsx("circle", { "cx": bx + bar * sign, "cy": by, "r": 5, "fill": teal }), _jsx(Label, { "x": bx, "y": by + 27, "width": compact ? 375 : 254, "size": 16, "tone": warm, "text": (zh ? '梯度长度 ' : 'Gradient length ') + clean(a.m, 4) }), _jsx(MathLine, { "x": w / 2, "y": h - 22, "w": w - 10, "size": 16, "math": simpleObjective(a.a, a.b, a.r) })] });
+}
+const simpleObjective = (a: number, b: number, r: number) => `f=${a}x${b >= 0 ? '+' : ''}${b}y,\\quad x^2+y^2=${r}^2`;
+function Slices({ p, t, zh, compact }: SceneProps) {
+    const { w, h } = space(compact), a = sliceRegion(p, t);
+    const g = plane(w, h, 0, a.a, 0, a.b, { left: 55, top: 55, right: 36, bottom: 103 }), { X, Y } = g;
+    const curve = (u: number) => [X(a.a * u), Y(a.b * u ** a.q)] as [
+        number,
+        number
+    ];
+    const start = a.row ? curve(a.u ** (1 / a.q)) : [X(a.coord), Y(a.lower)];
+    const end = a.row ? [g.r, Y(a.coord)] : [X(a.coord), Y(a.upper)];
+    const line = poly(120, f => curve(f));
+    const swept = poly(120, f => curve(f * (a.row ? a.u ** (1 / a.q) : a.u)));
+    const ax = start[0]!, ay = start[1]!, bx = end[0]!, by = end[1]!;
+    return _jsxs("g", { children: [_jsx(Label, { "x": w / 2, "y": 23, "text": (zh ? '累计积分 ' : 'Integral ') + clean(a.swept, 5) + '   ·   ' + (a.row ? 'y' : 'x') + ' = ' + clean(a.coord, 4), "size": 17, "width": w - 14 }), _jsx(Axes, { "g": g, "xs": [0, a.a], "ys": [a.b], "grid": false }), _jsx("polygon", { "points": line + ' ' + g.r + ',' + g.b, "fill": blue, "fillOpacity": .058 }), _jsx("polygon", { "points": swept + ' ' + (a.row ? `${g.r},${by} ${g.r},${g.b}` : `${ax},${g.b}`), "fill": blue, "fillOpacity": .19 }), _jsx(Clipped, { "g": g, children: seq(24).map(i => {
+                    const f = (i + 1) / 24;
+                    if (f > a.u)
+                        return null;
+                    const [x, y] = curve(a.row ? f ** (1 / a.q) : f);
+                    return _jsx(Guide, { "key": i, "x": x, "y": y, "u": a.row ? g.r : x, "v": a.row ? y : g.b, "color": blue, "width": 1.2, "dash": false });
+                }) }), _jsx("polyline", { "points": line, "fill": "none", "stroke": blue, "strokeWidth": 2.4 }), _jsx(Guide, { "x": ax, "y": ay, "u": bx, "v": by, "color": warm, "width": 4.5, "dash": false }), _jsx(Guide, { "x": a.row ? ax : bx, "y": a.row ? ay : by, "u": a.row ? ax : g.l, "v": a.row ? g.b : by, "color": warm, "width": 2 }), _jsx(Pin, { "x": ax, "y": ay, "id": "lower", "word": (zh ? '下限 ' : 'Lower ') + clean(a.lower, 5), "color": warm }), _jsx(Pin, { "x": bx, "y": by, "id": "upper", "word": (zh ? '上限 ' : 'Upper ') + clean(a.upper, 5), "color": warm }), _jsx(Drag, { "cx": (ax + bx) / 2, "cy": (ay + by) / 2, "r": 37, "value": (x, y) => 4 * (a.row ? g.v(y) / a.b : g.u(x) / a.a), "control": "time" }), _jsx(Label, { "x": w * .75, "y": h - 46, "width": w * .46, "size": 16, "tone": warm, "text": (a.weighted ? (zh ? '内层积分 ' : 'Integral ') : (zh ? '片长 ' : 'Length ')) + clean(a.line, 5) }), _jsx(MathLine, { "x": w * .27, "y": h - 51, "w": w * .52, "size": 17, "math": `${Number(a.lower.toPrecision(4))}\\le ${a.row ? 'x' : 'y'}\\le ${Number(a.upper.toPrecision(4))}` }), _jsx(Options, { "x": 10, "w": w - 20, "y": h - 17, "control": "horizontal", "selected": p.horizontal!, "at": "keep", "items": zh ? ['竖切', '横切'] : ['Vertical', 'Horizontal'] })] });
+}
+function Circulation({ p, t, zh, compact, counterpart }: SceneProps) {
+    const { w, h } = space(compact), a = arc(p, t);
+    const b = counterpart ? arc(counterpart, t) : a;
+    const ymax = Math.max(a.r * 1.2, b.r * 1.2, 1.55), xmax = Math.max(a.d + a.r + .35, b.d + b.r + .35, 2), xmin = Math.min(-a.r - .28, -b.r - .28, -1);
+    const g = plane(w, h, xmin, xmax, -ymax, ymax, { equal: true, top: 42, bottom: compact ? 161 : 81, left: 24, right: compact ? 24 : 258 });
+    const at = (time: number) => arc(p, time).circulation ?? 0;
+    const span = a.singular ? Math.min(t, 3 - 1e-6) : t;
+    const limit = Math.max(1e-6, ...[p, counterpart ?? p].flatMap(q => seq(121).map(i => Math.abs(arc(q, i / 20).circulation ?? 0))));
+    const chart = plane(w, h, 0, 6, -limit, limit, { left: compact ? 38 : 402, right: 30, top: compact ? 270 : 78, bottom: compact ? 86 : 104 });
+    const { X, Y } = g, R = g.sx * a.r, cx = X(a.d), cy = Y(0), dx = (g.r - g.l) / 12, dy = (g.b - g.t) / 8;
+    return _jsxs("g", { children: [_jsx(Label, { "x": w / 2, "y": 22, "width": w - 12, "text": (zh ? '旋度 ' : 'Curl ') + clean(a.curl) + '   ·   ' + (zh ? '累计环量 ' : 'Circulation ') + (a.circulation === null ? '—' : clean(a.circulation, 4)), "size": 17 }), _jsx("g", { "opacity": .58, children: seq(13 * 9).map(i => {
+                    const ix = i % 13, iy = Math.floor(i / 13), x = g.l + ix * dx, y = g.t + iy * dy;
+                    const f = flow(p, g.u(x), g.v(y));
+                    if (!f)
+                        return null;
+                    const m = Math.hypot(f.u, f.v);
+                    if (m < 1e-10)
+                        return null;
+                    const len = .34 * Math.min(dx, dy) / m;
+                    return _jsx(Arrow, { "key": i, "x1": x - f.u * len, "y1": y + f.v * len, "x2": x + f.u * len, "y2": y - f.v * len, "width": 1.3, "color": muted });
+                }) }), _jsx("circle", { "cx": cx, "cy": cy, "r": R, "stroke": blue, "fill": blue, "fillOpacity": .046, "strokeDasharray": "4 5" }), _jsx("polyline", { "points": poly(128, f => { const angle = Math.min(a.theta, a.singular ? Math.PI : 2 * Math.PI) * f; return [cx + R * Math.cos(angle), cy - R * Math.sin(angle)]; }), "stroke": blue, "strokeWidth": 2.8, "fill": "none" }), a.valid && _jsx(Pin, { "x": X(a.x), "y": Y(a.y), "r": 6, "color": blue, "id": "trace", "word": (zh ? '路径上 ' : 'On path ') + `(${clean(a.x)}, ${clean(a.y)})` }), _jsx(Pin, { "x": cx, "y": cy, "id": "center", "word": (zh ? '圆心 ' : 'Center ') + `(${a.d}, 0)`, "r": 9, "color": teal, "outline": true }), a.swirl && _jsx("path", { "d": `M${X(0) - 6} ${cy - 6}l12 12m0 -12l-12 12`, "stroke": warm, "strokeWidth": 2.6 }), _jsx(Drag, { "cx": cx, "cy": cy, "r": 26, "value": g.u, "control": "center", "fixed": true, "at": "end" }), _jsx(Label, { "x": (chart.l + chart.r) / 2, "y": chart.t - 12, "width": chart.r - chart.l, "size": 16, "text": (zh ? '环量 · 纵轴 ±' : 'Γ · scale ±') + clean(limit, 4), "tone": teal }), _jsx(Guide, { "x": chart.l, "y": chart.Y(0), "u": chart.r, "v": chart.Y(0), "color": muted, "dash": false }), _jsx(Guide, { "x": chart.X(3), "y": chart.t, "u": chart.X(3), "v": chart.b, "color": a.singular ? warm : faint }), _jsx("polyline", { "points": poly(120, f => [chart.X(f * span), chart.Y(at(f * span))]), "stroke": teal, "strokeWidth": 2.8, "fill": "none" }), _jsx("circle", { "cx": chart.X(span), "cy": chart.Y(at(span)), "r": 5, "stroke": a.valid ? teal : warm, "fill": a.valid ? teal : paper, "strokeWidth": 2 }), [0, 3, 6].map(i => _jsx(Tag, { "key": i, "x": chart.X(i), "y": chart.b + 16, "size": 14, "color": muted, children: i === 3 ? 'π' : i ? '2π' : '0' })), _jsx(Label, { "x": w / 2, "y": h - 45, "width": w - 22, "size": 16, "tone": a.green ? teal : warm, "text": a.singular ?
+                    (zh ? '圆周经过奇点，无法完成' : 'Path hits the singularity') :
+                    a.inside ? (zh ? '原点在圈内，整盘不能套公式' : 'Singularity inside · Green does not apply') : (zh ? '整个圆盘内都光滑' : 'Smooth throughout the disk') }), _jsx(Options, { "x": 0, "w": w, "y": h - 18, "items": zh ? ['刚体旋转', '点涡'] : ['Rigid rotation', 'Point vortex'], "selected": p.vortex!, "control": "vortex" })] });
+}
+export const views: Record<string, ComponentType<SceneProps>> = {
+    slopes: Direction, damping: Damped, gradient: Gradient, multiplier: Lagrange, orderarea: Slices, circulation: Circulation,
+};
+
+/* eslint-enable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unused-vars -- End of generated scene lint override. */

@@ -1,0 +1,61 @@
+// @ts-nocheck
+// Native port of dsh-grind src/client/lecture/physics/mechanics-forces.tsx.
+/* eslint-disable @typescript-eslint/no-unused-vars -- Precompiled typed SVG scene port from dsh-grind; behavior and labels preserved. */
+import { inclineAt, pulleyAt, RAMP_LENGTH } from "../../../core/model/lecture/physics/mechanics.js";
+import type { SceneProps } from "../../../core/model/lecture/physics/types.js";
+import { Skin } from "../../native/shims.js";
+import { spot } from "../../native/shims.js";
+import { Fragment as _Fragment, jsx as _jsx, jsxs as _jsxs } from "../../runtime/jsx-runtime.js";
+import { Drag } from "./drag.js";
+import { amber, Block, blue, ink, line, many, Mark, muted, num, ochre, paper, Rail, teal, Vector, warm, wash } from "./mechanics-art.js";
+const { cos, sin, PI, atan2, max, min, sqrt } = Math;
+export function Incline({ p, t, zh, compact }: SceneProps) {
+    const { x, theta, normal, weight, friction, still, a } = inclineAt(p, t);
+    const c = cos(theta), s = sin(theta), length = compact ? 179 : 257;
+    const left = compact ? 203 : 174, y = compact ? 112 : 166;
+    const start = left - length / 2 * c, top = y - length / 2 * s;
+    const end = left + length / 2 * c, base = y + length / 2 * s;
+    const margin = compact ? 28 : 34, travel = length - 2 * margin;
+    const d = margin + x * travel / RAMP_LENGTH;
+    const bx = start + d * c, by = top + d * s;
+    const tx = compact ? 216 : 476, ty = compact ? 298 : 154;
+    const unit = compact ? 65 : 95, scale = unit / weight;
+    const nx = tx + s * normal * scale, ny = ty - c * normal * scale;
+    const fx = tx - c * friction * scale, fy = ty - s * friction * scale;
+    return _jsxs("g", { children: [_jsx(Mark, { "x": compact ? 60 : 92, "y": compact ? 29 : 34, "width": zh ? 62 : 88, children: still ? (zh ? '静止' : 'At rest') : (zh ? '下滑' : 'Sliding') }), _jsxs("text", { "data-detail": "", "x": compact ? 382 : 311, "y": compact ? 29 : 34, "textAnchor": "end", children: [num(x), "/ ", RAMP_LENGTH, "m"] }), _jsx(Rail, { "left": start - 14, "right": end + 11, "y": base }), _jsx("path", { "d": `M${start} ${top}L${end} ${base}H${start}Z`, "fill": wash, "stroke": ink, "strokeWidth": "2.2" }), many(15, i => {
+                const r = (i + .5) / 16, h = min((1 - r) * length * s * .62, 15);
+                return _jsx("path", { "key": i, "d": `M${start + r * length * c} ${top + r * length * s}l${-min(h * .6, r * length * c)} ${h}`, "stroke": muted, "opacity": ".52", "strokeWidth": "1.4" });
+            }), _jsx("path", { ...spot('mv-ramp', `θ = ${num(theta * 180 / PI)}°, μ = ${p.friction ?? .25}`, 'line'), "d": `M${start} ${top}L${end} ${base}`, "stroke": ink, "strokeWidth": "3.4" }), _jsx("path", { "d": `M${end} ${base}h-45A45 45 0 0 1 ${end - 45 * c} ${base - 45 * s}Z`, "fill": amber, "stroke": ochre, "strokeWidth": "1.5" }), _jsx("path", { "d": `M${end - 27} ${base - 6}l29 -18 14 -1`, "fill": "none", "stroke": ochre, "strokeWidth": "1.6" }), _jsxs("text", { "data-detail": "", ...spot('mv-angle', `θ = ${num(theta * 180 / PI)}°`), "x": end + 19, "y": base - 19, "style": { fill: ochre }, children: [num(theta * 180 / PI), "\u00B0"] }), _jsxs("g", { ...spot('mv-block', `${zh ? '木块' : 'Block'} · s = ${num(x)} m, a = ${num(a)} m/s²`), "transform": `translate(${bx} ${by}) rotate(${theta * 180 / PI})`, children: [_jsx("ellipse", { "cy": "-1", "rx": margin + 2, "ry": "3", "fill": ink, "opacity": ".14" }), _jsx(Block, { "size": margin / 42 })] }), _jsx("path", { "d": compact ? 'M25 212H375' : 'M352 24V295', "stroke": line, "strokeDasharray": "5 6" }), _jsx("text", { "x": compact ? 26 : 480, "y": compact ? 249 : 33, "textAnchor": compact ? 'start' : 'middle', children: zh ? '受力图' : 'Forces' }), _jsxs("g", { "transform": `translate(${tx} ${ty}) rotate(${theta * 180 / PI})`, children: [_jsx("path", { "d": `M${-unit - 14} 0H${unit + 14}`, "stroke": muted, "strokeDasharray": "5 5" }), _jsx("path", { "d": "M-12 -13L13 -13L13 12H-12Z", "fill": amber, "stroke": ochre, "strokeWidth": "1.6" })] }), _jsx(Vector, { "id": "mv-weight", "name": `mg = ${num(weight)} N`, "x1": tx, "y1": ty, "x2": tx, "y2": ty + unit, "color": warm, "width": 3.6 }), _jsx(Vector, { "id": "mv-normal", "name": `${zh ? '支持力' : 'Normal force'} N = ${num(normal)} N`, "x1": tx, "y1": ty, "x2": nx, "y2": ny, "color": blue, "width": 3.6 }), _jsx(Vector, { "id": "mv-friction", "name": `${zh ? '摩擦力' : 'Friction'} f = ${num(friction)} N`, "x1": tx, "y1": ty, "x2": fx, "y2": fy, "color": teal, "width": 3.6 }), _jsx("circle", { "cx": tx, "cy": ty, "r": "3.5", "fill": ink }), _jsx("text", { ...spot('mv-normal-label', `N = ${num(normal)} N`), "x": nx + 8, "y": ny + 5, "style": { fill: blue }, children: "N" }), _jsx("text", { ...spot('mv-weight-label', `mg = ${num(weight)} N`), "x": tx + 10, "y": ty + unit, "style": { fill: warm }, children: "mg" }), friction > 0 && _jsx("text", { ...spot('mv-friction-label', `f = ${num(friction)} N`), "x": fx - 11, "y": fy - 5, "textAnchor": "end", "style": { fill: teal }, children: "f" }), !compact && _jsx("text", { "x": tx, "y": "295", "textAnchor": "middle", children: zh ? '沿坡向下为正' : 'Downhill is positive' }), _jsx(Drag, { "control": "angle", "at": "release", "cx": start, "cy": top, "r": 20, "value": (xx, yy) => atan2(max(0, y - yy), max(0, left - xx)) * 180 / PI }), !still && _jsx(Drag, { "control": "time", "cx": bx, "cy": by, "r": 23, "value": (xx, yy) => sqrt(max(0, ((xx - start) * c + (yy - top) * s - margin) * RAMP_LENGTH / travel * 2 / a)) })] });
+}
+function Drum({ turn, size }: {
+    turn: number;
+    size: number;
+}) {
+    return _jsxs("g", { "transform": `scale(${size})`, children: [_jsx("path", { "d": "M-53 -46H53M0 -46V0", "stroke": "var(--lab-print)", "strokeWidth": "4" }), many(11, i => _jsx("path", { "key": i, "d": `M${-51 + 9.5 * i} -48l7 -8`, "stroke": muted, "strokeWidth": "1.6" })), _jsxs("g", { "transform": `rotate(${turn})`, children: [_jsxs(Skin, { "name": "physics/wheel", "x": -38, "y": -38, "w": 76, "h": 76, children: [_jsx("circle", { "r": "37", "fill": wash, "stroke": "var(--lab-print)", "strokeWidth": "2.3" }), _jsx("circle", { "r": "33.5", "fill": "none", "stroke": line, "strokeWidth": "5.5" }), _jsx("circle", { "r": "30", "fill": "none", "stroke": muted, "strokeWidth": "1.5" }), many(6, i => _jsx("g", { "key": i, "transform": `rotate(${60 * i})`, children: _jsx("path", { "d": "M-3 0L-2 -29H2L3 0Z", "fill": line, "stroke": muted, "strokeWidth": "1.3" }) }))] }), _jsx("circle", { "cy": "-26", "r": "4.4", "fill": warm, "stroke": paper, "strokeWidth": "1.6" })] }), _jsx("path", { "d": "M-5 -44H5L8 -1A8 8 0 0 1 -8 0Z", "stroke": "var(--lab-print)", "fill": paper, "strokeWidth": "1.8" }), _jsx("circle", { "r": "4.5", "fill": ink }), _jsx("circle", { "r": "1.8", "fill": paper })] });
+}
+function Weight({ name, color }: {
+    name: string;
+    color: string;
+}) {
+    return _jsxs("g", { children: [_jsx("path", { "d": "M-4 10V5A4 4 0 0 1 4 5V10", "stroke": "var(--lab-print)", "fill": "none", "strokeWidth": "2.2" }), _jsx("path", { "d": "M-22 16Q-21 8 0 9Q22 8 22 16V42Q0 49 -22 42Z", "fill": paper, "stroke": "var(--lab-print)", "strokeWidth": "2.3" }), _jsx("path", { "d": "M-21 15Q0 21 21 15V41Q0 47 -21 41Z", "fill": color, "opacity": ".3" }), _jsx("path", { "d": "M-21 16Q0 21 21 16M-21 39Q0 45 21 39", "fill": "none", "stroke": color, "strokeWidth": "1.65" }), _jsx("path", { "d": "M-16 20V37", "stroke": "white", "strokeWidth": "3", "opacity": ".78" }), _jsx("path", { "d": "M16 20V37", "stroke": "var(--lab-print)", "strokeWidth": "5", "opacity": ".16" }), _jsx("text", { "className": "dt2-lab-bare", "y": "36", "fontWeight": "650", "textAnchor": "middle", children: name })] });
+}
+export function Pulley({ p, t, zh, compact }: SceneProps) {
+    const { m1, m2, weight1, weight2, tension, x, length1, length2, a } = pulleyAt(p, t);
+    const ox = compact ? 200 : 152, oy = compact ? 48 : 66;
+    const unit = compact ? 40 : 58, radius = compact ? 31 : 40, zero = oy + 1.75 * unit;
+    const y1 = oy + length1 * unit, y2 = oy + length2 * unit;
+    const centre = compact ? 295 : 158, k = (compact ? 47 : 79) / max(weight1, weight2);
+    const sides = [
+        { name: 'A', sub: '₁', mass: m1, weight: weight1, dx: -1, y: y1, color: blue },
+        { name: 'B', sub: '₂', mass: m2, weight: weight2, dx: 1, y: y2, color: teal },
+    ];
+    return _jsxs("g", { children: [_jsx("g", { ...spot('mv-drum', zh ? '定滑轮' : 'Fixed pulley'), "transform": `translate(${ox} ${oy})`, children: _jsx(Drum, { "turn": -x * unit / radius * 180 / PI, "size": radius / 38 }) }), _jsx("path", { ...spot('mv-rope', `${zh ? '绳的张力' : 'Rope tension'} T = ${num(tension)} N`, 'line'), "d": `M${ox - radius} ${y1}V${oy}a${radius} ${radius} 0 0 1 ${2 * radius} 0V${y2}`, "stroke": ink, "strokeWidth": "2.9", "fill": "none" }), _jsx("path", { "d": `M${ox - 120} ${zero + 26}h240`, "stroke": muted, "strokeDasharray": "4 6" }), _jsx("path", { "d": compact ? 'M23 212H377' : 'M303 25V295', "stroke": line, "strokeDasharray": "5 6" }), !compact && _jsxs("text", { "x": "472", "y": "30", "textAnchor": "middle", children: [zh ? '两物受力' : 'Forces on A and B', "(N)"] }), sides.map(({ name, sub, mass, weight, dx, y, color }) => {
+                const cx = ox + radius * dx, guide = ox + (radius + 38) * dx;
+                const fx = compact ? 200 + dx * 94 : 472 + dx * 78;
+                const up = centre - tension * k, down = centre + weight * k;
+                const info = `${name} · m${sub} = ${mass} kg, Δy↓ = ${num(-dx * x)} m`;
+                return _jsxs("g", { "key": name, children: [_jsx("g", { ...spot(`mv-${name}`, info), "transform": `translate(${cx} ${y})`, children: _jsx(Weight, { ...{ name, color } }) }), _jsx(Vector, { "id": `mv-travel-${name}`, "name": info, "x1": guide, "y1": zero + 26, "x2": guide, "y2": y + 26, "color": color, "width": 3.2 }), _jsxs("text", { "x": compact ? ox + dx * 121 : ox + dx * 73, "y": compact ? 92 : 302, "textAnchor": "middle", "style": { fill: color }, children: [name, x === 0 ? '' : y > zero ? '↓' : '↑', _jsxs("tspan", { "data-detail": "", children: [num(Math.abs(x)), "m"] })] }), _jsx(Vector, { "id": `mv-tension-${name}`, "name": `${name} · T = ${num(tension)} N`, "x1": fx, "y1": centre, "x2": fx, "y2": up, "color": teal, "width": 3.5 }), _jsx(Vector, { "id": `mv-weight-${name}`, "name": `m${sub}g = ${num(weight)} N`, "x1": fx, "y1": centre, "x2": fx, "y2": down, "color": warm, "width": 3.5 }), _jsx("circle", { "cx": fx, "cy": centre, "r": "3.5", "fill": ink }), _jsxs("text", { ...spot(`mv-tension-tag-${name}`, `${name} · T = ${num(tension)} N`), "x": fx, "y": up - 10, "textAnchor": "middle", "style": { fill: teal }, children: ["T", _jsxs("tspan", { "data-detail": "", children: ["= ", num(tension), compact ? ' N' : ''] })] }), _jsxs("text", { ...spot(`mv-weight-tag-${name}`, `m${sub}g = ${num(weight)} N`), "x": fx, "y": down + 21, "textAnchor": "middle", "style": { fill: warm }, children: ["m", sub, "g", _jsxs("tspan", { "data-detail": "", children: ["= ", num(weight), compact ? ' N' : ''] })] }), _jsxs("text", { "data-detail": "", "x": fx, "y": compact ? 390 : 302, "textAnchor": "middle", "style": { fill: color }, children: [name, "\u00B7 m", sub, "= ", mass, "kg"] }), a !== 0 && _jsx(Drag, { "cx": cx, "cy": y + 26, "r": 26, "control": "time", "value": (_, yy) => sqrt(max(0, -2 * dx * (yy - zero - 26) / (unit * a))) })] });
+            })] });
+}
+
+/* eslint-enable @typescript-eslint/no-unused-vars -- End of generated scene lint override. */
