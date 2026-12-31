@@ -34,7 +34,7 @@ export function galaxy(p:Params,i:number){
 }
 export const rowAt=(t:number)=>Math.round(42*t/8)
 const galaxies=():[string,string][]=>[...'ABCDE'].map(v=>[v,v])
-  // eslint-disable-next-line no-loss-of-precision -- reference physical constant literal kept verbatim
+  // eslint-disable-next-line no-loss-of-precision -- 参考物理模型常数原值保留，舍入字面量会改变参考计算结果
 const ageMs=3.0856775814913673e19/(365.25*86400*1e9)
 // 以收到光时为 a=1。把不同共动坐标当作原点，星系间距和波长仍按同一比率伸长。
 export function universe(p:Params,t:number){

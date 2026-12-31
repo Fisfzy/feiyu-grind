@@ -1,4 +1,3 @@
-/* eslint-disable vitest/expect-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import {expect,it} from 'vitest'
 
 import {chain,conditioning,distribution,sampleMean} from '../../../../src/core/model/lecture/labs/chance.js'

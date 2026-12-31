@@ -1,4 +1,3 @@
-/* eslint-disable vitest/no-conditional-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 /** 指定普通板书的离线回放。选取这些动作不需要任何模型调用。 */
 import { describe, expect, it } from 'vitest'
 

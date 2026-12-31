@@ -1,4 +1,3 @@
-/* eslint-disable vitest/valid-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 /** 讲法的检查：新词先用后说、不报幕、不哄人、不让人一直光听着。示范和真的示范课都得过自己的关。 */
 import { describe, expect, it } from 'vitest'
 

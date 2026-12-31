@@ -17,8 +17,7 @@ const NOT_ROW = '为动走驶星程进人业政使文径其得不'
 const HEAVY = '体比权加轻超失称自净毛严沉载起承稳着注看尊慎贵保荷笨繁吃配总很'
 
 /** 算式里单独一个 2 念「二」，有的声音念成「两」。「2 个」「2 米」本来就念两，不动。 */
-  // eslint-disable-next-line no-useless-escape -- verbatim reference regex escape kept for exact pattern fidelity
-const TWO = /(?<![\d.:/\-第])2(?![\d.:/\-])(?=\s*(?:分之|次方|的|加|减|乘|除以|等于|不等于|约等于|大于|小于|比(?!如|较|赛)|派|正弦|余弦|正切|余切|根号|[a-zA-Z](?![a-zA-Z])\s*(?:[加减乘等]|的|[，。]|$)|[，。；、？！,;)]|$))/g
+const TWO = /(?<![\d.:/\-第])2(?![\d.:/-])(?=\s*(?:分之|次方|的|加|减|乘|除以|等于|不等于|约等于|大于|小于|比(?!如|较|赛)|派|正弦|余弦|正切|余切|根号|[a-zA-Z](?![a-zA-Z])\s*(?:[加减乘等]|的|[，。]|$)|[，。；、？！,;)]|$))/g
 
 const READINGS: readonly (readonly [RegExp, string])[] = [
   [TWO, '二'],

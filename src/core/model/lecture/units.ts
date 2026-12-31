@@ -9,9 +9,8 @@ const BASES: readonly (readonly [string, string, string])[] = [
   ['W', '瓦', 'mkMG'], ['V', '伏', 'mkμ'], ['A', '安', 'mμn'], ['Ω', '欧', 'mkM'], ['N', '牛', 'mkM'], ['J', '焦', 'mkM'], ['Pa', '帕', 'hkMG'], ['eV', '电子伏', 'mkMG'],
   ['F', '法', 'mμnp'], ['H', '亨', 'mμ'], ['T', '特', 'mμ'], ['C', '库', 'mμn'], ['K', '开尔文', 'm'], ['cal', '卡', 'k'], ['M', '摩尔每升', 'mμn'], ['Da', '道尔顿', 'k'],
 ]
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment -- kept verbatim reference numerical code
 const NAMES: Readonly<Record<string, string>> = {
-  ...Object.fromEntries(BASES.flatMap(([unit, name, prefixes]) => [[unit, name], ...Array.from(prefixes, (one) => [`${one}${unit}`, `${PREFIXES[one]}${name}`])])),
+  ...Object.fromEntries(BASES.flatMap(([unit, name, prefixes]): [string, string][] => [[unit, name], ...Array.from(prefixes, (one): [string, string] => [`${one}${unit}`, `${PREFIXES[one]}${name}`])])),
   Hz: '赫兹', min: '分钟', h: '小时', d: '天', t: '吨', r: '转', rpm: '转每分钟', bpm: '次每分钟', rad: '弧度', dB: '分贝', atm: '大气压', mmHg: '毫米汞柱', Wb: '韦伯', lm: '流明', lx: '勒克斯', Å: '埃',
   Wh: '瓦时', kWh: '千瓦时', Ah: '安时', mAh: '毫安时', '°C': '摄氏度', '°F': '华氏度', '°': '度',
 }

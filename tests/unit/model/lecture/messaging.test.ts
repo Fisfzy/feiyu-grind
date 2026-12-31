@@ -1,4 +1,3 @@
-/* eslint-disable vitest/expect-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import {createCipheriv,createHash,generateKeyPairSync,sign,verify} from 'node:crypto'
 
 import {expect,it} from 'vitest'
