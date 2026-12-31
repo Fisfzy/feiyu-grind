@@ -1,4 +1,12 @@
-import { GrindPlugin } from './app/GrindPlugin';
+import type * as GrindPluginModule from './app/GrindPlugin';
+import { MCP_BRIDGE_FLAG, runMCPStdioBridgeFromEnv } from './mcp/MCPStdioBridge';
 
-export { GrindPlugin };
-export default GrindPlugin;
+if (process.argv.includes(MCP_BRIDGE_FLAG)) {
+  void runMCPStdioBridgeFromEnv().then(
+    (code) => process.exit(code),
+    () => process.exit(1),
+  );
+} else {
+  const { GrindPlugin } = require('./app/GrindPlugin') as typeof GrindPluginModule;
+  module.exports = { GrindPlugin, default: GrindPlugin };
+}
