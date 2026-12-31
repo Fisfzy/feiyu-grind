@@ -3,6 +3,7 @@ import { Plugin as MockPlugin } from '@test/obsidian/mock';
 import { describe, expect, it, vi } from 'vitest';
 
 import { GrindPlugin } from '@/app/GrindPlugin';
+import { GRIND_VIEW_TYPE } from '@/views/shell/routes';
 
 function settingTabsOf(plugin: GrindPlugin) {
   return (plugin as unknown as MockPlugin).settingTabs;
@@ -16,6 +17,10 @@ describe('GrindPlugin load / settings / unload lifecycle', () => {
 
     const tabs = settingTabsOf(plugin);
     expect(tabs).toHaveLength(1);
+    const mock = plugin as unknown as MockPlugin;
+    expect(mock.registeredViews.has(GRIND_VIEW_TYPE)).toBe(true);
+    expect(mock.ribbonIcons).toHaveLength(1);
+    expect(mock.commands.map((command) => command.id)).toEqual(['open-home', 'continue-study', 'open-review']);
     const tab = tabs[0]!;
     expect(tab.getSettingDefinitions().length).toBeGreaterThanOrEqual(8);
 

@@ -25,10 +25,7 @@ describe('registerGrindShell composition-root integration', () => {
     const app = createMockApp();
     const plugin = new GrindPlugin(app, createPluginManifest());
     await loadPlugin(plugin);
-    const handle = registerGrindShell(plugin, {
-      controller: plugin.controller,
-      events: plugin.events,
-    });
+    const handle = plugin.shell!;
 
     const mp = mockSide(plugin);
     expect(handle.viewType).toBe(GRIND_VIEW_TYPE);
@@ -69,10 +66,7 @@ describe('registerGrindShell composition-root integration', () => {
     const app = createMockApp();
     const plugin = new GrindPlugin(app, createPluginManifest());
     await loadPlugin(plugin);
-    const handle = registerGrindShell(plugin, {
-      controller: plugin.controller,
-      events: plugin.events,
-    });
+    const handle = plugin.shell!;
 
     const existingLeaf = new MockWorkspaceLeaf();
     const view = new GrindView(existingLeaf as unknown as WorkspaceLeaf, {

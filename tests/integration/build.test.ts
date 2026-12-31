@@ -26,9 +26,11 @@ describe('production build contract', () => {
       const assert = require('node:assert/strict');
       class FakePlugin {}
       class FakeSettingTab {}
+      class FakeComponent {}
+      class FakeItemView {}
       const originalLoad = Module._load;
       Module._load = function (id, ...rest) {
-        if (id === 'obsidian') return { Plugin: FakePlugin, PluginSettingTab: FakeSettingTab };
+        if (id === 'obsidian') return { Plugin: FakePlugin, PluginSettingTab: FakeSettingTab, Component: FakeComponent, ItemView: FakeItemView };
         if (id === 'electron') return {};
         return originalLoad.call(this, id, ...rest);
       };

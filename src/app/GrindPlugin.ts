@@ -5,6 +5,8 @@ import { GrindError } from '../contracts/errors';
 import { createLogger, MemoryLogSink } from '../contracts/logger';
 import { normalizeVaultRoot } from '../contracts/paths';
 import { DEFAULT_GRIND_SETTINGS, GrindSettingsSchema, normalizeGrindSettings } from '../contracts/settings';
+import type { GrindShellRegistration } from '../views/shell/registerShell';
+import { registerGrindShell } from '../views/shell/registerShell';
 import { DefaultGrindController } from './GrindController';
 import { GrindEventBus } from './GrindEvents';
 import { GrindSettingTab } from './GrindSettingTab';
@@ -21,9 +23,15 @@ export class GrindPlugin extends Plugin {
 
   private servicePorts: Partial<GrindServicePorts> = {};
   override settings: GrindSettings = cloneDefaults();
+  shell?: GrindShellRegistration;
 
   override async onload(): Promise<void> {
     await this.loadSettings();
+    this.shell = registerGrindShell(this, {
+      controller: this.controller,
+      events: this.events,
+      locale: this.settings.locale,
+    });
     this.addSettingTab(new GrindSettingTab(this.app, this));
     this.register(() => {
       this.controller.dispose();
