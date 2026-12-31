@@ -1,5 +1,5 @@
 import type { App, PluginManifest } from 'obsidian';
-import { Plugin } from 'obsidian';
+import { Notice, Plugin, TFile } from 'obsidian';
 
 import type { GrindServicePorts, GrindSettings, PartialGrindDomainMap } from '../contracts';
 import { GrindError } from '../contracts/errors';
@@ -113,6 +113,46 @@ export class GrindPlugin extends Plugin {
         this.runtime?.openShareModal();
       },
     });
+    this.addCommand({
+      id: 'learn-from-selection',
+      name: this.settings.locale === 'zh' ? '用选中的内容开始学习' : 'Start learning from selection',
+      editorCallback: (editor, view) => {
+        const text = editor.getSelection().trim();
+        if (!text) {
+          new Notice(this.settings.locale === 'zh' ? '请先在编辑器中选中要学的文字' : 'Select some text in an editor first');
+          return;
+        }
+        void this.startCourseFromSelection(text, view.file?.path ?? undefined)
+          .then((route) => openGrindRoute(this.app, route))
+          .catch((error: unknown) => {
+            this.logger.warn('Selection course creation failed', {
+              error: error instanceof Error ? error.message : String(error),
+            });
+            new Notice(error instanceof Error ? error.message : String(error));
+          });
+      },
+    });
+    this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
+      if (!(file instanceof TFile) || file.extension !== 'md') return;
+      menu.addItem((item) => {
+        item
+          .setTitle(this.settings.locale === 'zh' ? '用这份笔记开始学习' : 'Start learning from this note')
+          .setIcon('graduation-cap')
+          .onClick(() => {
+            void this.controller.createCourse({
+              goal: file.basename || file.name,
+              kind: this.settings.defaultCourseKind,
+              source: { type: 'vault-note', path: file.path },
+              locale: this.settings.locale,
+            }).then((result) => openGrindRoute(this.app, { kind: 'course', courseId: result.courseId }))
+              .catch((error: unknown) => {
+                this.logger.warn('File menu course creation failed', {
+                  error: error instanceof Error ? error.message : String(error),
+                });
+              });
+          });
+      });
+    }));
     this.addSettingTab(new GrindSettingTab(this.app, this));
     this.register(() => {
       this.controller.dispose();
@@ -187,6 +227,19 @@ export class GrindPlugin extends Plugin {
       goal: file.basename || file.name,
       kind: this.settings.defaultCourseKind,
       source: { type: 'vault-note', path: file.path },
+      locale: this.settings.locale,
+    });
+    return { kind: 'course', courseId: result.courseId };
+  }
+
+  async startCourseFromSelection(text: string, sourcePath?: string): Promise<ShellRoute> {
+    const clean = text.trim();
+    if (!clean) throw new GrindError('validation', '选中内容为空，无法创建课程');
+    const fallbackPath = sourcePath ?? this.app.workspace.getActiveFile()?.path;
+    const result = await this.controller.createCourse({
+      goal: clean.slice(0, 80),
+      kind: this.settings.defaultCourseKind,
+      source: fallbackPath ? { type: 'selection', path: fallbackPath, text: clean } : { type: 'text', text: clean },
       locale: this.settings.locale,
     });
     return { kind: 'course', courseId: result.courseId };

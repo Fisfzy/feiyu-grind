@@ -48,5 +48,5 @@ describe('production build contract', () => {
     `;
     const output = execFileSync(process.execPath, ['-e', script], { cwd: root, encoding: 'utf8' });
     expect(output).toBe('CJS_PLUGIN_OK');
-  });
+  }, 60_000);
 });

@@ -31,12 +31,13 @@ describe('registerGrindShell composition-root integration', () => {
     expect(handle.viewType).toBe(GRIND_VIEW_TYPE);
     expect(mp.registeredViews.get(GRIND_VIEW_TYPE)).toBeTypeOf('function');
     expect(mp.ribbonIcons).toHaveLength(1);
-    expect(mp.commands).toHaveLength(6);
+    expect(mp.commands).toHaveLength(7);
+    expect(mp.commands.map((command) => command.id)).toContain('learn-from-selection');
     expect(mp.commands.map((command) => command.id)).toContain('learn-from-current-note');
     expect(mp.commands.map((command) => command.id)).toContain('open-share-modal');
     expect(mp.commands.map((command) => command.id)).toContain('migrate-dsh-history');
     for (const command of mp.commands) {
-      expect(Object.keys(command).every((key) => ['id', 'name', 'callback'].includes(key))).toBe(true);
+      expect(Object.keys(command).every((key) => ['id', 'name', 'callback', 'editorCallback'].includes(key))).toBe(true);
       expect('hotkeys' in command).toBe(false);
     }
 

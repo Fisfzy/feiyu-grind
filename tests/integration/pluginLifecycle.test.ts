@@ -27,6 +27,7 @@ describe('GrindPlugin load / settings / unload lifecycle', () => {
       'learn-from-current-note',
       'open-share-modal',
       'migrate-dsh-history',
+      'learn-from-selection',
     ]);
     const tab = tabs[0]!;
     expect(tab.getSettingDefinitions().length).toBeGreaterThanOrEqual(8);
@@ -155,3 +156,27 @@ describe('GrindPlugin load / settings / unload lifecycle', () => {
 function runCourseId() {
   return 'cycle-course-id' as unknown as import('@/contracts/ids').CourseId;
 }
+
+describe('GrindPlugin selection course entry', () => {
+  it('passes selected text as inline selection source and rejects empty selection', async () => {
+    const app = createMockApp();
+    const plugin = new GrindPlugin(app, createPluginManifest());
+    await loadPlugin(plugin);
+    try {
+      const calls: unknown[] = [];
+      const createCourse = vi.fn(async (input: unknown) => {
+        calls.push(input);
+        return { revision: 1, courseId: '11111111-1111-4111-8111-111111111111' as never };
+      });
+      plugin.setServicePorts({ createCourse });
+      const route = await plugin.startCourseFromSelection('欧姆定律：I = U / R', '笔记/物理.md');
+      expect(route.kind).toBe('course');
+      expect(createCourse).toHaveBeenCalledTimes(1);
+      const input = calls[0] as { source?: { type: string; path?: string; text?: string } };
+      expect(input.source).toEqual({ type: 'selection', path: '笔记/物理.md', text: '欧姆定律：I = U / R' });
+      await expect(plugin.startCourseFromSelection('   ', '笔记/物理.md')).rejects.toThrow();
+    } finally {
+      await unloadPlugin(plugin);
+    }
+  });
+});
