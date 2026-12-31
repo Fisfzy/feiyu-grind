@@ -1,4 +1,3 @@
-/* eslint-disable vitest/no-conditional-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import {expect,it} from 'vitest'
 
 import {diffraction,intensity,latticeMode} from '../../../../src/core/model/lecture/labs/lattice.js'

@@ -1,4 +1,4 @@
-/* eslint-disable vitest/no-conditional-expect, vitest/valid-title -- migrated reference pure tests keep their original loop/helper/message assertions */
+/* eslint-disable vitest/valid-title -- migrated reference pure tests keep their original loop/helper/message assertions */
 /** U05、U06 · 03-R14 原 5 组 × 点、表 × 真值、小错、大错，经动作入口复验。 */
 import { describe, expect, it } from 'vitest'
 

@@ -1,4 +1,3 @@
-/* eslint-disable vitest/expect-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import { describe, expect, it } from 'vitest'
 
 import { checkBlueprint, fallbackBlueprint } from '../../../src/core/model/blueprint.js'

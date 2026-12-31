@@ -1,4 +1,3 @@
-/* eslint-disable vitest/expect-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import {expect,it} from 'vitest'
 
 import {alphaZ,beta,fieldOscillator,mu,mz,runningAt,scaleRun,vertices} from '../../../../src/core/model/lecture/labs/particles.js'

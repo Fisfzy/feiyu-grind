@@ -1,4 +1,3 @@
-/* eslint-disable vitest/valid-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 /** skills/ 是给人看的讲法，导师真正看的是两份 protocol.ts。两边说的课型要一样，免得改了一边，另一边不知道。 */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'

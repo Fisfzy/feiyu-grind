@@ -1,4 +1,3 @@
-/* eslint-disable vitest/no-conditional-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 /** 表和图对账：同一样东西，表上算的和图上读的要一样；拿不准的都放过。 */
 import { describe, expect, it } from 'vitest'
 

@@ -1,4 +1,3 @@
-/* eslint-disable vitest/expect-expect, vitest/no-conditional-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import {expect,it} from 'vitest'
 
 import {choose,clockCalc,continuation,mod,unionCount} from '../../../../src/core/model/lecture/labs/discrete.js'

@@ -1,4 +1,3 @@
-/* eslint-disable vitest/no-conditional-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import {expect,it} from 'vitest'
 
 import {envelope,hom,splitter} from '../../../../src/core/model/lecture/labs/lightlab-hom.js'

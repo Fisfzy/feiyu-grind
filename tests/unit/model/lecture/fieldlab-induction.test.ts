@@ -1,4 +1,3 @@
-/* eslint-disable vitest/no-conditional-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import {describe,expect,it} from 'vitest'
 
 import {lenzbrake,rodAt,rodTime,startX} from '../../../../src/core/model/lecture/labs/fieldlab-brake.js'

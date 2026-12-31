@@ -1,4 +1,3 @@
-/* eslint-disable vitest/no-conditional-expect, vitest/valid-expect -- migrated reference pure tests keep their original loop/helper/message assertions */
 import { renderToString } from 'katex'
 import { describe, expect,it } from 'vitest'
 
