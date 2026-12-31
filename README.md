@@ -15,6 +15,7 @@ DSH-Grind 的 Obsidian 桌面版迁移项目。
 
 ## 文档
 
+- [迁移基线与功能矩阵](docs/baseline-matrix.md)：99 项公开功能、352 个测试文件、4392 项基线测试及 426 个实验的逐项映射
 - [Obsidian 原生迁移与 ACP/MCP 实施规划](docs/migration-plan.md)
 - [v0.1 one-shot 实施规格](docs/one-shot-v0.1.md)：首版用户流程、目录结构、接口、数据格式、实施顺序和验收合同
 - [完整版 Swarm one-shot 执行规划](docs/swarm-full-version-plan.md)：多 Agent 任务 DAG、工作区所有权、集成门和完整版验收
