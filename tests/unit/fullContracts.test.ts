@@ -5,7 +5,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { DefaultGrindController } from '@/app/GrindController';
 import { GrindEventBus } from '@/app/GrindEvents';
 import { GrindPlugin } from '@/app/GrindPlugin';
-import type { CourseAdminDomainController, VoiceDomainController } from '@/contracts/controllerDomains';
+import type {
+  CourseAdminDomainController,
+  LectureDomainController,
+  LibraryDomainController,
+  ShareDomainController,
+  VoiceDomainController,
+} from '@/contracts/controllerDomains';
 import { GrindError } from '@/contracts/errors';
 import type { EventDisposer, GrindEventName } from '@/contracts/events';
 import { GrindEventPayloadSchemas } from '@/contracts/events';
@@ -241,7 +247,9 @@ describe('GrindController domain extensions and event payload schemas', () => {
     await loadPlugin(plugin);
 
     expect(() => plugin.controller.domain('voice')).toThrowError(GrindError);
-    expect(() => plugin.controller.domain('courseAdmin')).toThrowError(GrindError);
+    expect(() => plugin.controller.domain('course')).toThrowError(GrindError);
+    expect(() => plugin.controller.domain('library')).toThrowError(GrindError);
+    expect(() => plugin.controller.domain('share')).toThrowError(GrindError);
 
     const voiceDispose = vi.fn();
     const voice: VoiceDomainController & { dispose(): void } = {
@@ -257,12 +265,31 @@ describe('GrindController domain extensions and event payload schemas', () => {
       deleteCoursePermanently: vi.fn(async () => undefined),
       setStudyMode: vi.fn(async () => ({ revision: 5 })),
     };
-    plugin.setDomainControllers({ voice, courseAdmin });
+    const library: LibraryDomainController = {
+      chooseBooks: vi.fn(async () => ({ revision: 6 })),
+      setBookRange: vi.fn(async () => ({ revision: 7 })),
+      removeBook: vi.fn(async () => ({ revision: 8 })),
+    };
+    const share: ShareDomainController = {
+      exportOfflineHtml: vi.fn(async () => ({ path: 'out.html' })),
+      exportCoursePackage: vi.fn(async () => ({ path: 'pkg.zip' })),
+      importCoursePackage: vi.fn(async () => ({ courseId: asCourseId('imported') })),
+    };
+    const whiteboard: LectureDomainController = {
+      reteachLesson: vi.fn(async (cid) => ({ courseId: cid, revision: 9 })),
+      correctSegment: vi.fn(async (cid) => ({ courseId: cid, revision: 10 })),
+      setLectureDepth: vi.fn(async () => ({ revision: 11 })),
+      setLocale: vi.fn(async () => ({ revision: 12 })),
+    };
+    plugin.setDomainControllers({ voice, course: courseAdmin, library, share, whiteboard });
 
     const started = await plugin.controller.domain('voice').startRecording(asCourseId('c1'));
     expect(started.recordingId).toBe('rec-1');
-    expect(await plugin.controller.domain('courseAdmin').trashCourse(asCourseId('c1'))).toEqual({ revision: 3 });
-    expect(() => plugin.controller.domain('transfer')).toThrowError(GrindError);
+    expect(await plugin.controller.domain('course').trashCourse(asCourseId('c1'))).toEqual({ revision: 3 });
+    expect(await plugin.controller.domain('library').chooseBooks(asCourseId('c1'), { choice: 'use', books: [{ bookId: 'b1', from: 1 }] })).toEqual({ revision: 6 });
+    expect(await plugin.controller.domain('share').exportOfflineHtml(asCourseId('c1'))).toEqual({ path: 'out.html' });
+    expect((await plugin.controller.domain('whiteboard').setLectureDepth(asCourseId('c1'), 'kept')).revision).toBe(11);
+    expect(() => plugin.controller.domain('gauge')).toThrowError(GrindError);
 
     unloadPlugin(plugin);
     expect(voiceDispose).toHaveBeenCalledTimes(1);

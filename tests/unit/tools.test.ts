@@ -208,3 +208,53 @@ describe('executeTeachingTool and MCP result contracts', () => {
     expect(result.next.length).toBeGreaterThan(0);
   });
 });
+
+describe('book_read implicit content-block conversion without render or ok/next', () => {
+  it('converts { text, image: { data, mimeType } } to MCP text+image blocks automatically', async () => {
+    const bookTool: TeachingTool<{ from: number }, { text: string; image?: { data: string; mimeType: string } }> = {
+      name: 'book_read',
+      description: 'read pages without custom render',
+      inputSchema: z.object({ from: z.number().int().min(1) }),
+      async execute() {
+        return { text: '第 2 页内容', image: { data: 'QUJDRA==', mimeType: 'image/png' } };
+      },
+    };
+    const ctx = { courseId: asCourseId('c-book2'), runId: asRunId('r-book2'), signal: new AbortController().signal };
+    const result = await executeTeachingTool(bookTool, { from: 2 }, ctx);
+    expect(result.kind).toBe('content');
+    const mcp = toMcpCallToolResult(result);
+    expect(mcp.content).toEqual([
+      { type: 'text', text: '第 2 页内容' },
+      { type: 'image', data: 'QUJDRA==', mimeType: 'image/png' },
+    ]);
+    expect(JSON.stringify(mcp)).not.toContain('"next"');
+  });
+
+  it('parses data: URL image strings and never drops unknown image shapes silently', async () => {
+    const dataUrlTool: TeachingTool<{ from: number }, { text: string; image: string }> = {
+      name: 'book_read',
+      description: 'data url image',
+      inputSchema: z.object({ from: z.number() }),
+      async execute() {
+        return { text: '页文本', image: 'data:image/jpeg;base64,QUJDRA==' };
+      },
+    };
+    const ctx = { courseId: asCourseId('c'), runId: asRunId('r'), signal: new AbortController().signal };
+    const mcp = await executeToolToMcp(dataUrlTool, { from: 1 }, ctx);
+    expect(mcp.content).toEqual([
+      { type: 'text', text: '页文本' },
+      { type: 'image', data: 'QUJDRA==', mimeType: 'image/jpeg' },
+    ]);
+
+    const unusualImageTool: TeachingTool<{ from: number }, { text: string; image: { uri: string } }> = {
+      ...dataUrlTool,
+      inputSchema: z.object({ from: z.number() }),
+      async execute() {
+        return { text: '页文本', image: { uri: 'file:///tmp/p1.png' } };
+      },
+    } as unknown as TeachingTool<{ from: number }, { text: string; image: { uri: string } }>;
+    const fallback = await executeToolToMcp(unusualImageTool, { from: 1 }, ctx);
+    expect(fallback.content[0]).toBeDefined();
+    expect(JSON.stringify(fallback)).toContain('file:///tmp/p1.png');
+  });
+});

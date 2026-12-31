@@ -130,6 +130,8 @@ export async function executeTeachingTool<I, O>(
         ...(structured !== undefined ? { structuredContent: structured } : {}),
       };
     }
+    const implicit = implicitContentBlocks(output);
+    if (implicit) return { kind: 'content', content: implicit };
     const data: Record<string, unknown> =
       typeof output === 'object' && output !== null && !Array.isArray(output)
         ? { ...(output as Record<string, unknown>) }
@@ -180,6 +182,51 @@ export async function executeToolToMcp<I, O>(
   context: TeachingToolContext,
 ): Promise<McpToolCallResult> {
   return toMcpCallToolResult(await executeTeachingTool(tool, rawInput, context));
+}
+
+/**
+ * Automatic content-block conversion for book_read-style outputs `{ text, image? }`
+ * so callers do not need to wire render() just to avoid losing page images. Only
+ * pure `{ text, image? }` shapes qualify; objects with extra JSON fields stay JSON.
+ */
+export function implicitContentBlocks(output: unknown): ToolContentBlock[] | undefined {
+  if (typeof output !== 'object' || output === null || Array.isArray(output)) return undefined;
+  const record = output as Record<string, unknown>;
+  if (typeof record.text !== 'string') return undefined;
+  if (!('image' in record) && Object.keys(record).some((key) => key !== 'text')) return undefined;
+  const blocks: ToolContentBlock[] = [{ type: 'text', text: record.text }];
+  if (record.image !== undefined && record.image !== null) {
+    const image = toImageContentBlock(record.image);
+    if (!image) return undefined;
+    blocks.push(image);
+  }
+  return blocks;
+}
+
+function toImageContentBlock(value: unknown): ToolImageContent | undefined {
+  if (typeof value === 'string') {
+    const parsed = parseDataUrl(value);
+    return parsed ? { type: 'image', data: parsed.data, mimeType: parsed.mimeType } : undefined;
+  }
+  if (typeof value !== 'object' || value === null) return undefined;
+  const rec = value as Record<string, unknown>;
+  if (typeof rec.data === 'string' && typeof rec.mimeType === 'string') {
+    const parsed = parseDataUrl(rec.data);
+    return { type: 'image', data: parsed ? parsed.data : rec.data, mimeType: rec.mimeType };
+  }
+  if (typeof rec.dataBase64 === 'string' && typeof rec.mimeType === 'string') {
+    return { type: 'image', data: rec.dataBase64, mimeType: rec.mimeType };
+  }
+  if (typeof rec.base64 === 'string' && typeof rec.mimeType === 'string') {
+    return { type: 'image', data: rec.base64, mimeType: rec.mimeType };
+  }
+  return undefined;
+}
+
+function parseDataUrl(value: string): { mimeType: string; data: string } | undefined {
+  const match = /^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(value);
+  if (!match || match[1] === undefined || match[2] === undefined) return undefined;
+  return { mimeType: match[1], data: match[2].replace(/\s+/g, '') };
 }
 
 function hasForeignCourseId(value: unknown, bound: CourseId): boolean {

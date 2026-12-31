@@ -149,6 +149,8 @@ describe('FakeACPAgent and AgentAdapter / ACPSession contracts', () => {
 
     const capabilities = adapter.readCapabilities(init);
     expect(capabilities.protocolVersion).toBe(1);
+    expect(capabilities.load).toBe(false);
+    expect(capabilities.list).toBe(true);
     expect(selectInstructionDelivery(capabilities)).toBe('workspace-file');
     expect(selectInstructionDelivery({ ...capabilities, systemPromptAppend: true })).toBe('system-prompt-append');
     expect(selectInstructionDelivery({ ...capabilities, workspaceInstructions: false })).toBe('first-prompt');
