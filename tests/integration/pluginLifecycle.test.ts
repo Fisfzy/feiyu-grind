@@ -1,8 +1,13 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { createMockApp, createPluginManifest, loadPlugin, unloadPlugin } from '@test/obsidian/app';
 import { Plugin as MockPlugin } from '@test/obsidian/mock';
 import { describe, expect, it, vi } from 'vitest';
 
 import { GrindPlugin } from '@/app/GrindPlugin';
+import { asCourseId } from '@/contracts/ids';
 import { GRIND_VIEW_TYPE } from '@/views/shell/routes';
 
 function settingTabsOf(plugin: GrindPlugin) {
@@ -130,13 +135,41 @@ describe('GrindPlugin load / settings / unload lifecycle', () => {
     await expect(plugin.controller.ask(runCourseId(), 'after unload')).rejects.toMatchObject({ code: 'service_unavailable' });
   });
 
+  it('shares the active lesson and rebuilds on picture or storage changes', async () => {
+    const app = createMockApp();
+    const plugin = new GrindPlugin(app, createPluginManifest());
+    const externalStorageDir = await mkdtemp(join(tmpdir(), 'grind-wiring-'));
+    await loadPlugin(plugin);
+    try {
+      const courseId = asCourseId('share-context');
+      const route = { kind: 'whiteboard', courseId, lessonId: 'l3' };
+      Object.assign(app.workspace, { getActiveViewOfType: () => ({ navigator: { current: route } }) });
+      const first = plugin.runtime!;
+      await first.module.store.start({ sessionId: courseId, kind: 'long', topic: 'Linear algebra', locale: 'en' });
+      const share = vi.spyOn(first, 'openShareModal').mockReturnValue({} as ReturnType<typeof first.openShareModal>);
+      const command = (plugin as unknown as MockPlugin).commands.find(({ id }) => id === 'open-share-modal');
+      command?.callback?.();
+      expect(share).toHaveBeenCalledWith({ courseId, lessonId: 'l3', courseTitle: 'Linear algebra' });
+      await plugin.updateSettings({ picturesEnabled: !plugin.settings.picturesEnabled });
+      expect(plugin.runtime).not.toBe(first);
+      const second = plugin.runtime;
+      await plugin.updateSettings({ externalStorageDir });
+      expect(plugin.runtime).not.toBe(second);
+      expect(plugin.events.listenerCount('course:deleted')).toBe(1);
+    } finally {
+      unloadPlugin(plugin);
+      await rm(externalStorageDir, { recursive: true, force: true });
+    }
+  });
+
   it('supports repeated enable/disable cycles without leaking tabs, intervals or listeners', async () => {
     const app = createMockApp();
     for (let i = 0; i < 5; i += 1) {
       const plugin = new GrindPlugin(app, createPluginManifest());
       await loadPlugin(plugin);
       expect(settingTabsOf(plugin)).toHaveLength(1);
-      expect(plugin.events.listenerCount()).toBe(4);
+      expect(plugin.events.listenerCount('course:deleted')).toBe(1);
+      expect(plugin.events.listenerCount()).toBe(5);
       plugin.registerInterval(window.setInterval(() => undefined, 500));
       await plugin.updateSettings({ model: `cycle-model-${i}` });
       unloadPlugin(plugin);

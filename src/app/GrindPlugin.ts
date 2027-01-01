@@ -7,10 +7,11 @@ import { createLogger, MemoryLogSink } from '../contracts/logger';
 import { normalizeVaultRoot } from '../contracts/paths';
 import { DEFAULT_GRIND_SETTINGS, GrindSettingsSchema, normalizeGrindSettings } from '../contracts/settings';
 import type { PermissionConfirmHandler } from '../core/tools/base/permissions';
+import { GrindView } from '../views/shell/GrindView';
 import type { GrindShellRegistration } from '../views/shell/registerShell';
 import { openGrindRoute, registerGrindShell } from '../views/shell/registerShell';
 import type { ShellRoute } from '../views/shell/routes';
-import { GRIND_VIEW_ICON } from '../views/shell/routes';
+import { GRIND_VIEW_ICON, GRIND_VIEW_TYPE } from '../views/shell/routes';
 import type { RouteRenderer, ShellDataSource } from '../views/shell/types';
 import { DefaultGrindController } from './GrindController';
 import { GrindEventBus } from './GrindEvents';
@@ -105,7 +106,15 @@ export class GrindPlugin extends Plugin {
       id: 'open-share-modal',
       name: this.settings.locale === 'zh' ? '打开课程分享与导出' : 'Open course share and export',
       callback: () => {
-        this.runtime?.openShareModal();
+        const runtime = this.runtime;
+        if (!runtime) return;
+        const route = this.app.workspace.getActiveViewOfType?.(GrindView)?.navigator.current;
+        if (route?.kind === 'course' || route?.kind === 'whiteboard') {
+          const { courseId, lessonId } = route;
+          const courseTitle = runtime.module.store.getCachedStudy(courseId)?.title ??
+            runtime.module.store.getCachedCourse(courseId)?.topic;
+          runtime.openShareModal({ courseId, ...(lessonId && { lessonId }), ...(courseTitle && { courseTitle }) });
+        } else runtime.openShareModal();
       },
     });
     this.addCommand({
@@ -173,8 +182,9 @@ export class GrindPlugin extends Plugin {
   }
 
   override async onExternalSettingsChange(): Promise<void> {
+    const previous = this.settings;
     await this.loadSettings();
-    this.events.emit('settings:changed', { settings: this.settings });
+    await this.applySettingsChange(previous);
   }
 
   async loadSettings(): Promise<void> {
@@ -187,7 +197,7 @@ export class GrindPlugin extends Plugin {
   }
 
   async updateSettings(patch: Partial<GrindSettings>): Promise<void> {
-    const previousVaultRoot = this.settings.vaultRoot;
+    const previous = this.settings;
     const candidate: Record<string, unknown> = { ...this.settings, ...patch };
     if (typeof candidate.vaultRoot === 'string') candidate.vaultRoot = normalizeVaultRoot(candidate.vaultRoot);
     const parsed = GrindSettingsSchema.safeParse(candidate);
@@ -196,10 +206,16 @@ export class GrindPlugin extends Plugin {
     }
     this.settings = parsed.data;
     await this.saveSettings();
-    this.events.emit('settings:changed', { settings: this.settings });
-    if (patch.vaultRoot !== undefined && this.settings.vaultRoot !== previousVaultRoot) {
+    await this.applySettingsChange(previous);
+  }
+
+  private async applySettingsChange(previous: GrindSettings): Promise<void> {
+    if (previous.vaultRoot !== this.settings.vaultRoot ||
+        previous.picturesEnabled !== this.settings.picturesEnabled ||
+        previous.externalStorageDir !== this.settings.externalStorageDir) {
       await this.rebuildRuntime();
     }
+    this.events.emit('settings:changed', { settings: this.settings });
   }
 
   /** Composition root entry point for attaching service implementations. Manual ports win over runtime ports. */
@@ -267,6 +283,14 @@ export class GrindPlugin extends Plugin {
     await next.ready;
     this.runtime = next;
     this.applyRuntimeServices(next);
+    // Existing route components retain the shelf and voice suite from their mount.
+    const routes = this.delegatingShellRoutes();
+    for (const { view } of this.app.workspace.getLeavesOfType(GRIND_VIEW_TYPE)) {
+      if (view instanceof GrindView) {
+        const kind = view.navigator.current.kind;
+        view.setRouteRenderer(kind, routes[kind]);
+      }
+    }
   }
 
   private resolveMainJsPath(): string | undefined {

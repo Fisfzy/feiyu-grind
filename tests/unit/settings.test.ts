@@ -1,7 +1,8 @@
 import { createMockApp, createPluginManifest } from '@test/obsidian/app';
-import type { Modal } from 'obsidian';
+import type { Modal, Setting, SettingGroup } from 'obsidian';
 import { describe, expect, it, vi } from 'vitest';
 
+import { buildProviderSecretEnv } from '@/acp/providers';
 import { GrindPlugin } from '@/app/GrindPlugin';
 import { GrindSettingTab } from '@/app/GrindSettingTab';
 import { HomeModelModal, HomeVoiceModal, SampleLessonModal } from '@/app/HomeModals';
@@ -97,7 +98,9 @@ describe('Grind settings and native modal frames', () => {
     expect(root.textContent).toContain('Custom ACP command');
     expect(root.textContent).toContain('Interface language');
     expect(root.textContent).not.toContain('自定义 ACP 命令');
-    expect(tab.settingItems.filter((item) => 'render' in item)).toHaveLength(3);
+    expect(root.textContent).toContain('Test Connection');
+    expect(root.textContent).toContain('Open Library Shelf');
+    expect(tab.settingItems.filter((item) => 'render' in item && item.name.toString().endsWith('_API_KEY'))).toHaveLength(3);
     expect(tab.settingItems).toContainEqual(expect.objectContaining({
       control: expect.objectContaining({ key: 'externalStorageDir', placeholder: '~/Library/Application Support/feiyu-grind' }),
     }));
@@ -107,6 +110,53 @@ describe('Grind settings and native modal frames', () => {
     await tab.setControlValue('locale', 'zh');
     expect(root.textContent).toContain('界面语言');
     tab.hide();
+  });
+
+  it('writes password fields only to SecretStorage and never exposes the saved value', () => {
+    const app = createMockApp();
+    const plugin = new GrindPlugin(app, createPluginManifest());
+    const tab = new GrindSettingTab(app, plugin);
+    const persist = vi.spyOn(plugin, 'saveData');
+    for (const [backend, key] of [['dsh', 'DEEPSEEK_API_KEY'], ['claude', 'ANTHROPIC_API_KEY'], ['codex', 'OPENAI_API_KEY']] as const) {
+      const row = tab.getSettingDefinitions().find((item) => 'name' in item && item.name === key);
+      if (!row || !('render' in row) || !row.render) throw new Error('Missing password setting');
+      const controlEl = document.createElement('div');
+      const actions: (() => void)[] = [];
+      row.render({
+        controlEl,
+        addButton: (configure: (button: unknown) => void) => configure({
+          setButtonText: () => ({ onClick: (action: () => void) => actions.push(action) }),
+        }),
+      } as unknown as Setting, {} as SettingGroup);
+      const field = controlEl.querySelector<HTMLInputElement>('input[type=password]')!;
+      field.value = 'demo-key-123';
+      actions[0]!();
+      expect(field.value).toBe('');
+      expect(buildProviderSecretEnv(backend, app.secretStorage)[key]).toBe('demo-key-123');
+      expect(tab.getControlValue(key)).toBeUndefined();
+      expect(plugin.settings).not.toHaveProperty(key);
+      actions[1]!();
+      expect(buildProviderSecretEnv(backend, app.secretStorage)).toEqual({});
+    }
+    expect(persist).not.toHaveBeenCalled();
+  });
+
+  it('clears the default model on backend changes and preserves a manual edit', () => {
+    const app = createMockApp();
+    const modal = new HomeModelModal({ app, getSettings: () => ({ ...DEFAULT_GRIND_SETTINGS, model: 'initial' }) });
+    attachNativeFrame(modal);
+    modal.open();
+    const model = modal.contentEl.querySelector<HTMLInputElement>('[data-field="model"]')!;
+    const backend = modal.contentEl.querySelector<HTMLSelectElement>('[data-field="backend"]')!;
+    backend.value = 'codex';
+    backend.dispatchEvent(new Event('change'));
+    expect(model.value).toBe('');
+    model.value = 'selected';
+    model.dispatchEvent(new Event('input'));
+    backend.value = 'claude';
+    backend.dispatchEvent(new Event('change'));
+    expect(model.value).toBe('selected');
+    modal.close();
   });
 
   it('uses the current settings language for permission decisions and preserves the supplied tool name', async () => {
@@ -160,7 +210,7 @@ describe('Grind settings and native modal frames', () => {
     await vi.waitFor(() => expect(frame.isConnected).toBe(false));
   });
 
-  it('scopes the fallback and all four sample steps on the native frame', () => {
+  it('mounts an offline interactive sample on the native frame and releases it on close', async () => {
     const app = createMockApp();
     const voice = new HomeVoiceModal({ app, locale: 'en' });
     const frame = attachNativeFrame(voice);
@@ -178,12 +228,13 @@ describe('Grind settings and native modal frames', () => {
     const sampleFrame = attachNativeFrame(sample);
     sample.open();
     expect(sampleFrame.matches('.dsh-grind-root.dsh-grind-modal.dsh-grind-sample-modal')).toBe(true);
-    for (let step = 1; step <= 4; step += 1) {
-      expect(sample.contentEl.querySelector('.dsh-grind-root')).toBeNull();
-      expect(sample.contentEl.querySelector('.dt2-sample-title')?.textContent).toContain(`${step} / 4`);
-      expect(sample.contentEl.querySelector('.dt2-peek-say')?.textContent).toBeTruthy();
-      sample.contentEl.querySelector<HTMLButtonElement>('.dt2-btn-accent')!.click();
-    }
+    await sample.whenReady();
+    const circle = sample.contentEl.querySelector<HTMLButtonElement>('[data-dt2-wb-act="circle"]');
+    expect(circle).toBeTruthy();
+    circle?.click();
+    expect(sample.contentEl.querySelector('[data-circle-mode="true"]')).toBeTruthy();
+    sample.close();
+    expect(sample.contentEl.childElementCount).toBe(0);
     expect(sampleFrame.isConnected).toBe(false);
   });
 });

@@ -1,12 +1,17 @@
 import type { App } from 'obsidian';
 import { Modal } from 'obsidian';
 
+import { asCourseId } from '../contracts/ids';
 import type { AgentBackendKind, GrindLocale, GrindSettings, ReasoningEffort } from '../contracts/settings';
 import { AGENT_BACKEND_KINDS } from '../contracts/settings';
+import { InMemoryLecturePersistence, LectureClassroom, LectureService } from '../core/lecture';
 import type { VoiceSuite } from '../core/voice/suite';
+import { WhiteboardClassroomView } from '../views/board';
 import type { DesignKit } from '../views/design/contracts';
 import { createDiv, createEl, createSpan } from '../views/shared/dom';
+import { createI18n } from '../views/shared/i18n';
 import { VoiceSettingsComponent } from '../views/voice/VoiceSettingsComponent';
+import { createLocalVoice } from '../whiteboard/voice';
 
 const BACKEND_LABELS: Record<AgentBackendKind, Record<GrindLocale, string>> = {
   dsh: { zh: 'DSH (DeepSeek Harness)', en: 'DSH (DeepSeek Harness)' },
@@ -130,7 +135,12 @@ export class HomeModelModal extends Modal {
       }
     };
     const save = action(footer, zh ? '保存' : 'Save', () => { void persist(); }, true);
-    backend.addEventListener('change', validate);
+    let modelEdited = false;
+    model.addEventListener('input', () => { modelEdited = true; });
+    backend.addEventListener('change', () => {
+      if (!modelEdited) model.value = backend.value === settings.backend ? settings.model : '';
+      validate();
+    });
     validate();
   }
 
@@ -205,119 +215,122 @@ export class HomeVoiceModal extends Modal {
   }
 }
 
-interface SampleStep {
-  readonly title: string;
-  readonly board: readonly string[];
-  readonly say: string;
-}
-
-const SAMPLE_STEPS: Record<GrindLocale, readonly SampleStep[]> = {
-  zh: [
-    {
-      title: '1 / 4 · 为什么学完很快就忘？',
-      board: ['刚学完的前 24 小时，遗忘速度最快', '今天记住 100 个概念，如果不回顾，隔天就会掉一大截'],
-      say: '刚学完那一阵忘得最快，后面曲线才会慢慢平下来。',
-    },
-    {
-      title: '2 / 4 · 隔几天考自己一次',
-      board: ['主动回忆（Retrieval Practice）', '在第 1 天、第 3 天、第 7 天小测一次，遗忘曲线会明显变缓'],
-      say: '要是隔几天就考自己一次，这条线会掉得慢很多。',
-    },
-    {
-      title: '3 / 4 · 听讲 → 小测 → 补洞',
-      board: ['① 白板拆解概念与公式', '② 随堂盲答小测，分清“真会”和“眼熟”', '③ 没记住的自动进入「今天的回顾」'],
-      say: '光听还不够，听完考一考，才知道哪些是真会、哪些只是眼熟。',
-    },
-    {
-      title: '4 / 4 · 随时圈选提问、记笔记写回 Vault',
-      board: ['所有课程、白板笔记、小测与复习记录均保存在你的 Obsidian Vault', '现在就可以在主页输入一个你想弄懂的主题开始！'],
-      say: '准备好后，回到主页输入你想学的主题，或者直接拖进一份 PDF 或笔记开始吧。',
-    },
-  ],
-  en: [
-    {
-      title: '1 / 4 · Why does new knowledge fade so fast?',
-      board: ['Most forgetting happens within the first 24 hours', '100 concepts learned today drop steeply without retrieval'],
-      say: 'Most of the forgetting happens right after you learn, then slows down.',
-    },
-    {
-      title: '2 / 4 · Quiz yourself every few days',
-      board: ['Retrieval practice flattens the forgetting curve', 'Quick checks on day 1, 3, and 7 make ideas stick'],
-      say: 'If you quiz yourself every few days, the curve drops much more slowly.',
-    },
-    {
-      title: '3 / 4 · Listen → Quiz → Fix gaps',
-      board: ['1. Interactive whiteboard walkthroughs', '2. Blind checks that separate mastery from familiarity', '3. Missed questions return automatically in Today’s recall'],
-      say: 'A quick quiz separates what you truly know from what merely looks familiar.',
-    },
-    {
-      title: '4 / 4 · Everything stays in your Obsidian Vault',
-      board: ['Courses, whiteboard notes, quizzes, and recall stay local in your Vault', 'Return home and type a topic or drop a PDF/note to begin!'],
-      say: 'Head back home, type what you want to learn, or attach a note or PDF to start.',
-    },
-  ],
-};
-
 export class SampleLessonModal extends Modal {
-  private readonly kit: DesignKit;
-  private readonly locale: GrindLocale;
-  private stepIndex = 0;
+  private board?: WhiteboardClassroomView | undefined;
+  private classroom?: LectureClassroom | undefined;
+  private ready = Promise.resolve();
 
-  constructor(options: { readonly app: App; readonly kit: DesignKit; readonly locale: GrindLocale }) {
+  constructor(private readonly options: {
+    readonly app: App;
+    readonly kit: DesignKit;
+    readonly locale: GrindLocale;
+    readonly suite?: VoiceSuite | undefined;
+  }) {
     super(options.app);
-    this.kit = options.kit;
-    this.locale = options.locale;
   }
 
   override onOpen(): void {
     this.modalEl.classList.add('dsh-grind-root', 'dsh-grind-modal', 'dsh-grind-sample-modal');
-    this.stepIndex = 0;
-    this.renderStep();
+    this.ready = this.mountSample();
+    void this.ready.catch(() => {
+      if (this.classroom) this.contentEl.textContent = this.options.locale === 'zh' ? '示例课加载失败' : 'Could not load the sample lesson.';
+    });
+  }
+
+  async whenReady(): Promise<void> {
+    await this.ready;
+  }
+
+  private async mountSample(): Promise<void> {
+    const { locale } = this.options;
+    const t = (zh: string, en: string) => locale === 'zh' ? zh : en;
+    const topic = t('为什么刚学完就忘？', 'Why do we forget so quickly?');
+    this.setTitle(topic);
+    const courseId = asCourseId('offline-sample');
+    const lessonId = 'l1';
+    const service = new LectureService(new InMemoryLecturePersistence());
+    const classroom = new LectureClassroom(service, {
+      locale,
+      prompt: async ({ sessionKey }) => {
+        const view = service.requireView(sessionKey);
+        if (!view.lecture.raised) return { prompted: false };
+        const at = view.lecture.asked?.at ?? '';
+        const curve = at.startsWith('s1:') || (!at && view.lecture.cursor?.segmentId === 's1');
+        const say = curve
+          ? t('看曲线左端，同样过一天，开始时下降得更多。这只是示意图，每个人的速度会不同。',
+            'Look at the left edge. The first day costs more recall than the next. This is an illustration. Your own rate will vary.')
+          : t('先合上书，试着自己说一遍，然后打开书核对。想不起来的地方，就是下次要练的地方。',
+            'Close the book and explain the idea from memory. Then check it. The gaps tell you what to practise next.');
+        await service.addSegment(sessionKey, {
+          kind: 'answer', title: t('再看这里', 'A closer look'), steps: [{ say }], last: false,
+        });
+        return { prompted: true };
+      },
+    });
+    this.classroom = classroom;
+    const sessionId = classroom.bindActiveLesson(courseId, lessonId);
+    await service.start({ sessionId, topic, locale });
+    await service.addSegment(sessionId, {
+      kind: 'lesson', title: t('遗忘曲线', 'The forgetting curve'), last: false,
+      steps: [
+        {
+          say: t('今天学会十个新词。接下来一周不复习，你觉得每天还记得多少？',
+            'You learn ten new words today. Without practice, how many will you remember each day this week?'),
+          do: {
+            type: 'plot', id: 'memory', fn: '10/(1+0.7*x)', xMin: 0, xMax: 7,
+            xLabel: t('天数', 'Days'), yLabel: t('记得的词', 'Words recalled'),
+            guess: t('画出你猜的曲线。', 'Sketch your prediction.'),
+          },
+        },
+        { say: t('这条示意曲线先陡后缓。试着圈住曲线的一段，问问看。',
+          'This example drops quickly at first, then levels out. Try circling part of the curve to ask about it.') },
+      ],
+    });
+    const recall = t('合上书回想', 'Recall from memory');
+    const question = t('明天复习时，先做什么？', 'What will you try first tomorrow?');
+    await service.addSegment(sessionId, {
+      kind: 'lesson', title: t('间隔回想', 'Spaced recall'), last: true,
+      steps: [
+        {
+          say: t('隔一段时间，先回想，再核对。把难记的词留给下一轮。',
+            'After a break, try to recall the words, then check them. Save the tricky ones for another round.'),
+          do: {
+            type: 'diagram', id: 'practice',
+            nodes: [
+              { id: 'recall', label: recall, row: 0, col: 0 },
+              { id: 'check', label: t('核对', 'Check'), row: 0, col: 1 },
+              { id: 'repeat', label: t('隔天再试', 'Try again later'), row: 0, col: 2 },
+            ],
+            edges: [{ from: 'recall', to: 'check' }, { from: 'check', to: 'repeat' }],
+          },
+        },
+        { say: question, do: {
+          type: 'ask', question, options: [recall, t('先重读一遍', 'Read the list again')], answer: recall,
+          replies: [
+            t('对，先回想就能发现哪里记不牢。', 'Yes. Recalling first shows you what needs work.'),
+            t('重读让词看着眼熟。先合上书试一次，才知道还能想起哪些。', 'Rereading can feel familiar. Try without the list first to find out what you can retrieve.'),
+            t('先回想，再核对。明天用一个词试试。', 'Recall first, then check. Try it with one word tomorrow.'),
+          ],
+        } },
+      ],
+    });
+    if (this.classroom !== classroom) return;
+    const board = new WhiteboardClassroomView({
+      app: this.app, parentEl: this.contentEl, courseId, lessonId, classroom,
+      locale, i18n: createI18n(locale), voice: createLocalVoice(locale),
+      offerGuesses: true, autoPlay: true, onBack: () => this.close(),
+      integrations: { getDefaultRate: () => this.options.suite?.prefs.rate ?? 1 },
+    });
+    this.board = board;
+    board.load();
+    await board.whenReady();
   }
 
   override onClose(): void {
+    this.board?.unload();
+    this.board = undefined;
+    this.classroom?.dispose();
+    this.classroom = undefined;
     this.contentEl.replaceChildren();
-  }
-
-  private renderStep(): void {
-    const { contentEl } = this;
-    contentEl.replaceChildren();
-    const doc = contentEl.ownerDocument;
-    const isZh = this.locale === 'zh';
-    const steps = SAMPLE_STEPS[this.locale];
-    const current = steps[this.stepIndex] ?? steps[0]!;
-    this.setTitle(isZh ? '试听课：看看导师怎么上课' : 'Sample lesson: see how the tutor teaches');
-
-    const card = contentEl.appendChild(createDiv({ className: 'dt2-sample-body' }, doc));
-    card.appendChild(createEl('h3', { className: 'dt2-sample-title', text: current.title }, doc));
-
-    const board = card.appendChild(createDiv({ className: 'dt2-peek' }, doc));
-    const sheet = board.appendChild(createDiv({ className: 'dt2-wb-sheet' }, doc));
-    for (const line of current.board) {
-      const p = createEl('p', {}, doc);
-      p.appendChild(this.kit.createLine(doc, line));
-      sheet.appendChild(p);
-    }
-
-    const say = board.appendChild(createEl('p', { className: 'dt2-peek-say' }, doc));
-    const face = this.kit.createTutorFace(doc, { mood: 'talk', size: 24 });
-    if (face) say.appendChild(face);
-    const caption = createSpan({}, doc);
-    caption.appendChild(this.kit.createLine(doc, current.say));
-    say.appendChild(caption);
-
-    const actions = contentEl.appendChild(createDiv({ className: 'dsh-grind-modal-actions' }, doc));
-    action(actions, isZh ? '上一步' : 'Previous', () => {
-      this.stepIndex -= 1;
-      this.renderStep();
-    }).disabled = this.stepIndex === 0;
-    if (this.stepIndex < steps.length - 1) {
-      action(actions, isZh ? '下一步' : 'Next', () => {
-        this.stepIndex += 1;
-        this.renderStep();
-      }, true);
-    } else {
-      action(actions, isZh ? '回到主页开始学习' : 'Back home to start', () => this.close(), true);
-    }
   }
 }
