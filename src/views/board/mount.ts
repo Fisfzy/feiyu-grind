@@ -9,16 +9,20 @@ import { LecturePlayer } from '@/whiteboard/player';
 import { ChalkCard } from './chalk/board';
 import { jsx } from './native';
 import { Language } from './text';
+import { BarsCard } from './views/bars';
+import { TableCard } from './views/cards';
 import { DiagramCard } from './views/diagram';
 import { stopDrags } from './views/drag';
 import type { Turn } from './views/guess';
+import { MoleculeCard } from './views/molecule';
 import { PlaneCard } from './views/plane';
 import { PlotCard, type PlotInteraction } from './views/plot';
 import { Progress } from './views/progress';
+import { RayCard } from './views/ray';
 import { SceneCard } from './views/scene';
 import { StillFigure } from './views/still';
 
-type Drawing = Extract<Item, { kind: 'chalk' | 'scene' | 'diagram' | 'plane' | 'plot' }>;
+type Drawing = Extract<Item, { kind: 'chalk' | 'scene' | 'diagram' | 'plane' | 'plot' | 'molecule' | 'ray' | 'bars' | 'table' }>;
 interface BoardProps extends PlotInteraction {
   item: Drawing;
   locale: Locale;
@@ -78,6 +82,14 @@ function Card({
       return jsx(PlaneCard, { item, player, width });
     case 'plot':
       return jsx(PlotCard, { item, player, width, turn, pointOverrides, onPointMove });
+    case 'molecule':
+      return jsx(MoleculeCard, { item, player, width, turn });
+    case 'ray':
+      return jsx(RayCard, { item, player, width, turn });
+    case 'bars':
+      return jsx(BarsCard, { item, player, turn });
+    case 'table':
+      return jsx(TableCard, { item, player });
     case 'scene':
       return jsx(SceneCard, { item, player, width, free: view.phase !== 'playing' });
   }

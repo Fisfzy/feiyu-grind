@@ -6,9 +6,9 @@ import type { ChalkViewProps } from '@/core/model/lecture/chalk/types';
 import { Fragment as _Fragment, jsx as _jsx, jsxs as _jsxs } from '@/views/board/native';
 import { useState } from '@/views/board/native';
 
-import { Editor, editStyle } from './flow-edit';
+import { Editor } from './flow-edit';
 import { FlowMap } from './flow-map';
-import { accent, type Props, skin, useWidth } from './flow-shared';
+import { accent, type Props, useWidth } from './flow-shared';
 import { Timeline } from './flow-time';
 function Details({ a, f, zh, selected, choose, edit }: Props) {
   const show = a.timer.withUnit;
@@ -164,7 +164,6 @@ function Board({ a, original }: { a: Schedule; original: ChalkViewProps }) {
     ref: host,
     className: 'dt2-flow',
     children: [
-      _jsx('style', { children: skin + (edit ? editStyle : '') }),
       _jsxs('div', {
         className: 'fl-orders',
         children: [

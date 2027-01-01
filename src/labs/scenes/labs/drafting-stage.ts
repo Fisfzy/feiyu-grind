@@ -33,12 +33,15 @@ function Film3D({ solid, f, selected, accent, fast }: {
     fast: boolean;
 }) {
     const ref = useRef<HTMLCanvasElement>(null), last = useRef<Film | null>(null);
-    const [dark, theme] = useState(() => typeof hostDocument() !== 'undefined' && hostDocument().body.hasAttribute('data-ds-dark-theme'));
+    const body = hostDocument()?.body;
+    const isDark = () => !!body && (body.classList.contains('theme-dark') || body.hasAttribute('data-ds-dark-theme'));
+    const [dark, theme] = useState(isDark);
     usePaint(() => {
-        const observer = new MutationObserver(() => theme(hostDocument().body.hasAttribute('data-ds-dark-theme')));
-        observer.observe(hostDocument().body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] });
+        if (!body || typeof MutationObserver === 'undefined') return;
+        const observer = new MutationObserver(() => theme(isDark()));
+        observer.observe(body, { attributes: true, attributeFilter: ['class', 'data-ds-dark-theme'] });
         return () => observer.disconnect();
-    }, []);
+    }, [body]);
     usePaint(() => {
         const canvas = ref.current;
         if (!canvas)

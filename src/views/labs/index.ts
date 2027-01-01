@@ -3,5 +3,5 @@ export { createLabBench } from './LabBench';
 export type { LabsViewController, LabsViewOptions } from './LabsView';
 export { createLabsView } from './LabsView';
 export { createExperimentRenderPort, renderExperimentPort } from './renderExperiment';
-export { LABS_CSS, mountLabStyles } from './styles';
+export { mountLabStyles } from './styles';
 export { renderTracePlot } from './tracePlot';

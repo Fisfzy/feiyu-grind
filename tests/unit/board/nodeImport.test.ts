@@ -16,12 +16,13 @@ it('loads lecture and quiz renderers in a plain Node process without a DOM', () 
     ],
     {
       input: `import {renderQuestionFigure} from '@/views/course/QuestionFigure';
+      import {WhiteboardClassroomView} from '@/views/board/WhiteboardView';
       import {renderItem} from '@/views/board/render';
       if (typeof window !== 'undefined' || typeof document !== 'undefined') throw Error('Expected Node');
-      process.stdout.write([typeof renderQuestionFigure,typeof renderItem].join(','));`,
+      process.stdout.write([typeof renderQuestionFigure,typeof renderItem,typeof WhiteboardClassroomView].join(','));`,
       maxBuffer: 32 * 1024 * 1024,
     },
   );
   const result = execFileSync(process.execPath, ['--input-type=commonjs'], { input: source, encoding: 'utf8' });
-  expect(result).toBe('function,function');
+  expect(result).toBe('function,function,function');
 }, 30000);

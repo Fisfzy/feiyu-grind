@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { modelOf } from '@/core/model/lecture/physics/registry';
 import { activeRootCount } from '@/labs/runtime';
 import { createLabBench } from '@/views/labs/LabBench';
 import { createLabsView } from '@/views/labs/LabsView';
@@ -13,6 +14,17 @@ describe('lab workbench interactions', () => {
   let host: HTMLElement;
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); });
   afterEach(() => { host.remove(); });
+
+  it.each([true, false])('labels the bench once per language without injecting CSS (zh=%s)', (zh) => {
+    const spec = modelOf('secant')!;
+    const bench = createLabBench(host, { name: 'secant', zh });
+    expect(bench.el.querySelector('header strong')?.textContent).toBe(zh ? spec.title : spec.en);
+    expect(bench.el.querySelector('header small')?.hasAttribute('hidden')).toBe(!zh);
+    expect(bench.el.querySelector('.dt2-lab-stage .dt2-lab-drag')).not.toBeNull();
+    expect(bench.el.querySelector('.dt2-lab-tools .dt2-btn')).not.toBeNull();
+    expect(document.querySelector('[data-grind-labs-style]')).toBeNull();
+    bench.destroy();
+  });
 
   it('tunes parameters via slider and numeric input and updates metrics and readouts', () => {
     const bench = createLabBench(host, { name: 'secant', zh: true });
@@ -59,10 +71,12 @@ describe('lab workbench interactions', () => {
     const bench = createLabBench(host, { name: 'projectile', zh: true });
     bench.el.querySelector<HTMLButtonElement>('[data-lab-action="compare"]')!.click();
     expect(bench.getState().comparing).toBe(true);
+    expect(bench.el.querySelectorAll('.dt2-lab-stage[data-twin] > .dsh-grind-lab-twin')).toHaveLength(2);
     expect(bench.el.querySelectorAll('svg[data-setup]')).toHaveLength(2);
     expect(bench.el.querySelector('[data-lab-pair-summary]')?.textContent?.length).toBeGreaterThan(5);
     bench.el.querySelector<HTMLButtonElement>('[data-lab-action="compare"]')!.click();
     expect(bench.getState().comparing).toBe(false);
+    expect(bench.el.querySelector('.dt2-lab-stage[data-twin]')).toBeNull();
     expect(bench.el.querySelectorAll('svg[data-setup]')).toHaveLength(0);
     bench.el.querySelector<HTMLButtonElement>('[data-lab-action="traces"]')!.click();
     expect(bench.el.querySelectorAll('[data-traces] [data-trace]').length).toBeGreaterThan(0);

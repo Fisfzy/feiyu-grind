@@ -56,7 +56,7 @@ export function mountBulbBoard(container: HTMLElement, options: BulbBoardOptions
     root.setAttribute('data-total', num(solved.total));
 
     if (action.label) root.appendChild(html(doc, 'strong', {}, [action.label]));
-    const svgRoot = svg(doc, 'svg', { viewBox: '0 0 560 230', class: 'dsh-grind-wb-svg', role: 'img', 'data-bulb-drawing': '' });
+    const svgRoot = svg(doc, 'svg', { viewBox: '0 0 560 230', class: 'dsh-grind-wb-svg', role: 'img', 'aria-label': action.label ?? (zh ? '灯泡电路' : 'Bulb circuit'), fill: 'currentColor', 'data-bulb-drawing': '' });
     const w = 520, h = 120, left = 20, top = 40;
     svgRoot.append(
       svg(doc, 'line', { x1: left, y1: top, x2: left + w, y2: top, stroke: 'currentColor', 'stroke-width': 2 }),
@@ -85,7 +85,7 @@ export function mountBulbBoard(container: HTMLElement, options: BulbBoardOptions
       const level = levels[i]!;
       const isOut = out.includes(i + 1);
       const group = svg(doc, 'g', {
-        'data-spot': `sb${i}`, 'data-bulb': i + 1, 'data-out': isOut ? 'true' : 'false', 'data-level': level,
+        'data-spot': `sb${i}`, 'data-label': zh ? `灯泡 ${i + 1}` : `Bulb ${i + 1}`, 'data-bulb': i + 1, 'data-out': isOut ? 'true' : 'false', 'data-level': level,
         transform: `translate(${pos.x}, ${pos.y})`,
       });
       group.append(

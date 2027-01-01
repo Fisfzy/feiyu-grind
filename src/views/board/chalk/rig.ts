@@ -30,7 +30,6 @@ import { Drawing } from './rig-drawing';
 import { Shaft } from './rig-hardware';
 import { type Arrow, blue, type Camera, hot, type Layout, mix, paper, screen, setup, subtle } from './rig-layout';
 import { Working } from './rig-math';
-import { style } from './rig-style';
 function into(v: Layout, svg: SVGSVGElement, e: Stamp) {
   const raw = svg.createSVGPoint();
   raw.x = e.clientX;
@@ -296,7 +295,6 @@ export function View(props: ChalkViewProps) {
     ref: host,
     className: 'grg-rig',
     children: [
-      _jsx('style', { children: style }),
       _jsxs('svg', {
         width: '100%',
         height: v.H,

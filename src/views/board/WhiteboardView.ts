@@ -22,11 +22,15 @@ import type {
   Action, Circled, LectureView, Locale, Picture, SavedNotes, SharedLesson, ToldLine,
 } from '../../core/model/lecture/types';
 import { stepKey } from '../../core/model/lecture/types';
-import type { LiquidGlassController, Voice } from '../../whiteboard';
+import type { Voice } from '../../whiteboard';
 import {
-  createLiquidGlass, createLocalVoice,
+  createLocalVoice,
   defaultGuessFor, FIGURES, focusOf, foldBoard, guessIsValid, LecturePlayer, pictureOf, sampleSketch41,
 } from '../../whiteboard';
+import type { DesignIconName } from '../design/contracts';
+import { applyBackdrop, isGlass, setGlass, subscribeGlass } from '../design/glass';
+import { createIcon } from '../design/icons';
+import { createTutorFace } from '../design/tutor';
 import type { I18n } from '../shared/i18n';
 import type { RouteRenderer, ShellRouteContext } from '../shell/types';
 import { alongside, answerDrawing } from './chalk/answered';
@@ -38,7 +42,6 @@ import { renderNotesPanel, renderRetellPanel } from './panels';
 import type { LessonExportRequest, WhiteboardIntegrationPorts } from './ports';
 import type { LabLocalState } from './render';
 import { renderGroup, renderInlineMath } from './render';
-import { attachBoardStyles } from './styles';
 import { attachSymbolPad } from './symbols';
 import { attachKeepClear } from './views/keep-clear';
 
@@ -54,6 +57,7 @@ const JOT_COLOR_VALUES: Record<JotColor, string> = {
 
 export interface WhiteboardViewOptions {
   readonly parentEl: HTMLElement;
+  readonly onBack?: () => void;
   readonly app?: App | undefined;
   readonly courseId: CourseId;
   readonly lessonId: string;
@@ -118,7 +122,16 @@ export class WhiteboardClassroomView extends Component {
   private playButton!: HTMLButtonElement;
   private paceButton!: HTMLButtonElement;
   private readingButton!: HTMLButtonElement;
-  private glass!: LiquidGlassController;
+  private titleEl!: HTMLDivElement;
+  private stepsEl!: HTMLDivElement;
+  private countEl!: HTMLDivElement;
+  private sayEl!: HTMLDivElement;
+  private popEl!: HTMLDivElement;
+  private tuneButton!: HTMLButtonElement;
+  private jotButton!: HTMLButtonElement;
+  private handButton!: HTMLButtonElement;
+  private retellButton!: HTMLButtonElement;
+  private notesButton!: HTMLButtonElement;
   private askInput!: HTMLTextAreaElement;
   private jotTextInput: HTMLInputElement | null = null;
 
@@ -131,6 +144,7 @@ export class WhiteboardClassroomView extends Component {
   private jotTimer: number | undefined;
   private jotSaveChain: Promise<void> = Promise.resolve();
   private ticker: number | undefined;
+  private statusTimer: number | undefined;
 
   private penTool: JotTool = 'none';
   private jotColor: JotColor = 'ink';
@@ -258,6 +272,7 @@ export class WhiteboardClassroomView extends Component {
       window.clearTimeout(this.jotTimer);
       this.jotTimer = undefined;
     }
+    if (this.statusTimer !== undefined) window.clearTimeout(this.statusTimer);
     this.player.dispose();
     for (const child of [this.boardScope, this.panelScope, this.guessScope]) {
       if (child) this.removeChild(child);
@@ -309,9 +324,11 @@ export class WhiteboardClassroomView extends Component {
     this.el.setAttribute('data-pen-mode', tool === 'pen' || tool === 'mark' || tool === 'eraser' || tool === 'text' ? 'true' : 'false');
     this.el.setAttribute('data-circle-mode', 'false');
     this.renderPenButtons();
+    this.renderCircleBar();
   }
 
   setCircleMode(on: boolean): void {
+    if (on && !this.penBarEl.hidden) this.setPenBarOpen(false);
     this.circleMode = on;
     if (on) this.penTool = 'none';
     this.el.setAttribute('data-circle-mode', on ? 'true' : 'false');
@@ -324,7 +341,7 @@ export class WhiteboardClassroomView extends Component {
     this.circled = circled;
     if (this.sheetEl) highlightCircled(this.sheetEl, circled);
     if (this.circleBarEl) this.renderCircleBar();
-    if (this.retellOpen) this.renderPanels(true);
+    if (this.retellOpen && !this.options.integrations?.renderRetell) this.renderPanels(true);
   }
 
   locateAt(at: string): void {
@@ -369,133 +386,108 @@ export class WhiteboardClassroomView extends Component {
   private buildChrome(): void {
     const doc = this.options.parentEl.ownerDocument;
     this.el = doc.createElement('div');
-    this.el.className = 'dsh-grind-wb';
+    this.el.className = 'dsh-grind-wb dt2-wb-stage';
     this.el.tabIndex = 0;
     this.el.setAttribute('data-course-id', this.options.courseId);
     this.el.setAttribute('data-lesson-id', this.options.lessonId);
     this.el.setAttribute('data-pen-mode', 'false');
     this.el.setAttribute('data-circle-mode', 'false');
     this.options.parentEl.appendChild(this.el);
-    attachBoardStyles(this.el, this);
+    this.buildHeader();
 
-    this.dockEl = this.el.appendChild(doc.createElement('div'));
-    this.dockEl.className = 'dsh-grind-wb-dock';
-    this.penBarEl = this.el.appendChild(doc.createElement('div'));
-    this.penBarEl.className = 'dsh-grind-wb-penbar';
-    this.captionEl = this.el.appendChild(doc.createElement('div'));
-    this.captionEl.className = 'dsh-grind-wb-caption';
-    this.captionEl.setAttribute('aria-live', 'polite');
-    this.captionEl.setAttribute('data-role', 'caption');
-
-    this.guessHostEl = this.el.appendChild(doc.createElement('div'));
-    this.guessHostEl.className = 'dsh-grind-wb-guess-host';
-    this.circleBarEl = this.el.appendChild(doc.createElement('div'));
-    this.circleBarEl.className = 'dsh-grind-wb-circlebar';
-    this.correctBarEl = this.el.appendChild(doc.createElement('div'));
-    this.correctBarEl.className = 'dsh-grind-wb-correct-bar';
-    this.askBarEl = this.el.appendChild(doc.createElement('div'));
-    this.askBarEl.className = 'dsh-grind-wb-askbar';
-
-    this.sheetWrapEl = this.el.appendChild(doc.createElement('div'));
-    this.sheetWrapEl.className = 'dsh-grind-wb-sheet-wrap';
+    const wrap = this.row(this.el, 'dt2-wb-board-wrap');
+    this.sheetWrapEl = this.row(wrap, 'dsh-grind-wb-sheet-wrap dt2-wb-board');
     this.sheetWrapEl.setAttribute('data-dt2-wb-board', '');
-    this.sheetEl = this.sheetWrapEl.appendChild(doc.createElement('div'));
-    this.sheetEl.className = 'dsh-grind-wb-sheet';
+    this.sheetEl = this.row(this.sheetWrapEl, 'dsh-grind-wb-sheet dt2-wb-sheet');
     this.sheetEl.setAttribute('data-role', 'board-sheet');
 
     this.jotsSvg = doc.createElementNS(SVG_NS, 'svg');
     this.jotsSvg.setAttribute('class', 'dsh-grind-wb-jot-svg');
     this.jotsSvg.setAttribute('aria-hidden', 'true');
     this.sheetEl.appendChild(this.jotsSvg);
-
-    this.penCanvas = doc.createElement('canvas');
+    this.penCanvas = this.sheetEl.appendChild(doc.createElement('canvas'));
     this.penCanvas.className = 'dsh-grind-wb-jot-canvas';
-    this.sheetEl.appendChild(this.penCanvas);
+    this.penCanvas.setAttribute('aria-hidden', 'true');
+    this.groupsHostEl = this.row(this.sheetEl, 'dsh-grind-wb-groups');
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(() => {
+        if (this.disposed) return;
+        this.renderJots();
+        if (this.drag?.kind === 'stroke') this.drawStrokePreview(this.drag.points, this.drag.strokeKind ?? 'pen');
+      });
+      observer.observe(this.sheetEl);
+      this.register(() => observer.disconnect());
+    }
 
-    this.groupsHostEl = this.sheetEl.appendChild(doc.createElement('div'));
-    this.groupsHostEl.className = 'dsh-grind-wb-groups';
-
-    this.notesHostEl = this.el.appendChild(doc.createElement('div'));
-    this.retellHostEl = this.el.appendChild(doc.createElement('div'));
-    this.statusEl = this.el.appendChild(doc.createElement('div'));
-    this.statusEl.className = 'dsh-grind-wb-status';
+    this.notesHostEl = this.row(wrap, 'dsh-grind-wb-drawer');
+    this.retellHostEl = this.row(wrap, 'dsh-grind-wb-drawer');
+    this.statusEl = this.row(wrap, 'dsh-grind-wb-status dt2-wb-notice');
     this.statusEl.setAttribute('role', 'status');
     this.statusEl.setAttribute('data-role', 'status');
+    const floating = this.row(wrap, 'dt2-wb-float');
+    this.guessHostEl = this.row(floating, 'dsh-grind-wb-guess-host');
+    this.penBarEl = this.row(floating, 'dsh-grind-wb-penbar dt2-wb-jotbar');
+    this.penBarEl.hidden = true;
 
-    this.glass = createLiquidGlass(this.el, this, { enabled: this.options.glass ?? false });
+    this.dockEl = this.row(this.el, 'dsh-grind-wb-dock dt2-wb-dock');
+    this.stepsEl = this.row(this.dockEl, 'dt2-wb-steps');
+    this.stepsEl.setAttribute('aria-hidden', 'true');
+    this.sayEl = this.row(this.dockEl, 'dt2-wb-say');
+    this.captionEl = this.row(this.sayEl, 'dsh-grind-wb-caption dt2-wb-caption');
+    this.captionEl.setAttribute('aria-live', 'polite');
+    this.captionEl.setAttribute('data-role', 'caption');
+    this.circleBarEl = this.row(this.dockEl, 'dsh-grind-wb-circlebar');
+    this.correctBarEl = this.row(this.dockEl, 'dsh-grind-wb-correct-bar');
+    this.askBarEl = this.row(this.dockEl, 'dsh-grind-wb-askbar dt2-wb-raise');
+    this.askBarEl.hidden = true;
     this.buildTransport();
     this.buildPenBar();
     this.buildAskBar();
     this.renderCircleBar();
     this.renderCorrectBar();
 
+    this.register(applyBackdrop(this.el));
     this.registerDomEvent(this.sheetEl, 'pointerdown', (event) => this.onPointerDown(event));
-    this.registerDomEvent(window, 'pointermove', (event) => this.onPointerMove(event));
-    this.registerDomEvent(window, 'pointerup', (event) => this.onPointerUp(event));
-    this.registerDomEvent(window, 'pointercancel', () => this.cancelDrag());
+    const view = doc.defaultView ?? window;
+    this.registerDomEvent(view, 'pointermove', (event) => this.onPointerMove(event));
+    this.registerDomEvent(view, 'pointerup', (event) => this.onPointerUp(event));
+    this.registerDomEvent(view, 'pointercancel', () => this.cancelDrag());
     this.registerDomEvent(this.el, 'keydown', (event) => this.onKeyDown(event));
   }
 
-  private buildTransport(): void {
-    const doc = this.dockEl.ownerDocument;
-    this.dockEl.replaceChildren();
-    this.playButton = this.button(this.dockEl, this.t('wb.play'), () => {
-      if (this.player.getView().phase === 'playing') this.player.pause();
-      else this.player.play();
-    }, 'dsh-grind-wb-play');
-    this.button(this.dockEl, this.t('wb.nextStep'), () => this.player.nextStep(), 'dsh-grind-wb-next');
-    this.button(this.dockEl, this.t('wb.backStep'), () => this.player.back(), 'dsh-grind-wb-back');
-    this.paceButton = this.button(this.dockEl, this.t('wb.paceFlow'), () => {
-      this.player.setPace(this.player.getView().pace === 'flow' ? 'step' : 'flow');
-    }, 'dsh-grind-wb-pace');
-    this.readingButton = this.button(this.dockEl, this.t('wb.reading'), () => {
-      this.player.setReading(!this.player.getView().reading);
-    }, 'dsh-grind-wb-reading');
+  private row(parent: HTMLElement, className: string): HTMLDivElement {
+    const row = parent.appendChild(parent.ownerDocument.createElement('div'));
+    row.className = className;
+    return row;
+  }
 
-    const rateLabel = doc.createElement('span');
-    rateLabel.textContent = this.t('wb.rate');
-    this.dockEl.appendChild(rateLabel);
-    const rateSelect = doc.createElement('select');
-    rateSelect.setAttribute('aria-label', this.t('wb.rate'));
-    rateSelect.setAttribute('data-role', 'rate-select');
-    for (const rate of [0.5, 0.75, 1, 1.25, 1.5, 2, 3]) {
-      const option = doc.createElement('option');
-      option.value = String(rate);
-      option.textContent = `${rate}×`;
-      rateSelect.appendChild(option);
+  private iconButton(parent: HTMLElement, icon: DesignIconName, label: string, onClick: () => void,
+    cls: string, showLabel = false): HTMLButtonElement {
+    const button = this.button(parent, '', onClick, cls);
+    button.classList.add('dt2-btn-quiet');
+    if (!showLabel) button.classList.add('dt2-btn-icon');
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.appendChild(createIcon(button.ownerDocument, icon));
+    if (showLabel) {
+      const text = button.appendChild(button.ownerDocument.createElement('span'));
+      text.className = 'dt2-wb-hand-label';
+      text.textContent = label;
     }
-    rateSelect.value = '1';
-    this.dockEl.appendChild(rateSelect);
-    this.registerDomEvent(rateSelect, 'change', () => {
-      const rate = Number(rateSelect.value);
-      this.player.setRate(rate);
-      void this.options.classroom.setRate(this.sessionKey, rate).catch(() => undefined);
-    });
+    return button;
+  }
 
-    this.button(this.dockEl, this.t('wb.raiseHand'), () => {
-      this.player.interrupt();
-      void this.options.classroom.raiseHand(this.sessionKey).then(() => this.player.asked(true)).catch((error: unknown) => this.setStatus(toGrindError(error).message));
-    }, 'dsh-grind-wb-raise-hand');
-
-    this.button(this.dockEl, this.t('wb.reteach'), () => {
-      void this.options.classroom.reteach(this.sessionKey, this.jotTextValueOrNote() || undefined).then((view) => {
-        this.view = view;
-        this.player.load(view.segments, undefined, view.lecture.raised);
-        this.player.play();
-      }).catch((error: unknown) => this.setStatus(toGrindError(error).message));
-    }, 'dsh-grind-wb-reteach');
-
-    this.button(this.dockEl, this.t('wb.showNotes'), () => {
-      this.notesOpen = !this.notesOpen;
-      if (this.notesOpen) this.retellOpen = false;
-      this.renderPanels(true);
-    }, 'dsh-grind-wb-toggle-notes');
-    this.button(this.dockEl, this.t('wb.retell'), () => {
-      this.retellOpen = !this.retellOpen;
-      if (this.retellOpen) this.notesOpen = false;
-      this.renderPanels(true);
-    }, 'dsh-grind-wb-toggle-retell');
-    this.button(this.dockEl, this.t('wb.exportShared'), () => {
+  private buildHeader(): void {
+    const header = this.el.appendChild(this.el.ownerDocument.createElement('header'));
+    header.className = 'dt2-bar';
+    const left = this.row(header, 'dt2-bar-left');
+    if (this.options.onBack) {
+      this.iconButton(left, 'back', this.t('wb.back'), this.options.onBack, 'dsh-grind-wb-exit');
+    }
+    this.titleEl = this.row(left, 'dt2-bar-title');
+    this.titleEl.textContent = this.t('wb.untitledBoard');
+    const right = this.row(header, 'dt2-bar-right');
+    this.iconButton(right, 'share', this.t('wb.exportShared'), () => {
       if (this.options.integrations?.openShare) {
         this.options.integrations.openShare({
           courseId: this.options.courseId,
@@ -505,23 +497,187 @@ export class WhiteboardClassroomView extends Component {
         return;
       }
       void this.exportSharedLesson();
-    }, 'dsh-grind-wb-share');
-    this.button(this.dockEl, `${this.t('wb.background')}: ${this.t('wb.glass')}`, () => {
-      this.glass.setEnabled(!this.glass.isEnabled());
-    }, 'dsh-grind-wb-toggle-glass');
-    this.button(this.dockEl, this.t('wb.cancelRun'), () => void this.cancelRun(), 'dsh-grind-wb-cancel-run');
+    }, 'dsh-grind-wb-share', true);
+    this.notesButton = this.iconButton(right, 'note', this.t('wb.showNotes'), () => {
+      this.notesOpen = !this.notesOpen;
+      if (this.notesOpen) this.retellOpen = false;
+      this.renderPanels(true);
+    }, 'dsh-grind-wb-toggle-notes', true);
   }
 
-  private reteachNoteInput: HTMLInputElement | null = null;
+  private buildTransport(): void {
+    const bar = this.row(this.dockEl, 'dt2-wb-bar');
+    const left = this.row(bar, 'dt2-wb-where');
+    this.countEl = this.row(left, 'dt2-wb-count');
+    this.jotButton = this.iconButton(left, 'edit', this.t('wb.annotate'), () => {
+      this.setPenBarOpen(!!this.penBarEl.hidden);
+    }, 'dt2-wb-note-open', true);
+    this.jotButton.dataset.dt2WbAct = 'jot';
+    this.jotButton.setAttribute('aria-pressed', 'false');
 
-  private jotTextValueOrNote(): string {
-    return this.reteachNoteInput?.value.trim() ?? '';
+    const main = this.row(bar, 'dt2-wb-main');
+    this.iconButton(main, 'prev', this.t('wb.backStep'), () => this.player.back(), 'dsh-grind-wb-back');
+    this.playButton = this.button(main, '', () => {
+      if (this.player.getView().phase === 'playing') this.player.pause();
+      else this.player.play();
+    }, 'dsh-grind-wb-play dt2-btn-accent dt2-wb-round');
+    this.iconButton(main, 'next', this.t('wb.nextStep'), () => this.player.nextStep(), 'dsh-grind-wb-next');
+
+    const right = this.row(bar, 'dt2-wb-side');
+    const circle = this.iconButton(right, 'circle', this.t('wb.circle'), () => {
+      this.setCircleMode(!this.circleMode);
+    }, 'dsh-grind-wb-tool-circle');
+    circle.dataset.dt2WbAct = 'circle';
+    this.penButtons.push({ tool: 'circle', el: circle });
+    this.handButton = this.iconButton(right, 'hand', this.t('wb.raiseHand'), () => {
+      if (!this.askBarEl.hidden) {
+        this.setAskOpen(false);
+        return;
+      }
+      this.setAskOpen(true);
+      this.player.interrupt();
+      void this.options.classroom.raiseHand(this.sessionKey).then(() => this.player.asked(true))
+        .catch((error: unknown) => this.setStatus(toGrindError(error).message));
+    }, 'dsh-grind-wb-raise-hand', true);
+    this.handButton.dataset.dt2WbAct = 'interrupt';
+    this.handButton.setAttribute('aria-expanded', 'false');
+    this.retellButton = this.iconButton(right, 'mic', this.t('wb.retell'), () => {
+      this.retellOpen = !this.retellOpen;
+      if (this.retellOpen) this.notesOpen = false;
+      this.renderPanels(true);
+    }, 'dsh-grind-wb-toggle-retell');
+    this.buildTune(this.row(right, 'dt2-wb-tune'));
+    this.updateTransport();
+  }
+
+  private buildTune(tune: HTMLElement): void {
+    const doc = tune.ownerDocument;
+    const toggle = this.iconButton(tune, 'tune', this.t('wb.tune'), () => {
+      this.setTuneOpen(!!this.popEl.hidden);
+    }, 'dsh-grind-wb-toggle-tune');
+    this.tuneButton = toggle;
+    toggle.setAttribute('aria-expanded', 'false');
+    const pop = this.row(tune, 'dt2-wb-pop');
+    this.popEl = pop;
+    pop.hidden = true;
+    this.registerDomEvent(doc, 'pointerdown', (event) => {
+      if (!pop.hidden && !tune.contains(event.target as Node)) this.setTuneOpen(false);
+    });
+    this.registerDomEvent(tune, 'focusout', (event) => {
+      if (event.relatedTarget && !tune.contains(event.relatedTarget as Node)) this.setTuneOpen(false);
+    });
+    this.paceButton = this.button(pop, this.t('wb.paceFlow'), () => {
+      this.player.setPace(this.player.getView().pace === 'flow' ? 'step' : 'flow');
+    }, 'dsh-grind-wb-pace');
+    const rateLabel = pop.appendChild(doc.createElement('label'));
+    rateLabel.className = 'dt2-wb-pop-row';
+    rateLabel.textContent = this.t('wb.rate');
+    const rateSelect = rateLabel.appendChild(doc.createElement('select'));
+    rateSelect.setAttribute('aria-label', this.t('wb.rate'));
+    rateSelect.setAttribute('data-role', 'rate-select');
+    for (const rate of [0.5, 0.75, 1, 1.25, 1.5, 2, 3]) {
+      const option = rateSelect.appendChild(doc.createElement('option'));
+      option.value = String(rate);
+      option.textContent = `${rate}×`;
+    }
+    this.registerDomEvent(rateSelect, 'change', () => {
+      const rate = Number(rateSelect.value);
+      this.player.setRate(rate);
+      void this.options.classroom.setRate(this.sessionKey, rate).catch(() => undefined);
+    });
+    this.readingButton = this.button(pop, this.t('wb.reading'), () => {
+      this.player.setReading(!this.player.getView().reading);
+    }, 'dsh-grind-wb-reading');
+
+    const reteachNote = pop.appendChild(doc.createElement('input'));
+    reteachNote.type = 'text';
+    reteachNote.placeholder = this.t('wb.reteachNote');
+    reteachNote.setAttribute('aria-label', this.t('wb.reteachNote'));
+    reteachNote.setAttribute('data-role', 'reteach-note-input');
+    this.button(pop, this.t('wb.reteach'), () => {
+      this.setTuneOpen(false);
+      void this.options.classroom.reteach(this.sessionKey, reteachNote.value.trim() || undefined).then((view) => {
+        this.view = view;
+        this.player.load(view.segments, undefined, view.lecture.raised);
+        this.player.play();
+      }).catch((error: unknown) => this.setStatus(toGrindError(error).message));
+    }, 'dsh-grind-wb-reteach');
+
+    if (this.options.glass !== undefined) setGlass(this.options.glass);
+    const glass = this.button(pop, this.t('wb.glass'), () => setGlass(!isGlass()), 'dsh-grind-wb-toggle-glass');
+    const syncGlass = (): void => glass.setAttribute('aria-pressed', String(isGlass()));
+    this.register(subscribeGlass(syncGlass));
+    syncGlass();
+    this.button(pop, this.t('wb.cancelRun'), () => void this.cancelRun(), 'dsh-grind-wb-cancel-run dt2-btn-danger');
+  }
+
+  private setTuneOpen(open: boolean): void {
+    this.popEl.hidden = !open;
+    this.tuneButton.setAttribute('aria-expanded', String(open));
+  }
+
+  private setPenBarOpen(open: boolean): void {
+    this.penBarEl.hidden = !open;
+    this.jotButton.setAttribute('aria-pressed', String(open));
+    if (open) this.setAskOpen(false);
+    this.setPenTool(open ? 'pen' : 'none');
+  }
+
+  private setAskOpen(open: boolean): void {
+    this.askBarEl.hidden = !open;
+    this.handButton.setAttribute('aria-expanded', String(open));
+    if (open) {
+      if (!this.penBarEl.hidden) this.setPenBarOpen(false);
+      this.askInput.focus();
+    }
+  }
+
+  private updateTransport(): void {
+    const state = this.player.getView();
+    const beat = state.beats[state.active];
+    const segment = beat?.segment ?? this.view?.segments.find((part) => !part.dropped);
+    const count = segment?.steps.length ?? 0;
+    const step = beat ? beat.index + 1 : 0;
+    const doc = this.el.ownerDocument;
+    this.titleEl.textContent = this.view?.lecture.topic || segment?.title || this.t('wb.untitledBoard');
+    this.dockEl.dataset.dt2WbPhase = state.phase;
+    this.countEl.textContent = `${step} / ${count}`;
+    if (this.stepsEl.childElementCount !== count) {
+      this.stepsEl.replaceChildren(...Array.from({ length: count }, () => doc.createElement('i')));
+    }
+    Array.from(this.stepsEl.children).forEach((dash, index) => dash.toggleAttribute('data-on', index < step));
+    const playing = state.phase === 'playing';
+    const action = playing ? 'pause' : 'play';
+    if (this.playButton.dataset.dt2WbAct !== action) {
+      this.playButton.dataset.dt2WbAct = action;
+      this.playButton.title = this.t(playing ? 'wb.pause' : 'wb.play');
+      this.playButton.setAttribute('aria-label', this.playButton.title);
+      this.playButton.setAttribute('aria-pressed', String(playing));
+      this.playButton.replaceChildren(createIcon(doc, action, 22));
+    }
+    const mood = state.speaking ? 'talk' : state.phase === 'guessing' ? 'think' : 'calm';
+    if (this.sayEl.dataset.mood !== mood) {
+      this.sayEl.dataset.mood = mood;
+      const face = createTutorFace(doc, { size: 36, mood });
+      this.sayEl.replaceChildren(...(face ? [face] : []), this.captionEl);
+    }
+    this.paceButton.textContent = this.t(state.pace === 'flow' ? 'wb.paceFlow' : 'wb.paceStep');
+    this.paceButton.setAttribute('aria-pressed', String(state.pace === 'flow'));
+    this.readingButton.setAttribute('aria-pressed', String(state.reading));
+    const caption = state.caption || (state.phase === 'ready' ? this.t('wb.play') : '');
+    if (this.captionEl.dataset.caption !== caption) {
+      this.captionEl.dataset.caption = caption;
+      this.captionEl.replaceChildren();
+      renderInlineMath(this.captionEl, caption);
+    }
+    this.captionEl.setAttribute('data-phase', state.phase);
+    const rateSelect = this.popEl.querySelector<HTMLSelectElement>('[data-role="rate-select"]');
+    if (rateSelect && rateSelect.value !== String(state.rate)) rateSelect.value = String(state.rate);
   }
 
   private buildPenBar(): void {
     const doc = this.penBarEl.ownerDocument;
     this.penBarEl.replaceChildren();
-    this.penButtons.length = 0;
     const tools: { tool: JotTool; label: string; cls: string }[] = [
       { tool: 'none', label: this.t('wb.selectTool'), cls: 'select' },
       { tool: 'pen', label: this.t('wb.pen'), cls: 'pen' },
@@ -533,8 +689,6 @@ export class WhiteboardClassroomView extends Component {
       const el = this.button(this.penBarEl, item.label, () => this.setPenTool(item.tool), `dsh-grind-wb-tool-${item.cls}`);
       this.penButtons.push({ tool: item.tool, el });
     }
-    const circleBtn = this.button(this.penBarEl, this.t('wb.circle'), () => this.setCircleMode(!this.circleMode), 'dsh-grind-wb-tool-circle');
-    this.penButtons.push({ tool: 'circle', el: circleBtn });
     this.button(this.penBarEl, this.t('wb.undo'), () => this.undoJots(), 'dsh-grind-wb-undo');
 
     const colorSelect = doc.createElement('select');
@@ -560,14 +714,6 @@ export class WhiteboardClassroomView extends Component {
     this.registerDomEvent(textInput, 'input', () => { this.jotTextValue = textInput.value; });
     this.button(this.penBarEl, this.t('wb.jotAdd'), () => this.placeTextJotAtCenter(), 'dsh-grind-wb-jot-add');
 
-    const reteachNote = doc.createElement('input');
-    reteachNote.type = 'text';
-    reteachNote.placeholder = this.t('wb.reteachNote');
-    reteachNote.setAttribute('aria-label', this.t('wb.reteachNote'));
-    reteachNote.setAttribute('data-role', 'reteach-note-input');
-    this.penBarEl.appendChild(reteachNote);
-    this.reteachNoteInput = reteachNote;
-
     this.renderPenButtons();
   }
 
@@ -592,19 +738,19 @@ export class WhiteboardClassroomView extends Component {
     this.askInput.placeholder = this.t('wb.askPlaceholder');
     this.askInput.setAttribute('aria-label', this.t('wb.textAsk'));
     this.askInput.setAttribute('data-role', 'question-input');
-    this.askInput.className = 'dsh-grind-wb-flex-fill';
+    this.askInput.className = 'dsh-grind-wb-flex-fill dt2-answer-text';
     this.askBarEl.appendChild(this.askInput);
     attachSymbolPad(this, this.askBarEl, this.askInput, this.locale);
     this.registerDomEvent(this.askInput, 'keydown', (event) => {
       if (event.key === 'Enter' && !event.isComposing && !event.shiftKey && !event.defaultPrevented) { event.preventDefault(); this.sendQuestion(); }
     });
-    this.button(this.askBarEl, this.t('wb.send'), () => this.sendQuestion(), 'dsh-grind-wb-send-question');
+    this.button(this.askBarEl, this.t('wb.send'), () => this.sendQuestion(), 'dsh-grind-wb-send-question dt2-btn-accent');
   }
 
   private renderCircleBar(): void {
     if (!this.circleBarEl) return;
     this.circleBarEl.replaceChildren();
-    this.circleBarEl.style.display = this.circleMode || this.circled ? 'flex' : 'none';
+    this.circleBarEl.hidden = !this.circleMode && !this.circled;
     if (this.circleMode) {
       const hint = this.circleBarEl.ownerDocument.createElement('span');
       hint.textContent = this.t('wb.circleHint');
@@ -623,7 +769,7 @@ export class WhiteboardClassroomView extends Component {
 
   private renderCorrectBar(): void {
     this.correctBarEl.replaceChildren();
-    this.correctBarEl.style.display = this.correctTarget ? 'flex' : 'none';
+    this.correctBarEl.hidden = !this.correctTarget;
     if (!this.correctTarget) return;
     const doc = this.correctBarEl.ownerDocument;
     const target = this.correctTarget;
@@ -672,6 +818,7 @@ export class WhiteboardClassroomView extends Component {
     void this.options.classroom.ask(this.sessionKey, { text: rawText, ...(spot ? { circled: spot } : {}) }).then(() => {
       this.player.asked(true);
       this.askInput.value = '';
+      this.setAskOpen(false);
       this.setCircled(null);
     }).catch((error: unknown) => this.setStatus(toGrindError(error).message));
   }
@@ -691,16 +838,7 @@ export class WhiteboardClassroomView extends Component {
 
   private onPlayerState(): void {
     if (this.disposed) return;
-    const state = this.player.getView();
-    this.playButton.textContent = state.phase === 'playing' ? this.t('wb.pause') : this.t('wb.play');
-    this.playButton.setAttribute('aria-pressed', String(state.phase === 'playing'));
-    this.paceButton.textContent = state.pace === 'flow' ? this.t('wb.paceFlow') : this.t('wb.paceStep');
-    this.paceButton.setAttribute('aria-pressed', String(state.pace === 'flow'));
-    this.readingButton.setAttribute('aria-pressed', String(state.reading));
-    this.captionEl.textContent = state.caption || (state.phase === 'ready' ? this.t('wb.play') : '');
-    this.captionEl.setAttribute('data-phase', state.phase);
-    const rateSelect = this.dockEl.querySelector<HTMLSelectElement>('[data-role="rate-select"]');
-    if (rateSelect && rateSelect.value !== String(state.rate)) rateSelect.value = String(state.rate);
+    this.updateTransport();
     this.renderGuessPanel();
     const signature = this.boardSignature();
     if (signature !== this.lastBoardSignature) this.renderBoard();
@@ -834,6 +972,8 @@ export class WhiteboardClassroomView extends Component {
   }
 
   private renderPanels(force: boolean): void {
+    // The spoken session subscribes directly and owns the live microphone and draft.
+    if (this.retellOpen && this.options.integrations?.renderRetell && this.retellHostEl.childElementCount) return;
     const retellState = (this.view?.lecture.retells ?? []).map((round) => `${round.no}:${round.back ? `${round.back.say}:${round.back.marks.length}` : 'open'}:${round.lines.length}`).join(',');
     const signature = `${this.notesOpen}|${this.retellOpen}|${this.draftLines.length}|${retellState}|${this.view?.segments.length ?? 0}|${this.circled?.at ?? ''}|${this.circled?.spots.join(',') ?? ''}`;
     if (!force && signature === this.lastPanelSignature) return;
@@ -845,8 +985,10 @@ export class WhiteboardClassroomView extends Component {
     this.notesHostEl.replaceChildren();
     this.retellHostEl.replaceChildren();
     this.exportOutputEl = null;
-    this.notesHostEl.style.display = this.notesOpen ? 'block' : 'none';
-    this.retellHostEl.style.display = this.retellOpen ? 'block' : 'none';
+    this.notesButton.setAttribute('aria-pressed', String(this.notesOpen));
+    this.retellButton.setAttribute('aria-pressed', String(this.retellOpen));
+    this.notesHostEl.hidden = !this.notesOpen;
+    this.retellHostEl.hidden = !this.retellOpen;
     if (!this.notesOpen && !this.retellOpen) return;
     const scope = this.addChild(new Component());
     this.panelScope = scope;
@@ -1270,7 +1412,10 @@ export class WhiteboardClassroomView extends Component {
       drag.boxEl?.remove();
       const found = circledFromRegion(this.sheetEl, region);
       this.setCircleMode(false);
-      if (found) this.setCircled(found);
+      if (found) {
+        this.setCircled(found);
+        if (!this.retellOpen) this.setAskOpen(true);
+      }
       return;
     }
     this.clearPenCanvas();
@@ -1313,7 +1458,10 @@ export class WhiteboardClassroomView extends Component {
 
   private drawStrokePreview(points: readonly number[], kind: 'pen' | 'mark'): void {
     try {
-      const width = this.sheetEl.clientWidth || 800, height = this.sheetEl.scrollHeight || 600;
+      const view = this.penCanvas.ownerDocument.defaultView;
+      const ratio = view?.devicePixelRatio || 1;
+      const width = Math.round((this.sheetEl.clientWidth || REF_JOT_WIDTH) * ratio);
+      const height = Math.round((this.sheetEl.clientHeight || this.sheetEl.scrollHeight || 600) * ratio);
       if (this.penCanvas.width !== width) this.penCanvas.width = width;
       if (this.penCanvas.height !== height) this.penCanvas.height = height;
       const ctx = this.penCanvas.getContext('2d');
@@ -1325,8 +1473,13 @@ export class WhiteboardClassroomView extends Component {
         if (i === 0) ctx.moveTo(points[i]! * scale, points[i + 1]! * scale);
         else ctx.lineTo(points[i]! * scale, points[i + 1]! * scale);
       }
-      ctx.strokeStyle = kind === 'pen' ? '#2b6cb0' : '#ffd84d';
-      ctx.lineWidth = kind === 'pen' ? 2.2 : 12;
+      // Canvas accepts a computed color, whereas SVG can use a theme variable directly.
+      ctx.strokeStyle = this.jotColor === 'ink'
+        ? view?.getComputedStyle(this.penCanvas).color || '#20242b'
+        : JOT_COLOR_VALUES[this.jotColor];
+      ctx.globalAlpha = kind === 'mark' ? 0.35 : 1;
+      ctx.lineWidth = (kind === 'mark' ? 14 : 2.4) * scale;
+      ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
       ctx.stroke();
     } catch { /* persisted as SVG on release */ }
@@ -1350,7 +1503,7 @@ export class WhiteboardClassroomView extends Component {
 
   private toReferencePoint(clientX: number, clientY: number): { x: number; y: number } {
     const rect = this.sheetEl.getBoundingClientRect();
-    const width = Math.max(200, this.sheetEl.clientWidth || rect.width || REF_JOT_WIDTH);
+    const width = this.sheetEl.clientWidth || rect.width || REF_JOT_WIDTH;
     const factor = REF_JOT_WIDTH / width;
     return { x: (clientX - rect.left) * factor, y: (clientY - rect.top) * factor };
   }
@@ -1379,7 +1532,10 @@ export class WhiteboardClassroomView extends Component {
   private placeTextJotAtCenter(): void {
     const text = this.jotTextValue.trim();
     if (!text) { this.setStatus(this.t('wb.askRequired')); return; }
-    this.placeTextJot(REF_JOT_WIDTH * 0.3, 120, text);
+    const viewport = this.sheetWrapEl;
+    const scale = REF_JOT_WIDTH / (this.sheetEl.clientWidth || REF_JOT_WIDTH);
+    const y = viewport.scrollTop + (viewport.clientHeight || this.sheetEl.clientHeight) / 2;
+    this.placeTextJot(REF_JOT_WIDTH / 2, y * scale, text);
   }
 
   private placeTextJot(x: number, y: number, text: string): void {
@@ -1393,8 +1549,8 @@ export class WhiteboardClassroomView extends Component {
   private renderJots(): void {
     if (!this.jotsSvg) return;
     const doc = this.jotsSvg.ownerDocument;
-    const width = Math.max(200, this.sheetEl.clientWidth || 800);
-    const height = Math.max(300, this.sheetEl.scrollHeight || 600);
+    const width = this.sheetEl.clientWidth || REF_JOT_WIDTH;
+    const height = this.sheetEl.clientHeight || this.sheetEl.scrollHeight || 600;
     this.jotsSvg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     this.jotsSvg.replaceChildren();
     for (const el of this.groupsHostEl.querySelectorAll('.dsh-grind-wb-lit')) el.classList.remove('dsh-grind-wb-lit');
@@ -1475,13 +1631,28 @@ export class WhiteboardClassroomView extends Component {
 
   private onKeyDown(event: KeyboardEvent): void {
     const target = event.target as HTMLElement | null;
+    if (event.key === 'Escape' && !event.defaultPrevented) {
+      if (!this.popEl.hidden) {
+        this.setTuneOpen(false);
+        this.tuneButton.focus();
+      } else if (this.circleMode) this.setCircleMode(false);
+      else if (!this.penBarEl.hidden) this.setPenBarOpen(false);
+      else if (!this.askBarEl.hidden) this.setAskOpen(false);
+      else if (this.notesOpen || this.retellOpen) {
+        this.notesOpen = this.retellOpen = false;
+        this.renderPanels(true);
+      } else return;
+      event.preventDefault();
+      return;
+    }
     const inInput = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT';
+    if (inInput || event.defaultPrevented) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
       event.preventDefault();
       this.undoJots();
       return;
     }
-    if (inInput) return;
+    if (target?.closest('button, [role=slider]')) return;
     if (event.code === 'Space' || event.key === ' ') {
       event.preventDefault();
       if (this.player.getView().phase === 'playing') this.player.pause();
@@ -1498,7 +1669,13 @@ export class WhiteboardClassroomView extends Component {
   }
 
   private setStatus(text: string): void {
-    if (this.statusEl) this.statusEl.textContent = text;
+    if (!this.statusEl || this.disposed) return;
+    this.statusEl.textContent = text;
+    if (this.statusTimer !== undefined) window.clearTimeout(this.statusTimer);
+    this.statusTimer = window.setTimeout(() => {
+      this.statusEl.textContent = '';
+      this.statusTimer = undefined;
+    }, 5000);
   }
 
   private button(parent: HTMLElement, text: string, onClick: () => void, className?: string): HTMLButtonElement {
@@ -1511,7 +1688,7 @@ function guessButton(parent: HTMLElement, owner: Component, text: string, onClic
   const el = doc.createElement('button');
   el.type = 'button';
   el.textContent = text;
-  if (className) el.className = className;
+  el.className = className ? `dt2-btn ${className}` : 'dt2-btn';
   parent.appendChild(el);
   owner.registerDomEvent(el, 'click', onClick);
   return el;
@@ -1552,6 +1729,7 @@ export function createWhiteboardRouteRenderer(options: WhiteboardRouteOptions = 
     const voice = typeof options.voice === 'function' ? options.voice(ctx) : options.voice;
     const view = new WhiteboardClassroomView({
       parentEl: ctx.containerEl,
+      onBack: ctx.back,
       app: ctx.app,
       courseId: route.courseId,
       lessonId: route.lessonId,

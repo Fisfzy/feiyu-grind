@@ -9,7 +9,6 @@ import { Controls } from './algebra-controls';
 import { MatrixBoard } from './algebra-grid';
 import { type Board, Heading, type Selection } from './algebra-parts';
 import { Result } from './algebra-result';
-import { style } from './algebra-style';
 function Surface(
   props: ChalkViewProps & {
     l: Board['l'];
@@ -39,7 +38,6 @@ function Surface(
   return _jsxs('div', {
     className: 'ga-board' + (narrow ? ' ga-narrow' : ''),
     children: [
-      _jsx('style', { children: style }),
       _jsx(Heading, { ...cfg }),
       _jsx(MatrixBoard, { ...cfg }),
       !hidden && _jsx(Result, { ...cfg }),

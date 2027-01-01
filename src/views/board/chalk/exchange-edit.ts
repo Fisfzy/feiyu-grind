@@ -13,19 +13,6 @@ import { useEffect, useState } from '@/views/board/native';
 
 import type { Props } from './exchange-shared';
 import { Matrix } from './exchange-table';
-export const controls = `
-.dsh-grind-root .dt2-exchange .ex-editor{margin-top:10px;border-top:1px solid var(--ex-hair);padding-top:9px}
-.dsh-grind-root .dt2-exchange .ex-editor .ex-row{gap:6px}
-.dsh-grind-root .dt2-exchange .ex-editor select{max-width:115px;background:var(--ex-paper);border-color:var(--ex-hair);height:35px}
-.dsh-grind-root .dt2-exchange .ex-editor input[type=text]{width:82px;height:35px;padding-inline:6px;text-align:center;background:var(--ex-paper);border-color:var(--ex-hair)}
-.dsh-grind-root .dt2-exchange .ex-editor input[type=range]{appearance:auto;accent-color:var(--ex-blue);padding:0;width:min(270px,65%);margin:0;height:34px;cursor:ew-resize;touch-action:pan-y}
-.dsh-grind-root .dt2-exchange .ex-editor label{display:inline-flex;gap:4px;align-items:center;color:var(--ex-dim);font-size:13px}
-.dsh-grind-root .dt2-exchange .ex-editor label input{color:var(--ex-ink)}
-.dsh-grind-root .dt2-exchange .ex-editor .ex-row+.ex-row{margin-top:4px}
-.dsh-grind-root .dt2-exchange .ex-tabs{margin-bottom:10px}
-.dsh-grind-root .dt2-exchange .ex-tabs button{font-size:13px}
-.dsh-grind-root .dt2-exchange .ex-editor b{font-weight:600}
-`;
 function Field({ label, actual, onAccept }: { label: string; actual: string; onAccept: (s: string) => void }) {
   const [raw, set] = useState(actual);
   useEffect(() => set(actual), [actual]);
