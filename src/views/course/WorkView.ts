@@ -1,10 +1,11 @@
 import type { CoursePageModel } from '@/core/course/CourseService';
 import { asksBridge, isHandedIn, lastTurn, LINE_MAX, LINES_MAX, type Work, type WorkReview } from '@/core/model/course/work';
-import { renderInlineMath } from '@/views/board/render';
+import { createLine } from '@/views/design/words';
 import { createDiv, createEl, createSpan } from '@/views/shared/dom';
 import { SymbolPad } from '@/views/shared/symbolPad';
 
 import { type CourseViewContext, makeAlert, makeStatus, runUiAction } from './context';
+import { design, richLine } from './design';
 import { renderQuestionFigure } from './QuestionFigure';
 
 interface WorkSection {
@@ -17,8 +18,10 @@ interface WorkSection {
 export function renderWorkSwitch({ parent, ctx, model, onChanged }: WorkSection): void {
   const zh = model.locale === 'zh';
   const text = zh ? '课后过程题' : 'Step-by-step homework';
-  const errorEl = makeAlert(parent, parent.ownerDocument);
-  const button = ctx.controls.button(parent, ctx.component, {
+  const axis = parent.appendChild(createDiv({ className: 'dt2-ways-axis' }, parent.ownerDocument));
+  const errorEl = makeAlert(axis, parent.ownerDocument);
+  const button = ctx.controls.button(axis, ctx.component, {
+    className: 'dt2-way',
     text: text + (model.homework ? (zh ? ' · 已开启' : ' · On') : (zh ? ' · 已关闭' : ' · Off')),
     onClick: () => runUiAction({
       button, errorEl, signal: ctx.signal, onDone: onChanged,
@@ -55,49 +58,63 @@ export function renderWorkSection({ parent, ctx, model, work, drafts, onChanged 
   }, doc));
   const header = root.appendChild(createEl('header', {}, doc));
   header.appendChild(createEl('h3', { text: zh ? '课后题 · 写出过程' : 'Homework · Show your steps' }, doc));
-  renderInlineMath(header.appendChild(createDiv({ className: 'dsh-grind-work-question dt2-work-q' }, doc)), work.question);
-  renderQuestionFigure(root, work, !!review, component, ctx.i18n, locale)?.classList.add('dt2-still');
+  header.append(richLine(doc, 'dsh-grind-work-question dt2-work-q', work.question, true));
+  renderQuestionFigure(root, work, review?.verdict === 'right', component, ctx.i18n, locale);
   const statusEl = makeStatus(root, doc);
   const errorEl = makeAlert(root, doc);
 
-  const actionButton = (host: HTMLElement, id: string, text: string, action: () => Promise<unknown>, cta = false) => {
+  const actionButton = (host: HTMLElement, id: string, text: string, action: () => Promise<unknown>, accent = false) => {
     const button = ctx.controls.button(host, component, {
-      text, cta, className: cta ? 'dt2-btn dt2-btn-lg dt2-btn-accent' : 'dt2-btn',
+      text, className: accent ? 'dt2-btn dt2-btn-lg dt2-btn-accent' : 'dt2-btn',
       onClick: () => runUiAction({ button, action, statusEl, errorEl, signal, onDone: onChanged }),
     });
     button.el.setAttribute('data-action', id);
     return button;
   };
 
-  if (turn?.lines.length) {
+  const editing = !turn || (!!review && review.verdict !== 'right' && drafts.has(lessonId));
+  const tutorMessage = (): HTMLDivElement => {
+    const said = root.appendChild(createDiv({ className: 'dsh-grind-work-feedback dt2-work-said' }, doc));
+    const face = design.createTutorFace(doc, { size: 40 });
+    if (face) said.append(face);
+    return said;
+  };
+  if (!editing && turn?.lines.length) {
     const steps = root.appendChild(createEl('ol', { className: 'dsh-grind-work-steps dt2-written' }, doc));
     turn.lines.forEach((line, i) => {
       const li = steps.appendChild(createEl('li', {}, doc));
       if (i + 1 === review?.line) li.setAttribute('data-mark', review.verdict);
       li.appendChild(createSpan({ text: String(i + 1), attrs: { 'aria-hidden': 'true' } }, doc));
-      renderInlineMath(li.appendChild(createEl('p', {}, doc)), line);
+      li.appendChild(createEl('p', {}, doc)).append(createLine(doc, line, true));
     });
   }
   if (isHandedIn(work)) {
-    statusEl.textContent = zh ? '已提交，等待导师批改。' : 'Submitted for review.';
-    actionButton(root, 'work-again', zh ? '再请导师看' : 'Ask the tutor again', () => service.retryWork(courseId, lessonId, signal));
+    const feedback = tutorMessage().appendChild(createDiv({ attrs: { role: 'status' } }, doc));
+    feedback.append(zh ? '已提交，等待导师批改。' : 'Submitted for review.');
+    actionButton(feedback.appendChild(createDiv({ className: 'dt2-row' }, doc)), 'work-again', zh ? '再请导师看' : 'Ask the tutor again', () => service.retryWork(courseId, lessonId, signal));
     return;
   }
   if (review) {
-    const said = root.appendChild(createDiv({
-      className: 'dsh-grind-work-feedback dt2-work-said',
-      attrs: { 'data-work-review': review.verdict, 'data-verdict': review.verdict },
-    }, doc));
+    const said = tutorMessage();
+    said.dataset.workReview = review.verdict;
+    said.dataset.verdict = review.verdict;
     const feedback = said.appendChild(createDiv({}, doc));
     feedback.appendChild(createEl('b', { text: verdictText(review, zh) }, doc));
-    renderInlineMath(feedback.appendChild(createDiv({}, doc)), review.say);
+    feedback.append(createLine(doc, review.say, true));
     if (review.before && asksBridge(work)) {
-      const bridge = root.appendChild(createDiv({ className: 'dt2-work-bridge', text: review.before.title + ' · ' + review.before.why }, doc));
+      const bridge = root.appendChild(richLine(doc, 'dt2-work-bridge', review.before.title + ' · ' + review.before.why));
       const row = bridge.appendChild(createDiv({ className: 'dt2-row' }, doc));
       actionButton(row, 'work-bridge-yes', zh ? '加一节补基础' : 'Add a prerequisite lesson', () => service.bridgeWork(courseId, lessonId, true, signal));
       actionButton(row, 'work-bridge-no', zh ? '不用，继续' : 'Continue without it', () => service.bridgeWork(courseId, lessonId, false, signal));
     }
     if (review.verdict === 'right') return;
+    if (!editing) {
+      const row = feedback.appendChild(createDiv({ className: 'dt2-row' }, doc));
+      actionButton(row, 'work-edit', zh ? '继续写' : 'Edit steps', async () => {
+        drafts.set(lessonId, turn.lines.join('\n'));
+      }, true);
+      return;
+    }
   }
   if (work.skippedAt) statusEl.textContent = zh ? '已跳过，随时可以回来写。' : 'Skipped. You can return any time.';
   const hint = zh ? '一行写一步，写不下去可以点「我卡在这里」，一步没写也可以。' : 'One step per line. You can stop at any step, even before the first.';
@@ -111,11 +128,22 @@ export function renderWorkSection({ parent, ctx, model, work, drafts, onChanged 
   const actions = root.appendChild(createDiv({ className: 'dt2-work-send' }, doc));
   const lines = (): string[] => input.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const submit = async (stuck: boolean): Promise<void> => {
-    await service.submitWork(courseId, lessonId, lines(), stuck, signal);
-    drafts.delete(lessonId);
+    const buttons = actions.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
+    input.readOnly = true;
+    for (const button of buttons) button.disabled = true;
+    try {
+      await service.submitWork(courseId, lessonId, lines(), stuck, signal);
+      drafts.delete(lessonId);
+    } finally {
+      input.readOnly = false;
+      for (const button of buttons) button.disabled = false;
+    }
   };
   const send = actionButton(actions, 'work-submit', review ? (zh ? '改好再交' : 'Submit corrections') : (zh ? '写完了，给导师看' : 'Submit for review'), () => submit(false), true);
   const stuck = actionButton(actions, 'work-stuck', zh ? '我卡在这里' : 'I am stuck here', () => submit(true));
+  if (review) actionButton(actions, 'work-cancel-edit', zh ? '取消修改' : 'Cancel edits', async () => {
+    drafts.delete(lessonId);
+  });
   if (!turn && !work.skippedAt) actionButton(actions, 'work-skip', zh ? '这次不做' : 'Skip this time', () => service.skipWork(courseId, lessonId, signal));
   const validate = (): void => {
     const steps = lines();

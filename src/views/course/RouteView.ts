@@ -1,10 +1,15 @@
+import { Component } from 'obsidian';
+
 import type { RouteLessonInput } from '@/contracts/controller';
 import type { CoursePageModel } from '@/core/course/CourseService';
+import { unitsOf } from '@/core/model/course/units';
 import { ROUTE_RULES } from '@/core/model/rules';
-import { createDiv, createEl } from '@/views/shared/dom';
+import { createLine } from '@/views/design/words';
+import { createDiv, createEl, createSpan } from '@/views/shared/dom';
 
 import type { CourseViewContext } from './context';
 import { copyFor, makeAlert, makeStatus, runUiAction } from './context';
+import { design, richLine } from './design';
 
 export interface RouteSectionState {
   editing: boolean;
@@ -22,14 +27,18 @@ export interface RouteSectionOptions {
   readonly ctx: CourseViewContext;
   readonly state: RouteSectionState;
   readonly onChanged: () => Promise<void> | void;
+  readonly preferences?: HTMLElement;
   readonly onSelectLesson?: (lessonId: string | undefined) => void;
 }
 
 export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
-  const { parent, model, ctx, state, onChanged } = options;
+  const { parent, model, state, onChanged } = options;
+  const scope = options.ctx.component.addChild(new Component());
+  const ctx = { ...options.ctx, component: scope };
+  const zh = model.locale === 'zh';
   const copy = copyFor(ctx, model.locale);
   const doc = parent.ownerDocument;
-  const root = createDiv({ className: 'dsh-grind-route', attrs: { 'data-phase': model.phase } }, doc);
+  const root = createDiv({ className: 'dsh-grind-route dt2-route', attrs: { 'data-phase': model.phase } }, doc);
   parent.appendChild(root);
 
   const status = makeStatus(root, doc);
@@ -40,13 +49,30 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
     return root;
   }
 
-  const summary = createDiv({ className: 'dsh-grind-route-summary' }, doc);
+  const header = root.appendChild(createEl('header', { className: 'dt2-route-head' }, doc));
+  header.append(design.createCover(doc, model.title));
+  const heading = header.appendChild(createDiv({}, doc));
+  heading.append(createEl('p', { className: 'dt2-route-kind', text: copy.routeTitle }, doc));
+  heading.appendChild(createEl('h1', {}, doc)).append(createLine(doc, model.title));
+  const summary = createDiv({ className: 'dsh-grind-route-summary dt2-muted' }, doc);
   const minutes = model.schedule?.totalMinutes ?? model.lessons.reduce((s, l) => s + l.minutes, 0);
   summary.textContent = model.locale === 'zh' ? `${model.lessons.length} 节 · 约 ${minutes} 分钟` : `${model.lessons.length} lessons · about ${minutes} min`;
-  root.appendChild(summary);
+  heading.append(summary);
 
-  const lessonsHost = createDiv({ className: 'dsh-grind-route-lessons' }, doc);
-  root.appendChild(lessonsHost);
+  const body = root.appendChild(createDiv({ className: 'dt2-route-body' }, doc));
+  body.toggleAttribute('data-draft', model.phase === 'draft');
+  const main = body.appendChild(createDiv({ className: 'dt2-route-main' }, doc));
+  const side = body.appendChild(createEl('aside', { className: 'dt2-route-side' }, doc));
+  if (model.planNote) {
+    const note = side.appendChild(createEl('p', { className: 'dt2-route-note' }, doc));
+    const face = design.createTutorFace(doc, { size: 34 });
+    if (face) note.append(face);
+    note.append(createLine(doc, model.planNote));
+  }
+  if (options.preferences) side.append(options.preferences);
+  const lessonsHost = main.appendChild(createDiv({
+    className: 'dsh-grind-route-lessons ' + (state.editing ? 'dt2-edit-list' : 'dt2-units'),
+  }, doc));
 
   if (state.editing) {
     if (state.draft.length === 0) {
@@ -63,8 +89,11 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
     }
     state.draft.forEach((draftLesson, index) => {
       const before = model.lessons.find((l) => l.id === draftLesson.id);
-      const row = createDiv({ className: 'dsh-grind-route-edit-row', attrs: { 'data-lesson-id': draftLesson.id, 'data-index': String(index) } }, doc);
-      const titleInput = ctx.controls.text(row, ctx.component, { value: draftLesson.title, ariaLabel: `${copy.routeTitle} title` });
+      const row = createDiv({ className: 'dsh-grind-route-edit-row dt2-edit-row', attrs: { 'data-lesson-id': draftLesson.id, 'data-index': String(index) } }, doc);
+      row.append(createSpan({ className: 'dt2-edit-no', text: String(index + 1) }, doc));
+      const fields = row.appendChild(createDiv({ className: 'dt2-edit-fields' }, doc));
+      const titleInput = ctx.controls.text(fields, scope, { value: draftLesson.title, ariaLabel: zh ? '课节名称' : 'Lesson title' });
+      titleInput.el.classList.add('dt2-input');
       titleInput.el.setAttribute('data-field', 'title');
       const kindSelect = ctx.controls.select(row, ctx.component, {
         options: [
@@ -73,37 +102,48 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
         ],
         value: draftLesson.kind ?? 'lesson',
       });
+      kindSelect.el.classList.add('dt2-input');
+      kindSelect.el.setAttribute('aria-label', zh ? '课节类型' : 'Lesson type');
       kindSelect.el.setAttribute('data-field', 'kind');
 
       const numRow = createDiv({ className: 'dsh-grind-route-edit-nums' }, doc);
       row.appendChild(numRow);
-      const dayInput = createEl('input', { attrs: { type: 'number', min: '1', 'data-field': 'day', 'aria-label': 'day' } }, doc);
-      dayInput.value = String(draftLesson.day);
-      numRow.appendChild(dayInput);
-      const minInput = createEl('input', { attrs: { type: 'number', min: '5', max: '90', 'data-field': 'minutes', 'aria-label': 'minutes' } }, doc);
-      minInput.value = String(draftLesson.minutes);
-      numRow.appendChild(minInput);
-      dayInput.addEventListener('change', () => {
+      const numberField = (field: 'day' | 'minutes', label: string, min: number): HTMLInputElement => {
+        const parentLabel = numRow.appendChild(createEl('label', { text: label }, doc));
+        const input = parentLabel.appendChild(createEl('input', {
+          className: 'dt2-input', attrs: { type: 'number', min: String(min), 'data-field': field },
+        }, doc));
+        input.value = String(draftLesson[field]);
+        return input;
+      };
+      const dayInput = numberField('day', zh ? '第几天' : 'Day', 1);
+      const minInput = numberField('minutes', zh ? '分钟' : 'Minutes', 5);
+      minInput.max = '90';
+      scope.registerDomEvent(dayInput, 'change', () => {
         draftLesson.day = Math.max(1, Math.round(Number(dayInput.value) || 1));
       });
-      minInput.addEventListener('change', () => {
+      scope.registerDomEvent(minInput, 'change', () => {
         draftLesson.minutes = Math.round(Number(minInput.value) || 5);
       });
-      titleInput.el.addEventListener('input', () => {
+      scope.registerDomEvent(titleInput.el, 'input', () => {
         draftLesson.title = titleInput.getValue();
       });
-      kindSelect.el.addEventListener('change', () => {
+      scope.registerDomEvent(kindSelect.el, 'change', () => {
         draftLesson.kind = kindSelect.getValue() === 'test' ? 'test' : 'lesson';
       });
 
-      const goalInput = ctx.controls.text(row, ctx.component, { value: draftLesson.goal, placeholder: 'goal' });
+      const goalLabel = zh ? '学习目标' : 'Learning goal';
+      const goalInput = ctx.controls.text(fields, scope, { value: draftLesson.goal, placeholder: goalLabel, ariaLabel: goalLabel });
+      goalInput.el.classList.add('dt2-input', 'dt2-edit-goal');
       goalInput.el.setAttribute('data-field', 'goal');
-      goalInput.el.addEventListener('input', () => {
+      scope.registerDomEvent(goalInput.el, 'input', () => {
         draftLesson.goal = goalInput.getValue();
       });
-      const pointsArea = ctx.controls.textarea(row, ctx.component, { value: draftLesson.points.join('\n'), placeholder: 'points (one per line)' });
+      const pointsLabel = zh ? '知识点（每行一个）' : 'Points (one per line)';
+      const pointsArea = ctx.controls.textarea(fields, scope, { value: draftLesson.points.join('\n'), placeholder: pointsLabel, ariaLabel: pointsLabel });
+      pointsArea.el.classList.add('dt2-input');
       pointsArea.el.setAttribute('data-field', 'points');
-      pointsArea.el.addEventListener('input', () => {
+      scope.registerDomEvent(pointsArea.el, 'input', () => {
         draftLesson.points = pointsArea
           .getValue()
           .split('\n')
@@ -111,10 +151,12 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
           .filter(Boolean);
       });
 
-      const rowActions = createDiv({ className: 'dsh-grind-route-edit-actions' }, doc);
+      const rowActions = createDiv({ className: 'dsh-grind-route-edit-actions dt2-edit-tools dt2-row' }, doc);
       row.appendChild(rowActions);
       const upBtn = ctx.controls.button(rowActions, ctx.component, {
+        className: 'dt2-btn',
         text: copy.moveUp,
+        disabled: index === 0,
         onClick: () => {
           if (index <= 0) return;
           const item = state.draft[index]!;
@@ -127,7 +169,9 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
       });
       upBtn.el.setAttribute('data-action', 'move-up');
       const downBtn = ctx.controls.button(rowActions, ctx.component, {
+        className: 'dt2-btn',
         text: copy.moveDown,
+        disabled: index + 1 === state.draft.length,
         onClick: () => {
           if (index >= state.draft.length - 1) return;
           const item = state.draft[index]!;
@@ -140,6 +184,7 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
       });
       downBtn.el.setAttribute('data-action', 'move-down');
       const removeBtn = ctx.controls.button(rowActions, ctx.component, {
+        className: 'dt2-btn',
         text: copy.remove,
         destructive: true,
         disabled: before?.started === true,
@@ -153,8 +198,8 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
       lessonsHost.appendChild(row);
     });
 
-    const editActions = createDiv({ className: 'dsh-grind-route-edit-bar' }, doc);
-    root.appendChild(editActions);
+    const editActions = createDiv({ className: 'dsh-grind-route-edit-bar dt2-row' }, doc);
+    main.appendChild(editActions);
     const nextTempId = (): string => {
       const used = new Set(state.draft.map((l) => Number(l.id.slice(1)) || 0));
       let n = Math.max(0, ...used) + 1;
@@ -162,6 +207,7 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
       return `l${n}`;
     };
     const addLessonBtn = ctx.controls.button(editActions, ctx.component, {
+      className: 'dt2-btn',
       text: copy.addLesson,
       onClick: () => {
         state.draft.push({
@@ -178,6 +224,7 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
     });
     addLessonBtn.el.setAttribute('data-action', 'add-lesson');
     const addTestBtn = ctx.controls.button(editActions, ctx.component, {
+      className: 'dt2-btn',
       text: copy.addTest,
       onClick: () => {
         state.draft.push({
@@ -196,7 +243,7 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
 
     const saveBtn = ctx.controls.button(editActions, ctx.component, {
       text: copy.editDone,
-      cta: true,
+      className: 'dt2-btn dt2-btn-accent',
       onClick: () => {
         runUiAction({
           button: saveBtn,
@@ -206,8 +253,8 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
           action: async () => {
             const cleaned = state.draft.map((l) => ({
               ...l,
-              title: l.title.trim() || '未命名',
-              points: l.points.length ? l.points : ['要点：待导师上课时补充'],
+              title: l.title.trim() || (zh ? '未命名' : 'Untitled'),
+              points: l.points.length ? l.points : [zh ? '要点：待导师上课时补充' : 'Points to be added by the tutor'],
               minutes: Math.min(90, Math.max(5, Math.round(l.minutes))),
             }));
             await ctx.controller.updateRoute(model.courseId, cleaned, ctx.signal);
@@ -220,6 +267,7 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
     });
     saveBtn.el.setAttribute('data-action', 'save-route');
     const cancelBtn = ctx.controls.button(editActions, ctx.component, {
+      className: 'dt2-btn',
       text: copy.editCancel,
       onClick: () => {
         state.editing = false;
@@ -229,169 +277,219 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
     });
     cancelBtn.el.setAttribute('data-action', 'cancel-edit');
   } else {
-    model.lessons.forEach((lesson) => {
-      const row = createDiv(
-        { className: `dsh-grind-lesson-row${state.selectedLessonId === lesson.id ? ' is-selected' : ''}`, attrs: { 'data-lesson-id': lesson.id } },
-        doc,
-      );
-      const stateLabel = lesson.done ? copy.lessonDone : lesson.taught ? copy.lessonTaught : lesson.started ? copy.lessonStarted : copy.lessonNew;
-      row.appendChild(
-        createDiv({ className: 'dsh-grind-lesson-heading' }, doc),
-      );
-      const heading = row.lastElementChild as HTMLElement;
-      heading.textContent = `${lesson.title}${lesson.kind === 'test' ? (model.locale === 'zh' ? '（测试）' : ' (test)') : ''} · ${copy.day(lesson.day)} · ${copy.minutes(lesson.minutes)} · ${stateLabel}`;
-      if (lesson.quiz) {
-        row.appendChild(createDiv({ className: 'dsh-grind-lesson-quiz-meta', text: `${lesson.quiz.correct}/${lesson.quiz.answered} (${lesson.quiz.items.length})` }, doc));
-      }
-      row.appendChild(createDiv({ className: 'dsh-grind-muted', text: lesson.goal }, doc));
-
-      const actions = createDiv({ className: 'dsh-grind-lesson-actions' }, doc);
-      row.appendChild(actions);
-      const openBtn = ctx.controls.button(actions, ctx.component, {
-        text: copy.openLesson,
-        onClick: () => {
-          runUiAction({
-            button: openBtn,
-            statusEl: status,
-            errorEl: alert,
-            signal: ctx.signal,
-            action: async () => {
-              await ctx.controller.openLesson(model.courseId, lesson.id, ctx.signal);
-              state.selectedLessonId = lesson.id;
-              if (lesson.kind === 'test') {
-                await onChanged();
-                return;
-              }
-              ctx.navigate({ kind: 'whiteboard', courseId: model.courseId, lessonId: lesson.id });
-            },
-            onDone: async () => {
-              if (lesson.kind === 'test') await onChanged();
-            },
-          });
-        },
-      });
-      openBtn.el.setAttribute('data-action', 'open-lesson');
-
-      const quizBtn = ctx.controls.button(actions, ctx.component, {
-        text: copy.quizTab,
-        onClick: () => {
-          state.selectedLessonId = lesson.id;
-          if (options.onSelectLesson) options.onSelectLesson(lesson.id);
-          runUiAction({
-            button: quizBtn,
-            statusEl: status,
-            errorEl: alert,
-            signal: ctx.signal,
-            action: async () => {
-              if (!lesson.quiz) await ctx.service.requestQuiz(model.courseId, lesson.id, ctx.signal);
-            },
-            onDone: onChanged,
-          });
-        },
-      });
-      quizBtn.el.setAttribute('data-action', 'show-quiz');
-
-      if (model.confirmed && lesson.kind === 'lesson' && lesson.taught) {
-        const reteachBtn = ctx.controls.button(actions, ctx.component, {
-          text: copy.reteach,
+    const units = unitsOf(model.lessons);
+    const current = state.selectedLessonId ?? model.nextLessonId ?? model.lessons[0]?.id;
+    units.forEach((unit, number) => {
+      const group = lessonsHost.appendChild(createEl('section', { className: 'dt2-unit dt2-unit-' + number % 4 }, doc));
+      const head = group.appendChild(createEl('header', { className: 'dt2-unit-head' }, doc));
+      head.append(createEl('b', { text: String(number + 1), attrs: { 'aria-hidden': 'true' } }, doc));
+      const label = zh ? `第 ${number + 1} 单元` : `Unit ${number + 1}`;
+      head.appendChild(createEl('h2', {}, doc)).append(createLine(doc, unit.name ?? (units.length > 1 ? label : copy.lessons)));
+      const stats = head.appendChild(createDiv({ className: 'dt2-unit-side' }, doc));
+      const done = unit.lessons.filter((lesson) => lesson.done).length;
+      stats.append(createEl('small', { text: `${done}/${unit.lessons.length} · ${copy.minutes(unit.lessons.reduce((sum, lesson) => sum + lesson.minutes, 0))}` }, doc));
+      const list = group.appendChild(createEl('ul', { className: 'dt2-unit-list' }, doc));
+      unit.lessons.forEach((lesson, offset) => {
+        const active = current === lesson.id;
+        const row = list.appendChild(createEl('li', {
+          className: 'dsh-grind-lesson-row dt2-line' + (active ? ' is-selected' : ''),
+          attrs: { 'data-lesson-id': lesson.id, 'data-state': lesson.done ? 'done' : active ? 'now' : 'later' },
+        }, doc));
+        row.toggleAttribute('data-open', active);
+        const toggle = ctx.controls.button(row, scope, {
+          text: '', className: 'dsh-grind-lesson-heading dt2-line-open dt2-stop',
+          onClick: () => {
+            detail.hidden = !detail.hidden;
+            row.toggleAttribute('data-open', !detail.hidden);
+            toggle.el.setAttribute('aria-expanded', String(!detail.hidden));
+          },
+        });
+        toggle.el.dataset.kind = lesson.kind;
+        toggle.el.dataset.state = row.dataset.state;
+        toggle.el.setAttribute('aria-expanded', String(active));
+        const dot = toggle.el.appendChild(createSpan({ className: 'dt2-line-no dt2-stop-dot' }, doc));
+        if (lesson.done || lesson.kind === 'test') dot.append(design.createIcon(doc, lesson.done ? 'check' : 'quiz', 15));
+        else dot.append(String(unit.from + offset + 1));
+        const name = toggle.el.appendChild(createSpan({ className: 'dt2-line-name' }, doc));
+        name.append(createLine(doc, lesson.title));
+        const stateLabel = lesson.done ? copy.lessonDone : lesson.taught ? copy.lessonTaught : lesson.started ? copy.lessonStarted : copy.lessonNew;
+        const kind = lesson.kind === 'test' ? (zh ? '测试 · ' : 'Test · ') : '';
+        name.append(createEl('small', { text: kind + stateLabel }, doc));
+        const pips = toggle.el.appendChild(createSpan({ className: 'dt2-pips', attrs: { 'aria-hidden': 'true' } }, doc));
+        const detail = row.appendChild(createDiv({ className: 'dt2-lesson' }, doc));
+        detail.hidden = !active;
+        detail.append(richLine(doc, 'dt2-muted', lesson.goal));
+        const points = detail.appendChild(createEl('ul', { className: 'dt2-points' }, doc));
+        lesson.points.forEach((point, i) => {
+          const mark = lesson.marks[i];
+          const result = mark?.missed ? 'missed' : mark?.right ? 'right' : mark?.unfound ? 'unfound' : mark?.heard ? 'heard' : 'new';
+          pips.append(createEl('i', { attrs: { 'data-point': result } }, doc));
+          const line = points.appendChild(createEl('li', { attrs: { 'data-point': result } }, doc));
+          line.append(createEl('i', { className: 'dt2-point-dot' }, doc), createLine(doc, point));
+        });
+        toggle.el.append(createSpan({ className: 'dt2-line-when', text: copy.day(lesson.day) }, doc),
+          createSpan({ className: 'dt2-line-long', text: copy.minutes(lesson.minutes) }, doc), design.createIcon(doc, 'down', 16));
+        if (lesson.quiz) {
+          detail.append(createDiv({ className: 'dsh-grind-lesson-quiz-meta dt2-muted', text: copy.quizResult(lesson.quiz.correct, lesson.quiz.answered) }, doc));
+        }
+        const actions = detail.appendChild(createDiv({ className: 'dsh-grind-lesson-actions dt2-row' }, doc));
+        const openBtn = ctx.controls.button(actions, ctx.component, {
+          className: 'dt2-btn',
+          text: copy.openLesson,
           onClick: () => {
             runUiAction({
-              button: reteachBtn,
+              button: openBtn,
               statusEl: status,
               errorEl: alert,
               signal: ctx.signal,
-              action: () => ctx.service.reteachLesson(model.courseId, lesson.id, undefined, ctx.signal),
+              action: async () => {
+                await ctx.controller.openLesson(model.courseId, lesson.id, ctx.signal);
+                state.selectedLessonId = lesson.id;
+                if (lesson.kind === 'test') {
+                  options.onSelectLesson?.(lesson.id);
+                  return;
+                }
+                ctx.navigate({ kind: 'whiteboard', courseId: model.courseId, lessonId: lesson.id });
+              },
+              onDone: async () => {
+                if (lesson.kind === 'test') await onChanged();
+              },
+            });
+          },
+        });
+        openBtn.el.setAttribute('data-action', 'open-lesson');
+
+        const quizBtn = ctx.controls.button(actions, ctx.component, {
+          className: 'dt2-btn',
+          text: copy.quizTab,
+          onClick: () => {
+            state.selectedLessonId = lesson.id;
+            if (options.onSelectLesson) options.onSelectLesson(lesson.id);
+            runUiAction({
+              button: quizBtn,
+              statusEl: status,
+              errorEl: alert,
+              signal: ctx.signal,
+              action: async () => {
+                if (!lesson.quiz) await ctx.service.requestQuiz(model.courseId, lesson.id, ctx.signal);
+              },
               onDone: onChanged,
             });
           },
         });
-        reteachBtn.el.setAttribute('data-action', 'reteach');
-      }
+        quizBtn.el.setAttribute('data-action', 'show-quiz');
 
-      if (lesson.half?.rest) {
-        const restBtn = ctx.controls.button(actions, ctx.component, {
-          text: copy.renewRest,
-          onClick: () => {
-            runUiAction({
-              button: restBtn,
-              statusEl: status,
-              errorEl: alert,
-              signal: ctx.signal,
-              action: () => ctx.service.renewLessonRest(model.courseId, lesson.id, ctx.signal),
-              onDone: onChanged,
-            });
-          },
-        });
-        restBtn.el.setAttribute('data-action', 'renew-rest');
-        const keepBtn = ctx.controls.button(actions, ctx.component, {
-          text: copy.keepOld,
-          onClick: () => {
-            runUiAction({
-              button: keepBtn,
-              statusEl: status,
-              errorEl: alert,
-              signal: ctx.signal,
-              action: () => ctx.service.keepLessonOld(model.courseId, lesson.id),
-              onDone: onChanged,
-            });
-          },
-        });
-        keepBtn.el.setAttribute('data-action', 'keep-old');
-      }
-
-      if (lesson.pauses.length > 0) {
-        const checkBtn = ctx.controls.button(actions, ctx.component, {
-          text: copy.checkPauses,
-          onClick: () => {
-            runUiAction({
-              button: checkBtn,
-              statusEl: status,
-              errorEl: alert,
-              signal: ctx.signal,
-              action: () => ctx.service.requestCheck(model.courseId, lesson.id, ctx.signal),
-              onDone: onChanged,
-            });
-          },
-        });
-        checkBtn.el.setAttribute('data-action', 'check-pauses');
-      }
-
-      const weakPoints = lesson.marks
-        .map((mark, i) => ({ mark, i }))
-        .filter(({ mark }) => mark.unfound || (mark.again && !mark.again.mended) || (mark.missed && lesson.done));
-      if (model.confirmed && weakPoints.length > 0) {
-        const pointsHost = createDiv({ className: 'dsh-grind-makeup-points' }, doc);
-        row.appendChild(pointsHost);
-        for (const { i } of weakPoints) {
-          const pointLabel = lesson.points[i] ?? `point ${i + 1}`;
-          const mendBtn = ctx.controls.button(pointsHost, ctx.component, {
-            text: `${copy.makeup}：${pointLabel}`,
+        if (model.confirmed && lesson.kind === 'lesson' && lesson.taught) {
+          const reteachBtn = ctx.controls.button(actions, ctx.component, {
+            className: 'dt2-btn',
+            text: copy.reteach,
             onClick: () => {
               runUiAction({
-                button: mendBtn,
+                button: reteachBtn,
                 statusEl: status,
                 errorEl: alert,
                 signal: ctx.signal,
-                action: () => ctx.service.makeupPoint(model.courseId, lesson.id, i + 1, undefined, ctx.signal),
+                action: () => ctx.service.reteachLesson(model.courseId, lesson.id, undefined, ctx.signal),
                 onDone: onChanged,
               });
             },
           });
-          mendBtn.el.setAttribute('data-action', 'makeup-point');
-          mendBtn.el.setAttribute('data-point', String(i + 1));
+          reteachBtn.el.setAttribute('data-action', 'reteach');
         }
-      }
-      lessonsHost.appendChild(row);
+
+        if (lesson.half?.rest) {
+          const restBtn = ctx.controls.button(actions, ctx.component, {
+            className: 'dt2-btn',
+            text: copy.renewRest,
+            onClick: () => {
+              runUiAction({
+                button: restBtn,
+                statusEl: status,
+                errorEl: alert,
+                signal: ctx.signal,
+                action: () => ctx.service.renewLessonRest(model.courseId, lesson.id, ctx.signal),
+                onDone: onChanged,
+              });
+            },
+          });
+          restBtn.el.setAttribute('data-action', 'renew-rest');
+          const keepBtn = ctx.controls.button(actions, ctx.component, {
+            className: 'dt2-btn',
+            text: copy.keepOld,
+            onClick: () => {
+              runUiAction({
+                button: keepBtn,
+                statusEl: status,
+                errorEl: alert,
+                signal: ctx.signal,
+                action: () => ctx.service.keepLessonOld(model.courseId, lesson.id),
+                onDone: onChanged,
+              });
+            },
+          });
+          keepBtn.el.setAttribute('data-action', 'keep-old');
+        }
+
+        if (lesson.pauses.length > 0) {
+          const checkBtn = ctx.controls.button(actions, ctx.component, {
+            className: 'dt2-btn',
+            text: copy.checkPauses,
+            onClick: () => {
+              runUiAction({
+                button: checkBtn,
+                statusEl: status,
+                errorEl: alert,
+                signal: ctx.signal,
+                action: async () => {
+                  await ctx.service.requestCheck(model.courseId, lesson.id, ctx.signal);
+                  options.onSelectLesson?.(lesson.id);
+                },
+                onDone: onChanged,
+              });
+            },
+          });
+          checkBtn.el.setAttribute('data-action', 'check-pauses');
+        }
+
+        const weakPoints = lesson.marks
+          .map((mark, i) => ({ mark, i }))
+          .filter(({ mark }) => mark.unfound || (mark.again && !mark.again.mended) || (mark.missed && lesson.done));
+        if (model.confirmed && weakPoints.length > 0) {
+          const pointsHost = createDiv({ className: 'dsh-grind-makeup-points dt2-row' }, doc);
+          detail.appendChild(pointsHost);
+          for (const { i } of weakPoints) {
+            const pointLabel = lesson.points[i] ?? `point ${i + 1}`;
+            const mendBtn = ctx.controls.button(pointsHost, ctx.component, {
+              className: 'dt2-btn',
+              text: '',
+              onClick: () => {
+                runUiAction({
+                  button: mendBtn,
+                  statusEl: status,
+                  errorEl: alert,
+                  signal: ctx.signal,
+                  action: () => ctx.service.makeupPoint(model.courseId, lesson.id, i + 1, undefined, ctx.signal),
+                  onDone: onChanged,
+                });
+              },
+            });
+            mendBtn.el.append(createLine(doc, copy.makeup + ' · ' + pointLabel));
+            mendBtn.el.setAttribute('data-action', 'makeup-point');
+            mendBtn.el.setAttribute('data-point', String(i + 1));
+          }
+        }
+      });
     });
   }
 
-  const bottomBar = createDiv({ className: 'dsh-grind-route-bottom' }, doc);
-  root.appendChild(bottomBar);
+  const bottomBar = body.appendChild(createEl('footer', { className: 'dsh-grind-route-bottom dt2-route-foot' }, doc));
   if (model.phase === 'draft' && !state.editing) {
-    bottomBar.appendChild(createDiv({ className: 'dsh-grind-muted', text: copy.confirmHint }, doc));
-    const confirmBtn = ctx.controls.button(bottomBar, ctx.component, {
+    bottomBar.classList.add('dt2-route-foot-draft');
+    bottomBar.appendChild(createDiv({ className: 'dt2-muted', text: copy.confirmHint }, doc));
+    const actions = bottomBar.appendChild(createDiv({ className: 'dt2-row' }, doc));
+    const confirmBtn = ctx.controls.button(actions, scope, {
       text: copy.confirm,
-      cta: true,
+      className: 'dt2-btn dt2-btn-accent',
       onClick: () => {
         runUiAction({
           button: confirmBtn,
@@ -404,7 +502,8 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
       },
     });
     confirmBtn.el.setAttribute('data-action', 'confirm-route');
-    const editBtn = ctx.controls.button(bottomBar, ctx.component, {
+    const editBtn = ctx.controls.button(actions, scope, {
+      className: 'dt2-btn',
       text: copy.edit,
       onClick: () => {
         state.editing = true;
@@ -415,11 +514,13 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
     editBtn.el.setAttribute('data-action', 'start-edit-route');
   }
 
-  const changeRow = createDiv({ className: 'dsh-grind-route-ask' }, doc);
+  const changeRow = createDiv({ className: 'dsh-grind-route-ask dt2-row' }, doc);
   bottomBar.appendChild(changeRow);
   const changeInput = ctx.controls.text(changeRow, ctx.component, { placeholder: copy.askChange, ariaLabel: copy.askChangeSend });
+  changeInput.el.classList.add('dt2-input');
   changeInput.el.setAttribute('data-route-ask-input', '1');
   const changeBtn = ctx.controls.button(changeRow, ctx.component, {
+    className: 'dt2-btn',
     text: copy.askChangeSend,
     onClick: () => {
       const text = changeInput.getValue().trim();
@@ -441,11 +542,13 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
   changeBtn.el.setAttribute('data-action', 'ask-route-change');
 
   if (model.confirmed) {
-    const supRow = createDiv({ className: 'dsh-grind-route-supplement' }, doc);
+    const supRow = createDiv({ className: 'dsh-grind-route-supplement dt2-row' }, doc);
     bottomBar.appendChild(supRow);
     const supInput = ctx.controls.text(supRow, ctx.component, { placeholder: copy.supplementPlaceholder, ariaLabel: copy.supplement });
+    supInput.el.classList.add('dt2-input');
     supInput.el.setAttribute('data-supplement-input', '1');
     const supBtn = ctx.controls.button(supRow, ctx.component, {
+      className: 'dt2-btn',
       text: copy.supplementSend,
       onClick: () => {
         const text = supInput.getValue().trim();
@@ -467,13 +570,8 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
   }
 
   function rerender(): void {
-    const host = root.parentElement;
-    root.remove();
-    if (host) {
-      const next = renderRouteSection({ ...options, parent: host, model, ctx, state });
-      // Keep position relative to status/alert siblings by appending at end; callers mount in dedicated hosts.
-      void next;
-    }
+    options.ctx.component.removeChild(scope);
+    root.replaceWith(renderRouteSection(options));
   }
 
   return root;

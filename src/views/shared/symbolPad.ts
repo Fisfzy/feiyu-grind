@@ -97,6 +97,7 @@ export class SymbolPad extends Component {
     const id = 'dt2-symbols-' + ++nextId;
     let group = last?.topic === topic ? last.group : groups[0]!;
     let composing = false;
+    const inWork = parent.closest('.dt2-work-tools') !== null;
     const locked = (): boolean => input.disabled || input.readOnly;
     const button = (className: string, text = ''): HTMLButtonElement =>
       createEl('button', { className, text, attrs: { type: 'button' } }, doc);
@@ -187,7 +188,9 @@ export class SymbolPad extends Component {
         bold.append(face(doc, next.key.show));
         tip.replaceChildren(bold, createEl('kbd', { text: 'Tab' }, doc));
       }
-      if (!tip.parentNode) toggle.before(tip);
+      if (inWork) {
+        if (toggle.nextSibling !== tip) toggle.after(tip);
+      } else if (!tip.parentNode) toggle.before(tip);
     };
     const insert = ({ show, put = show }: SymbolKey, from = input.selectionStart, chosen = input.value.slice(from, input.selectionEnd)): void => {
       if (locked() || composing) return;
@@ -232,13 +235,9 @@ export class SymbolPad extends Component {
         event.stopPropagation();
       }
     });
-    const observer = new MutationObserver(() => {
-      for (const key of keys.querySelectorAll('button')) key.disabled = locked();
-      track();
-    });
-    observer.observe(input, { attributes: true, attributeFilter: ['disabled', 'readonly'] });
-
-    const show = (expanded: boolean): void => {
+    const show = (requested: boolean): void => {
+      toggle.disabled = locked();
+      const expanded = requested && !toggle.disabled;
       toggle.setAttribute('aria-expanded', String(expanded));
       if (expanded) {
         toggle.setAttribute('aria-controls', panel.id);
@@ -250,7 +249,13 @@ export class SymbolPad extends Component {
       }
       track();
     };
+    const observer = new MutationObserver(() => {
+      for (const key of keys.querySelectorAll('button')) key.disabled = locked();
+      show(open);
+    });
+    observer.observe(input, { attributes: true, attributeFilter: ['disabled', 'readonly'] });
     this.registerDomEvent(toggle, 'click', () => {
+      if (locked()) return;
       setOpen(!open);
       if (open) panel.scrollIntoView?.({ block: 'nearest' });
     });

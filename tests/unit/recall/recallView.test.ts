@@ -54,6 +54,14 @@ describe('Native RecallView via GrindView review route', () => {
     expect(figure().textContent).not.toContain('N ≈');
     const choices = [...root.querySelectorAll<HTMLButtonElement>('[data-recall-option]')];
     expect(choices).toHaveLength(3);
+    expect(root.querySelector('.dt2-home.dt2-recall-page > .dt2-bar')).toBeTruthy();
+    expect(root.querySelector('.dt2-course .dt2-cq .dt2-deck .dt2-quiz-card')).toBeTruthy();
+    expect(root.querySelector('.dt2-recall-from .dt2-art')).toBeTruthy();
+    expect(choices[0]!.querySelector('.dt2-choice-key')?.textContent).toBe('A');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+    expect(choices[0]!.getAttribute('aria-checked')).toBe('true');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '1' }));
+    expect(choices[0]!.getAttribute('aria-checked')).toBe('false');
     for (const choice of choices) choice.click();
     choices.find(button => button.textContent?.includes('重力'))!.click();
     expect(root.querySelectorAll('[aria-checked="true"]')).toHaveLength(2);
@@ -63,6 +71,12 @@ describe('Native RecallView via GrindView review route', () => {
     expect(figure().textContent).toContain('N ≈');
     expect(root.querySelectorAll('[data-recall-option].is-right')).toHaveLength(2);
     expect((await h.module.recall.view()).cards).toHaveLength(0);
+    expect(root.querySelector('.dt2-verdict .dt2-face')).toBeTruthy();
+    expect(root.querySelector('[data-action="submit-recall"]')).toBeNull();
+    expect(root.querySelector('[data-action="recall-unsure"]')).toBeNull();
+    expect(root.querySelectorAll('.dt2-choice-right:disabled')).toHaveLength(2);
+    root.querySelector<HTMLButtonElement>('[data-action="recall-lesson"]')!.click();
+    await vi.waitFor(() => expect(view!.navigator.current).toMatchObject({ kind: 'whiteboard', courseId: id, lessonId: 'l1' }));
   });
 
   it('shows one due card at a time, hides answer and why until submitted, scores once and advances session', async () => {
@@ -103,7 +117,10 @@ describe('Native RecallView via GrindView review route', () => {
     view.containerEl.querySelector<HTMLButtonElement>('.dsh-grind-review-next')!.click();
     await vi.waitFor(() => {
       const root = view!.containerEl;
-      expect(Boolean(root.querySelector('.dsh-grind-review-finish') || root.querySelector('.dsh-grind-review-card'))).toBe(true);
+      expect(root.querySelector('.dt2-recall-done .dt2-tutor')).toBeTruthy();
+      expect(root.querySelectorAll('.dt2-cq-row > i')).toHaveLength(1);
+      expect(root.querySelectorAll('.dt2-week li')).toHaveLength(7);
+      expect(root.querySelector('.dt2-week [data-count="1"]')).toBeTruthy();
     }, { timeout: 5000 });
 
     // Restart module and reload review: answered card is no longer due.
@@ -120,5 +137,6 @@ describe('Native RecallView via GrindView review route', () => {
     view = await mountReview(harness);
     await vi.waitFor(() => expect(view!.containerEl.querySelector('[data-recall-empty]')).not.toBeNull(), { timeout: 5000 });
     expect(view.containerEl.textContent).toContain('今天没有到期的回顾卡片');
+    expect(view.containerEl.querySelectorAll('.dt2-week li[data-count="0"]')).toHaveLength(7);
   });
 });

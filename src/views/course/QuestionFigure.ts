@@ -21,6 +21,7 @@ export function renderQuestionFigure(parent: HTMLElement, picture: Pictured, ans
       ? mountChalkBoard(host, {figure, answered, locale})
       : mountStillFigure(host, {figure, answered, locale}));
   } else {
+    host.classList.add('dt2-still');
     const mounted = mountQuestionFigure(host, { circuit, lab, answered, zh: locale === 'zh' });
     owner.register(() => mounted.destroy());
   }

@@ -1,11 +1,15 @@
+import { Component } from 'obsidian';
+
 import type { CoursePageModel } from '@/core/course/CourseService';
 import type { IntakeBatchView, IntakeQuestionView } from '@/core/course/intake';
 import { basicBatchOf } from '@/core/course/intake';
 import { skipped, unasked } from '@/core/model/course/level';
+import { createLine } from '@/views/design/words';
 import { createDiv, createEl } from '@/views/shared/dom';
 
 import type { CourseViewContext } from './context';
 import { copyFor, makeAlert, makeStatus, runUiAction } from './context';
+import { choiceLabel, grillCard, progressDots } from './design';
 
 export interface IntakeDraftState {
   batchId: string | undefined;
@@ -26,7 +30,9 @@ export interface IntakeSectionOptions {
 }
 
 export function renderIntakeSection(options: IntakeSectionOptions): HTMLElement {
-  const { parent, model, ctx, state, onChanged } = options;
+  const { parent, model, state, onChanged } = options;
+  const scope = options.ctx.component.addChild(new Component());
+  const ctx = { ...options.ctx, component: scope };
   const copy = copyFor(ctx, model.locale);
   const doc = parent.ownerDocument;
   const root = createDiv({ className: 'dsh-grind-intake', attrs: { 'data-intake-id': model.intakeBatch?.id ?? 'none' } }, doc);
@@ -49,58 +55,58 @@ export function renderIntakeSection(options: IntakeSectionOptions): HTMLElement 
   const question: IntakeQuestionView | undefined = questions[at];
   if (!question) return root;
 
-  const status = makeStatus(root, doc);
-  const alert = makeAlert(root, doc);
+  const rerender = (): void => {
+    options.ctx.component.removeChild(scope);
+    root.replaceWith(renderIntakeSection(options));
+  };
+  const card = grillCard(root, batch.own ? copy.tutorBatchTitle : copy.basicsTitle, model.topic);
+  const top = card.appendChild(createDiv({ className: 'dsh-grind-intake-top dt2-grill-top' }, doc));
+  top.append(progressDots(doc, at, questions.length), createSpanCounter(doc, copy.counter(at + 1, questions.length)));
+  const title = card.appendChild(createEl('h2', {
+    className: 'dsh-grind-intake-question dt2-grill-q', attrs: { 'data-question-index': String(at) },
+  }, doc));
+  title.append(createLine(doc, question.question, true));
+  if (question.multi) card.append(createDiv({ className: 'dt2-muted', text: copy.multiHint }, doc));
 
-  const titleRow = createDiv({ className: 'dsh-grind-intake-top' }, doc);
-  titleRow.appendChild(
-    createEl('strong', { text: batch.own ? copy.tutorBatchTitle : copy.basicsTitle }, doc),
-  );
-  titleRow.appendChild(
-    createSpanCounter(doc, copy.counter(at + 1, questions.length)),
-  );
-  root.appendChild(titleRow);
-  root.appendChild(createEl('h3', { text: question.question, attrs: { class: 'dsh-grind-intake-question', 'data-question-index': String(at) } }, doc));
-  if (question.multi) root.appendChild(createDiv({ className: 'dsh-grind-muted', text: copy.multiHint }, doc));
-
+  const status = makeStatus(card, doc);
+  const alert = makeAlert(card, doc);
   const picked: number[] = [];
-  const optionButtons: { setCta: (cta: boolean) => void; el: HTMLButtonElement }[] = [];
-
   const submitAnswer = (answer: string | null): void => {
     const currentBatchId = batch.id;
     const givenBefore = [...state.given];
     const nextGiven = [...givenBefore, answer, ...skipped(questions, givenBefore.length, answer)];
-    state.given = nextGiven.slice(0, questions.length);
     if (nextGiven.length < questions.length) {
-      // Re-render this section in place with the next question.
-      root.replaceWith(renderIntakeSection({ parent, model, ctx, state, onChanged }));
+      state.given = nextGiven;
+      rerender();
       return;
     }
+    const buttons = card.querySelectorAll('button');
+    for (const button of buttons) button.disabled = true;
     runUiAction({
       statusEl: status,
       errorEl: alert,
       signal: ctx.signal,
       action: async () => {
-        if (currentBatchId === 'basics') {
-          await ctx.service.answerBasics(model.courseId, state.given, {}, ctx.signal);
-        } else {
-          await ctx.controller.answerIntake(model.courseId, currentBatchId, state.given, ctx.signal);
+        try {
+          const answers = nextGiven.slice(0, questions.length);
+          if (currentBatchId === 'basics') await ctx.service.answerBasics(model.courseId, answers, {}, ctx.signal);
+          else await ctx.controller.answerIntake(model.courseId, currentBatchId, answers, ctx.signal);
+          state.given = [];
+        } finally {
+          for (const button of buttons) button.disabled = false;
         }
-        state.given = [];
       },
-      onDone: async () => {
-        await onChanged();
-      },
+      onDone: onChanged,
     });
   };
 
-  const optionsHost = createDiv({ className: 'dsh-grind-intake-options' }, doc);
-  root.appendChild(optionsHost);
+  const optionsHost = createDiv({ className: 'dsh-grind-intake-options dt2-grill-options' }, doc);
+  card.appendChild(optionsHost);
   const noneIndex = question.none !== undefined ? question.options.indexOf(question.none) : -1;
   question.options.forEach((optionLabel, index) => {
     const btn = ctx.controls.button(optionsHost, ctx.component, {
-      text: optionLabel,
-      className: `dsh-grind-intake-option${question.none && optionLabel === question.none ? ' is-way-out' : ''}`,
+      text: '',
+      className: `dt2-choice dsh-grind-intake-option${question.none && optionLabel === question.none ? ' is-way-out' : ''}`,
       onClick: () => {
         if (btn.el.disabled) return;
         if (question.multi && index !== noneIndex) {
@@ -109,26 +115,26 @@ export function renderIntakeSection(options: IntakeSectionOptions): HTMLElement 
           picked.sort((a, b) => a - b);
           btn.el.classList.toggle('is-selected', picked.includes(index));
           btn.el.setAttribute('aria-pressed', String(picked.includes(index)));
-          btn.setCta(picked.includes(index));
           return;
         }
         btn.el.classList.add('is-selected');
         submitAnswer(optionLabel);
       },
     });
+    choiceLabel(btn.el, index, optionLabel);
     btn.el.setAttribute('data-option-index', String(index));
     btn.el.setAttribute('aria-pressed', 'false');
-    optionButtons.push(btn);
   });
 
-  const ownRow = createDiv({ className: 'dsh-grind-intake-own' }, doc);
+  const ownRow = createDiv({ className: 'dsh-grind-intake-own dt2-grill-own' }, doc);
   const ownInput = ctx.controls.text(ownRow, ctx.component, {
     placeholder: copy.ownPlaceholder,
     ariaLabel: copy.ownPlaceholder,
-    onChange: () => undefined,
   });
+  ownInput.el.classList.add('dt2-input');
   ownInput.el.setAttribute('data-intake-own-input', '1');
   const sendBtn = ctx.controls.button(ownRow, ctx.component, {
+    className: 'dt2-btn',
     text: copy.ownSend,
     onClick: () => {
       const own = ownInput.getValue().trim();
@@ -139,23 +145,30 @@ export function renderIntakeSection(options: IntakeSectionOptions): HTMLElement 
       if (together) submitAnswer(together);
     },
   });
+  scope.registerDomEvent(ownInput.el, 'keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    sendBtn.el.click();
+  });
   sendBtn.el.setAttribute('data-action', 'send-own');
 
-  const footer = createDiv({ className: 'dsh-grind-intake-footer' }, doc);
+  const footer = createDiv({ className: 'dsh-grind-intake-footer dt2-row' }, doc);
   if (at > 0 || state.given.length > 0) {
     const prevBtn = ctx.controls.button(footer, ctx.component, {
+      className: 'dt2-btn',
       text: copy.previous,
       onClick: () => {
         let back = state.given.length - 1;
         const hidden = unasked(questions, state.given);
         while (back > 0 && hidden.has(back)) back -= 1;
         state.given = state.given.slice(0, Math.max(0, back));
-        root.replaceWith(renderIntakeSection({ parent, model, ctx, state, onChanged }));
+        rerender();
       },
     });
     prevBtn.el.setAttribute('data-action', 'previous');
   }
   const decideBtn = ctx.controls.button(footer, ctx.component, {
+    className: 'dt2-btn',
     text: copy.youDecide,
     onClick: () => submitAnswer(null),
   });
@@ -164,7 +177,7 @@ export function renderIntakeSection(options: IntakeSectionOptions): HTMLElement 
   if (question.multi) {
     const pickedBtn = ctx.controls.button(footer, ctx.component, {
       text: copy.picked,
-      cta: true,
+      className: 'dt2-btn dt2-btn-accent',
       onClick: () => {
         const together = picked.map((i) => question.options[i] ?? '').join(model.locale === 'zh' ? '、' : ', ');
         if (together) submitAnswer(together);
@@ -175,6 +188,7 @@ export function renderIntakeSection(options: IntakeSectionOptions): HTMLElement 
 
   if (batch.own) {
     const skipBtn = ctx.controls.button(footer, ctx.component, {
+      className: 'dt2-btn',
       text: copy.skipIntake,
       onClick: () => {
         runUiAction({
@@ -193,9 +207,7 @@ export function renderIntakeSection(options: IntakeSectionOptions): HTMLElement 
     skipBtn.el.setAttribute('data-action', 'skip-intake');
   }
 
-  root.appendChild(ownRow);
-  root.appendChild(footer);
-  root.append(status, alert);
+  card.append(ownRow, footer, status, alert);
   return root;
 }
 
