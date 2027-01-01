@@ -188,13 +188,11 @@ describe('T50 review view regressions', () => {
       renderGroup(host, group, segment, ctx);
     }
 
-    const toggles = [...host.querySelectorAll<HTMLButtonElement>('.dsh-grind-circuit-workbench-toggle')];
-    expect(toggles.length).toBeGreaterThanOrEqual(2);
-    toggles[0]!.click();
-    toggles[1]!.click();
+    // UI-4 mounts interactive bulb and schematic workbenches directly with no duplicate static SVG or 2-click toggle.
+    expect(host.querySelectorAll('.dsh-grind-circuit-workbench-toggle')).toHaveLength(0);
 
-    const bulbSlot = host.querySelector('[data-circuit-board-mounted="bulb"]');
-    const schematicSlot = host.querySelector('[data-circuit-board-mounted="schematic"]');
+    const bulbSlot = host.querySelector('.dsh-grind-bulb-board');
+    const schematicSlot = host.querySelector('[data-dc-mode]');
     expect(bulbSlot).not.toBeNull();
     expect(schematicSlot).not.toBeNull();
 
@@ -206,10 +204,10 @@ describe('T50 review view regressions', () => {
     const editBtn = schematicSlot!.querySelector<HTMLButtonElement>('[data-dc-action="open-workpad"]');
     expect(editBtn).not.toBeNull();
     editBtn!.click();
-    expect(schematicSlot!.querySelector('[data-circuit-board-mounted]')).not.toBe(schematicSlot);
+    expect(host.querySelector('[data-dc-mode="try"]')).not.toBeNull();
 
     ownerMock.unload();
-    expect(host.querySelectorAll('.dsh-grind-circuit-workbench-slot svg').length).toBe(0);
+    expect(host.querySelectorAll('.dsh-grind-bulb-board svg, [data-dc-mode] svg').length).toBe(0);
     expect(activeRootCount()).toBe(0);
     host.remove();
   });

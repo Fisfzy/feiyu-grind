@@ -17,7 +17,7 @@ import { GrindEventBus } from './GrindEvents';
 import type { GrindRuntime } from './GrindRuntime';
 import { createGrindRuntime } from './GrindRuntime';
 import { GrindSettingTab } from './GrindSettingTab';
-import { createModalPermissionConfirm } from './PermissionConfirmModal';
+import { createModalPermissionConfirm, registerPermissionLocale } from './PermissionConfirmModal';
 
 export type { GrindRuntime, GrindRuntimeOptions } from './GrindRuntime';
 export { createGrindRuntime } from './GrindRuntime';
@@ -55,6 +55,7 @@ export class GrindPlugin extends Plugin {
 
   override async onload(): Promise<void> {
     await this.loadSettings();
+    this.register(registerPermissionLocale(this.app, () => this.settings.locale));
     const mainJsPath = this.resolveMainJsPath();
     this.runtime = this.pluginOptions.runtimeFactory
       ? this.pluginOptions.runtimeFactory(this)
