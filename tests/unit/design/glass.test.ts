@@ -14,7 +14,7 @@ import {
   TONES,
 } from '@/views/design/glass';
 
-const KEY = 'dsh-grind:glass';
+const KEY = 'feiyu-grind:glass';
 const BASE = '--background-primary';
 const SVG = 'http://www.w3.org/2000/svg';
 
@@ -132,7 +132,7 @@ describe('applyBackdrop', () => {
     resetGlassForTests();
     install();
     root = document.body.appendChild(document.createElement('div'));
-    root.className = 'dsh-grind-root';
+    root.className = 'feiyu-grind-root';
     page = root.appendChild(document.createElement('div'));
     page.className = 'dt2-home';
     stop = undefined;

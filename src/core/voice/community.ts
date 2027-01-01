@@ -168,7 +168,7 @@ export class TtsCommunity {
         url,
         method: 'GET',
         timeoutMs: DOWNLOAD_TIMEOUT_MS,
-        headers: { 'user-agent': 'dsh-grind' },
+        headers: { 'user-agent': 'feiyu-grind' },
         signal: controller.signal,
       });
       if (controller.signal.aborted) throw new PackError('cancelled');

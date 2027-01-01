@@ -54,7 +54,7 @@ interface Instance {
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const XHTML_NS = 'http://www.w3.org/1999/xhtml';
-const FRAGMENT = Symbol.for('dsh-grind.fragment');
+const FRAGMENT = Symbol.for('feiyu-grind.fragment');
 
 export const Fragment: typeof FRAGMENT = FRAGMENT;
 

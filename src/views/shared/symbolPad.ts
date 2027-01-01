@@ -7,7 +7,7 @@ import { filled, groupsFor, namedBefore, SYMBOLS, wayOut } from '@/core/model/sy
 import { createDiv, createEl, createSpan } from './dom';
 import { SYMBOL_PAD_COPY as COPY } from './i18n';
 
-const STORAGE_KEY = 'dsh-grind:symbols';
+const STORAGE_KEY = 'feiyu-grind:symbols';
 const listeners = new Set<(open: boolean) => void>();
 let open = false;
 let last: { topic: string; group: SymbolGroup } | undefined;

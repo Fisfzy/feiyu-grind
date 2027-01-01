@@ -8,8 +8,8 @@ export function createMockApp(): App {
 
 export function createPluginManifest(overrides: Partial<PluginManifest> = {}): PluginManifest {
   return {
-    id: 'dsh-grind',
-    name: 'DSH Grind',
+    id: 'feiyu-grind',
+    name: 'Feiyu Grind',
     version: '0.1.0',
     minAppVersion: '1.13.0',
     description: 'Test plugin',

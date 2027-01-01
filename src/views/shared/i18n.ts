@@ -7,7 +7,7 @@ export type MessageCatalog = Readonly<Record<string, string>>;
 export const SHELL_MESSAGES = {
   zh: {
     'view.title': '学习',
-    'ribbon.open': '打开 DSH Grind',
+    'ribbon.open': '打开 Feiyu Grind',
     'command.openHome': '打开学习主页',
     'command.continueStudy': '接着上次学习',
     'command.openReview': '今日复习',
@@ -95,7 +95,7 @@ export const SHELL_MESSAGES = {
   },
   en: {
     'view.title': 'Study',
-    'ribbon.open': 'Open DSH Grind',
+    'ribbon.open': 'Open Feiyu Grind',
     'command.openHome': 'Open study home',
     'command.continueStudy': 'Continue last course',
     'command.openReview': "Today's review",

@@ -107,9 +107,9 @@ describe('expanded storage paths and external desktop storage', () => {
   it('resolves Vault-external desktop storage outside the Vault and rejects unsafe custom paths', () => {
     const appSupport = '/Users/test/Library/Application Support/Obsidian';
     const desktop = createDesktopStoragePaths(appSupport);
-    expect(desktop.root).toBe(`${appSupport}/dsh-grind`);
-    expect(desktop.gptSovitsDir).toBe(`${appSupport}/dsh-grind/tts/gpt-sovits`);
-    expect(desktop.ttsCacheDir).toBe(`${appSupport}/dsh-grind/cache/tts`);
+    expect(desktop.root).toBe(`${appSupport}/feiyu-grind`);
+    expect(desktop.gptSovitsDir).toBe(`${appSupport}/feiyu-grind/tts/gpt-sovits`);
+    expect(desktop.ttsCacheDir).toBe(`${appSupport}/feiyu-grind/cache/tts`);
     const custom = createDesktopStoragePaths(appSupport, '/Volumes/External/grind-data');
     expect(custom.root).toBe('/Volumes/External/grind-data');
     expect(custom.workspaceDir(asCourseId('c1'))).toBe('/Volumes/External/grind-data/workspaces/c1');

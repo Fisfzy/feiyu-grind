@@ -14,7 +14,7 @@ import { createModeSwitch } from './plain';
 export const SHEETS =
   '.dt2-bar, .dt2-board-col, .dt2-chat-col, .dt2-today, .dt2-resume, .dt2-recall, .dt2-home-new, .dt2-shelf, .dt2-remove, .dt2-home-sample, .dt2-home-credit, .dt2-about-open, .dt2-home-failed';
 
-const KEY = 'dsh-grind:glass';
+const KEY = 'feiyu-grind:glass';
 /** How faint the base color has to be before the picture behind shows through. */
 const SEEN_THROUGH = 0.95;
 type Choice = 'glass' | 'solid' | null;

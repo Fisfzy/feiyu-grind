@@ -1,6 +1,6 @@
-# DSH Grind for Obsidian
+# Feiyu Grind for Obsidian
 
-An Obsidian desktop learning plugin ported from [SenmuuuuW/dsh-Grind](https://github.com/SenmuuuuW/dsh-Grind) (`v0.5.2 @ e025ec17`). Connect local **ACP v1** agents (`dsh`, `codex`, `claude`, or any custom ACP CLI) through a local loopback **MCP** teaching bridge to plan courses, teach on an interactive whiteboard you can interrupt, run 460 interactive STEM labs and 21-domain dynamic chalk diagrams, practice quizzes/worked problems, and review with spaced repetition—all stored natively in your Obsidian vault.
+An Obsidian desktop learning plugin ([Fisfzy/feiyu-grind](https://github.com/Fisfzy/feiyu-grind)) ported from [SenmuuuuW/dsh-Grind](https://github.com/SenmuuuuW/dsh-Grind) (`v0.5.2 @ e025ec17`). Connect local **ACP v1** agents (`dsh`, `codex`, `claude`, or any custom ACP CLI) through a local loopback **MCP** teaching bridge to plan courses, teach on an interactive whiteboard you can interrupt, run 460 interactive STEM labs and 21-domain dynamic chalk diagrams, practice quizzes/worked problems, and review with spaced repetition—all stored natively in your Obsidian vault.
 
 ![Interactive whiteboard with physics lab, dynamic chalk diagram, and math symbol pad in Obsidian](docs/assets/whiteboard-preview.png)
 
@@ -42,9 +42,9 @@ An Obsidian desktop learning plugin ported from [SenmuuuuW/dsh-Grind](https://gi
 ## Installation
 
 ### Manual / Local Vault Testing
-1. Create `<YourVault>/.obsidian/plugins/dsh-grind/`.
+1. Create `<YourVault>/.obsidian/plugins/feiyu-grind/`.
 2. Copy `main.js`, `manifest.json`, and `styles.css` into that folder.
-3. Open **Settings → Community plugins**, reload plugins, enable **DSH Grind**, and configure your ACP agent backend in plugin settings.
+3. Open **Settings → Community plugins**, reload plugins, enable **Feiyu Grind**, and configure your ACP agent backend in plugin settings.
 
 ### Commands (7)
 - `Open learning home` / 打开学习主页
@@ -64,7 +64,7 @@ An Obsidian desktop learning plugin ported from [SenmuuuuW/dsh-Grind](https://gi
 
 ## 中文说明
 
-**DSH Grind（Obsidian 桌面版）** 是 [SenmuuuuW/dsh-Grind](https://github.com/SenmuuuuW/dsh-Grind) 的 Obsidian 原生移植版，已完整同步至上游 **`v0.5.2`（`e025ec17`）**。插件采用 **Obsidian 原生界面与 Vault 数据层 + ACP v1 多 Agent 后端 + 本机 loopback MCP 教学工具桥** 架构，仅产出标准三件套（`main.js`、`manifest.json`、`styles.css`），`isDesktopOnly: true`，`minAppVersion: 1.13.0`。
+**Feiyu Grind（Obsidian 桌面版，仓库 [Fisfzy/feiyu-grind](https://github.com/Fisfzy/feiyu-grind)）** 是 [SenmuuuuW/dsh-Grind](https://github.com/SenmuuuuW/dsh-Grind) 的 Obsidian 原生移植版，已完整同步至上游 **`v0.5.2`（`e025ec17`）**。插件采用 **Obsidian 原生界面与 Vault 数据层 + ACP v1 多 Agent 后端 + 本机 loopback MCP 教学工具桥** 架构，仅产出标准三件套（`main.js`、`manifest.json`、`styles.css`），`isDesktopOnly: true`，`minAppVersion: 1.13.0`。
 
 ### 核心能力一览
 - **1:1 学习主页**：快捷栏（模型 / 语音 / 关于）、今天区（40 周热力图、鼓励语气泡、鲸鱼娘立绘、DeepSeek 时间线）、首次无课输入框前置、续学卡 `...` 管理菜单、扇形回顾卡、四学法 Composer、资料托盘（本地文件 / Obsidian 笔记与目录 / B 站多 P 网课 / 教材 / 课程包导入）与学科封面书架。
@@ -73,9 +73,9 @@ An Obsidian desktop learning plugin ported from [SenmuuuuW/dsh-Grind](https://gi
 - **76 种语音、桌面文档管线、离线分享与只读迁移**：76 种国内外/本地/兼容 TTS（全走 `requestUrl` 与 `SecretStorage`）、内嵌压缩 PDF 阅读器、macOS Vision OCR（需用户确认）、LibreOffice 转换、CSP `sha256` 零网络离线 HTML 与 `~/.dsh` 只读历史迁移。
 
 ### 安装到本机 Obsidian
-1. 在 Vault 下创建目录：`<Vault>/.obsidian/plugins/dsh-grind/`
+1. 在 Vault 下创建目录：`<Vault>/.obsidian/plugins/feiyu-grind/`
 2. 复制 `main.js`、`manifest.json`、`styles.css` 到该目录
-3. 在 Obsidian「设置 → 第三方插件」启用 **DSH Grind**，在插件设置中配置已登录的 ACP Agent（`dsh` / `codex` / `claude` / 自定义命令）
+3. 在 Obsidian「设置 → 第三方插件」启用 **Feiyu Grind**，在插件设置中配置已登录的 ACP Agent（`dsh` / `codex` / `claude` / 自定义命令）
 
 ### 多后端验证与交付报告
 - 完整验收数据、SHA-256 校验与未验证项说明见 [交付报告](docs/release-report-v0.1.md)。

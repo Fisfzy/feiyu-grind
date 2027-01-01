@@ -1,7 +1,15 @@
 {
-  "name": "dsh-grind",
+  "name": "feiyu-grind",
   "version": "0.1.0",
   "description": "Obsidian desktop learning plugin powered by ACP agents and MCP teaching tools.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Fisfzy/feiyu-grind.git"
+  },
+  "homepage": "https://github.com/Fisfzy/feiyu-grind#readme",
+  "bugs": {
+    "url": "https://github.com/Fisfzy/feiyu-grind/issues"
+  },
   "private": true,
   "main": "main.js",
   "packageManager": "pnpm@10.14.0",

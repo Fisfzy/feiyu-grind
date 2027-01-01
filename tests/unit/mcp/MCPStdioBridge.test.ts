@@ -66,7 +66,7 @@ describe('MCPStdioBridge configuration and launch spec (F-P-12)', () => {
   });
 
   it('emits minimal env-only launch args with no shell and no token in argv', () => {
-    const mainJsPath = '/Applications/Obsidian.app/Contents/Resources/plugins/dsh-grind/main.js';
+    const mainJsPath = '/Applications/Obsidian.app/Contents/Resources/plugins/feiyu-grind/main.js';
     const launch = buildStdioBridgeLaunch({ mainJsPath, url: TEST_URL, token: TEST_TOKEN });
     expect(launch.command).toBe(process.execPath);
     expect(launch.args).toEqual([mainJsPath, '--obsidsh-mcp-bridge']);

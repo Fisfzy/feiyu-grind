@@ -39,7 +39,7 @@ const MAX_BYTES = 3 * 1024 * 1024;
 const LOAD_MS = 12_000;
 const KEEP_MS = 30 * 60_000;
 const RESULTS = 6;
-const HEADERS = { 'user-agent': 'dsh-grind/0.1 (picture search for lessons)', accept: '*/*' } as const;
+const HEADERS = { 'user-agent': 'feiyu-grind/0.1 (picture search for lessons)', accept: '*/*' } as const;
 
 export const defaultPictureHttpGet: PictureHttpGet = async (url, headers) => {
   const response = await requestUrl({ url, method: 'GET', headers: { ...headers }, throw: false });

@@ -42,7 +42,7 @@ describe('static project and security guards', () => {
     const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
     const tsconfig = JSON.parse(readFileSync(resolve(root, 'tsconfig.json'), 'utf8'));
 
-    expect(manifest.id).toBe('dsh-grind');
+    expect(manifest.id).toBe('feiyu-grind');
     expect(manifest.id).not.toMatch(/obsi|obsidian|plugin$/i);
     expect(manifest.isDesktopOnly).toBe(true);
     expect(manifest.minAppVersion).toBe('1.13.0');

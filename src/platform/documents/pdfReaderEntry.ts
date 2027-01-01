@@ -44,7 +44,7 @@ function writeAssets(dir: string, group: string, blob: Buffer): void {
 
 function assetsPaths(): { cmaps: string; wasm: string; standardFonts: string } {
   if (!unpackedRoot) {
-    const base = join(tmpdir(), `dsh-grind-pdf-assets-${ASSETS_HASH.slice(0, 16)}`);
+    const base = join(tmpdir(), `feiyu-grind-pdf-assets-${ASSETS_HASH.slice(0, 16)}`);
     mkdirSync(base, { recursive: true, mode: 0o700 });
     const blob = Buffer.from(ASSETS_B64, 'base64');
     writeAssets(join(base, 'cmaps'), 'cmaps', blob);

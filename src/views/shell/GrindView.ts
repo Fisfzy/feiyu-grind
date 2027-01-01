@@ -77,7 +77,7 @@ export class GrindView extends ItemView {
   }
 
   override getDisplayText(): string {
-    return this.i18n ? this.i18n.t('view.title') : 'DSH Grind';
+    return this.i18n ? this.i18n.t('view.title') : 'Feiyu Grind';
   }
 
   override getIcon(): string {

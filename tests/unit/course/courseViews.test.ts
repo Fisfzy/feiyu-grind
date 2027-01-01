@@ -176,7 +176,7 @@ describe('Native course views via GrindView shell', () => {
     input.dispatchEvent(tab);
     expect(tab.defaultPrevented).toBe(false);
     expect(input.value).toBe('sqrt');
-    localStorage.removeItem('dsh-grind:symbols');
+    localStorage.removeItem('feiyu-grind:symbols');
   });
 
   it('runs the complete home -> basics -> tutor intake -> route edit -> confirm -> quiz flow with simulated agent MCP calls', async () => {

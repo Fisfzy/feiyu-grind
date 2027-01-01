@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPlainSwitch, isPlain, resetPlainForTests, setPlain, subscribePlain } from '@/views/design/plain';
 import { createTutorFigure } from '@/views/design/tutor';
 
-const KEY = 'dsh-grind:plain';
+const KEY = 'feiyu-grind:plain';
 
 describe('simple mode', () => {
   beforeEach(() => {

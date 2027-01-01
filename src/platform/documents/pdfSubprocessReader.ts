@@ -34,7 +34,7 @@ export function pdfChildEnvironment(compileCacheDir?: string): Record<string, st
 
 export function materializePdfReader(source: string, hash?: string, cacheRoot?: string): { readonly readerPath: string; readonly cacheDir: string } {
   const digest = hash ?? createHash('sha256').update(source).digest('hex');
-  const root = cacheRoot ?? join(tmpdir(), 'dsh-grind-pdf-runtime');
+  const root = cacheRoot ?? join(tmpdir(), 'feiyu-grind-pdf-runtime');
   const cacheDir = join(root, digest.slice(0, 16));
   mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
   const readerPath = join(cacheDir, 'pdf-reader.mjs');

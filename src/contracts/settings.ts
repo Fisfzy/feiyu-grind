@@ -14,7 +14,7 @@ export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 
 /**
  * Non-secret settings persisted through `Plugin.loadData()/saveData()` under the
- * plugin id `dsh-grind`. Secrets never live here: they go to Obsidian
+ * plugin id `feiyu-grind`. Secrets never live here: they go to Obsidian
  * SecretStorage under the keys in SECRET_STORAGE_KEYS.
  */
 export const GrindSettingsSchema = z.object({

@@ -114,7 +114,7 @@ export class NodeGptSovitsProcessLauncher implements GptSovitsProcessLauncher {
       child.once('error', (error) => {
         if (settled) return;
         settled = true;
-        options.onLog(`[dsh-grind] spawn error: ${error.message}\n`);
+        options.onLog(`[feiyu-grind] spawn error: ${error.message}\n`);
         resolve({ code: 1, signal: null });
       });
       child.once('exit', (code, signal) => {

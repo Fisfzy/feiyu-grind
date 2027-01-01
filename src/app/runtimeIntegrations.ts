@@ -112,7 +112,7 @@ function appendDocumentImage(
   const img = createEl(
     'img',
     {
-      className: 'dsh-grind-wb-doc-img',
+      className: 'feiyu-grind-wb-doc-img',
       attrs: { src, alt, loading: 'lazy' },
     },
     doc,
@@ -128,7 +128,7 @@ function appendDocumentTextFallback(container: HTMLElement, text: string): void 
   const pre = createEl(
     'pre',
     {
-      className: 'dsh-grind-wb-doc-text',
+      className: 'feiyu-grind-wb-doc-text',
       text: trimmed.slice(0, 1600),
     },
     doc,
@@ -194,13 +194,13 @@ export function defaultDesktopAppSupportDir(): string {
 
 function resolveSafeVoiceSupportDir(vaultBaseDir: string, preferred?: string, customDir?: string): { appSupportDir: string; customStorageDir?: string } {
   const candidateBase = preferred ?? defaultDesktopAppSupportDir();
-  const safeVault = vaultBaseDir.trim() || join(tmpdir(), 'dsh-grind-virtual-vault');
+  const safeVault = vaultBaseDir.trim() || join(tmpdir(), 'feiyu-grind-virtual-vault');
   try {
     const paths = createDesktopStoragePaths(candidateBase, customDir);
     assertOutsideVault(paths.ttsDir, safeVault);
     return { appSupportDir: candidateBase, ...(customDir ? { customStorageDir: customDir } : {}) };
   } catch {
-    return { appSupportDir: join(tmpdir(), 'dsh-grind-support') };
+    return { appSupportDir: join(tmpdir(), 'feiyu-grind-support') };
   }
 }
 
@@ -214,7 +214,7 @@ export interface RuntimeVoiceSuiteOptions {
 
 export function createRuntimeVoiceSuite(options: RuntimeVoiceSuiteOptions): DesktopVoiceSuite {
   const settings = options.getSettings();
-  const safeVault = options.vaultBaseDir.trim() || join(tmpdir(), 'dsh-grind-virtual-vault');
+  const safeVault = options.vaultBaseDir.trim() || join(tmpdir(), 'feiyu-grind-virtual-vault');
   const resolved = resolveSafeVoiceSupportDir(safeVault, options.appSupportDir, settings.externalStorageDir || undefined);
   return new DesktopVoiceSuite({
     appSupportDir: resolved.appSupportDir,
