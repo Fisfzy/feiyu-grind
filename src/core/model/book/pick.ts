@@ -1,7 +1,7 @@
 /** 勾目录：勾一章就是勾它下面的几节；勾好的章节算成要学的页。纯函数，两边都用。 */
 import type { DraftBook } from './textbook.js'
 import type { Book, Chapter, CourseBook, Span } from './types.js'
-import { mergeSpans, within } from './types.js'
+import { MAX_SPANS, mergeSpans, within } from './types.js'
 
 /** 目录里的一章，带着它的几节。`at` 是它在目录里排第几。 */
 export interface Branch { readonly at: number; readonly chapter: Chapter; readonly subs: readonly { readonly at: number; readonly chapter: Chapter }[] }
@@ -54,5 +54,6 @@ export function onlyChapter({ chapters }: Pick<Book, 'chapters'>, chosen: readon
 export function draftOf({ id, chapters, picks }: CourseBook): DraftBook {
   const chosen = allLeaves(chapters).filter((i) => within(picks, chapters[i]!.from, chapters[i]!.to))
   const exact = JSON.stringify(picksOf({ chapters }, chosen)) === JSON.stringify(mergeSpans(picks))
-  return { id, chosen, range: picks[0]!, ...(exact ? {} : { byPage: true }) }
+  const [first, ...more] = mergeSpans(picks)
+  return { id, chosen, range: first!, ...(exact ? {} : { byPage: true, ...(more.length > 0 ? { more: more.slice(0, MAX_SPANS) } : {}) }) }
 }

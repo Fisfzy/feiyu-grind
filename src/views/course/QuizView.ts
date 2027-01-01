@@ -43,7 +43,7 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
   const copy = copyFor(ctx, model.locale);
   const doc = parent.ownerDocument;
   const lesson = model.lessons.find((l) => l.id === lessonId);
-  const root = createDiv({ className: 'dsh-grind-quiz dt2-quiz', attrs: { 'data-lesson-id': lessonId } }, doc);
+  const root = createDiv({ className: 'dsh-grind-quiz dt2-quiz dt2-cq', attrs: { 'data-lesson-id': lessonId } }, doc);
   parent.appendChild(root);
   if (!lesson) return root;
 
@@ -56,6 +56,11 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
   const quiz = state.earlierFor !== undefined && earlier ? earlier : latest;
   root.setAttribute('data-quiz-no', String(quiz?.no ?? 0));
 
+  const askQuiz = async (): Promise<void> => {
+    const { prompted } = await ctx.service.requestQuiz(model.courseId, lessonId, ctx.signal);
+    if (!prompted) throw new Error(ctx.service.getLastPromptError(model.courseId)?.message ??
+      (zh ? '没能请导师出题，请再试一次。' : 'Could not request a quiz. Please try again.'));
+  };
   if (!quiz) {
     root.appendChild(createDiv({ className: 'dsh-grind-empty-note', text: copy.quizNone }, doc));
     const reqBtn = ctx.controls.button(root, ctx.component, {
@@ -67,7 +72,7 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
           statusEl: status,
           errorEl: alert,
           signal: ctx.signal,
-          action: () => ctx.service.requestQuiz(model.courseId, lessonId, ctx.signal),
+          action: askQuiz,
           onDone: onChanged,
         });
       },
@@ -168,7 +173,7 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
           statusEl: status,
           errorEl: alert,
           signal: ctx.signal,
-          action: () => ctx.service.requestQuiz(model.courseId, lessonId, ctx.signal),
+          action: askQuiz,
           onDone: onChanged,
         });
       },

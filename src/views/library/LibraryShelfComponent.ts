@@ -5,7 +5,11 @@ import type { CourseId } from '../../contracts/ids';
 import type { LibraryShelf } from '../../core/library/LibraryShelf';
 import type { LibraryBook, LibrarySourceStatus, Span } from '../../core/library/types';
 import { pageText } from '../../core/model/book/find';
-import { allLeaves, branchesOf, picksOf, tickedOf, toggled } from '../../core/model/book/pick';
+import { allLeaves, branchesOf, draftOf, picksOf, tickedOf, toggled } from '../../core/model/book/pick';
+import type { DraftBook } from '../../core/model/book/textbook';
+import { mergeSpans } from '../../core/model/book/types';
+import { bookDraft, keepBook } from '../composer/draft';
+import { drawPages, editRange } from '../composer/pageRanges';
 import type { ShellControlFactory } from '../shared/controls';
 import { createShellControls } from '../shared/controls';
 import { clearChildren, createDiv, createEl, createSpan, grindClass } from '../shared/dom';
@@ -30,7 +34,7 @@ export class LibraryShelfComponent extends ObsidianComponent {
   private readonly controls: ShellControlFactory;
   private books: readonly LibraryBook[] = [];
   private statuses = new Map<string, readonly LibrarySourceStatus[]>();
-  private draftChoices = new Map<string, number[]>();
+  private readonly drafts = new Map<string, DraftBook>();
   private readonly expanded = new Set<string>();
   private message = '';
   private pending: Promise<void> = Promise.resolve();
@@ -49,6 +53,22 @@ export class LibraryShelfComponent extends ObsidianComponent {
       void this.refresh();
     });
     this.register(unsub);
+    if (this.options.courseId) {
+      for (const draft of bookDraft(this.options.courseId)) {
+        this.drafts.set(draft.id, draft);
+      }
+    }
+    this.registerDomEvent(this.el, 'keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      const card = (event.target as Element).closest<HTMLElement>('[data-book-id]');
+      const id = card?.dataset.bookId;
+      if (!id || !this.expanded.delete(id)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.render();
+      Array.from(this.el.querySelectorAll<HTMLElement>('[data-book-id]')).find(el => el.dataset.bookId === id)
+        ?.querySelector<HTMLButtonElement>('.dsh-grind-library-book-toggle')?.focus();
+    });
     this.render();
     void this.refresh();
   }
@@ -102,12 +122,19 @@ export class LibraryShelfComponent extends ObsidianComponent {
     this.books = books;
     this.statuses = new Map(entries);
     const alive = new Set(books.map((b) => b.id));
-    for (const key of [...this.draftChoices.keys()]) {
-      if (!alive.has(key)) this.draftChoices.delete(key);
+    for (const key of [...this.drafts.keys()]) {
+      if (!alive.has(key)) this.drafts.delete(key);
     }
     for (const book of books) {
-      if (!this.draftChoices.has(book.id)) {
-        this.draftChoices.set(book.id, initialLeafChoice(book));
+      const saved = this.drafts.get(book.id);
+      if (!saved || saved.range[1] > book.pages) this.drafts.set(book.id, draftOf(book));
+      else {
+        const leaves = new Set(allLeaves(book.chapters));
+        this.drafts.set(book.id, {
+          ...saved,
+          chosen: saved.chosen.filter(i => leaves.has(i)),
+          more: saved.more?.filter(([, to]) => to <= book.pages),
+        });
       }
     }
     this.render();
@@ -290,11 +317,37 @@ export class LibraryShelfComponent extends ObsidianComponent {
 
     if (!isOpen) return;
     const detail = card.appendChild(createDiv({ className: grindClass('library-book-detail') }, doc));
-    const draft = this.draftChoices.get(book.id) ?? initialLeafChoice(book);
-    const chosen = new Set(draft);
-
+    const draft = this.drafts.get(book.id) ?? draftOf(book);
+    const chosen = new Set(draft.chosen);
+    const byPage = !book.chapters.length || draft.byPage;
+    const rangeBook = () => {
+      const current = this.drafts.get(book.id) ?? draft;
+      return { kind: book.kind, pages: book.pages, shift: book.shift, ranges: [current.range, ...current.more ?? []] };
+    };
+    const selection = (): Span[] => byPage ? mergeSpans(rangeBook().ranges) : picksOf(book, [...chosen]);
     const branchList = detail.appendChild(createDiv({ className: grindClass('library-chapters') }, doc));
-    for (const branch of branchesOf(book.chapters)) {
+    if (byPage) {
+      const pageHost = branchList.appendChild(createDiv({ className: 'dt2-toc-spans' }, doc));
+      drawPages(pageHost, rangeBook(), 'zh');
+      const change = (event: Event): void => {
+        const target = event.target as HTMLElement;
+        if (event.type === 'click' && !target.closest('button')) return;
+        const next = editRange(rangeBook(), target);
+        if (!next?.length) return;
+        const ranges = next.map(([from, to]): Span => [from, to]);
+        this.saveDraft({ ...draft, byPage: true, range: ranges[0]!, more: ranges.slice(1) });
+        drawPages(pageHost, rangeBook(), 'zh');
+        showPreview();
+      };
+      pageHost.addEventListener('change', change);
+      pageHost.addEventListener('click', change);
+      pageHost.addEventListener('keydown', event => {
+        const target = event.target as HTMLElement;
+        if (event.key !== 'Enter' || event.isComposing || !target.matches('input')) return;
+        event.preventDefault();
+        target.blur();
+      });
+    } else for (const branch of branchesOf(book.chapters)) {
       this.renderBranchCheckbox(branchList, book, branch.at, branch.chapter.title, branch.chapter.title, chosen, branch.subs.length > 0 ? tickedOf(branch, chosen) : undefined);
       for (const sub of branch.subs) {
         this.renderBranchCheckbox(branchList, book, sub.at, sub.chapter.title, `${sub.chapter.title}`, chosen, undefined, true);
@@ -302,10 +355,18 @@ export class LibraryShelfComponent extends ObsidianComponent {
     }
 
     const pickBar = detail.appendChild(createDiv({ className: grindClass('library-pick-actions') }, doc));
-    this.controls.button(pickBar, this, {
+    if (book.chapters.length) this.controls.button(pickBar, this, {
+      text: byPage ? '按目录选' : '按页码选',
+      onClick: () => {
+        const current = this.drafts.get(book.id) ?? draft;
+        this.saveDraft({ ...current, byPage: !byPage });
+        this.render();
+      },
+    });
+    if (!byPage) this.controls.button(pickBar, this, {
       text: '全选章节',
       onClick: () => {
-        this.draftChoices.set(book.id, allLeaves(book.chapters));
+        this.choose(book, allLeaves(book.chapters));
         this.render();
       },
     });
@@ -314,13 +375,12 @@ export class LibraryShelfComponent extends ObsidianComponent {
       cta: true,
       onClick: () =>
         this.enqueue(async () => {
-          const current = this.draftChoices.get(book.id) ?? initialLeafChoice(book);
-          if (current.length === 0) {
+          const picks = selection();
+          if (!picks.length) {
             this.message = '至少勾选一个章节';
             this.render();
             return;
           }
-          const picks = picksOf(book, current);
           const updated = await this.options.shelf.setPicks(book.id, picks);
           if (this.options.onApplySelection) {
             await this.options.onApplySelection(updated.id, picks);
@@ -330,30 +390,35 @@ export class LibraryShelfComponent extends ObsidianComponent {
               await this.options.shelf.access.setBookPicks(this.options.courseId, updated.id, picks);
             }
           }
+          if (this.options.courseId) keepBook(this.options.courseId, book.id);
           this.message = `已更新《${updated.name}》的勾选范围`;
         }),
     });
 
     const previewEl = detail.appendChild(createDiv({ className: grindClass('library-preview') }, doc));
-    const chosenSpans = picksOf(book, draft);
-    void this.options.shelf
-      .getPages(book.id)
-      .then((pages) => {
-        if (this.closed) return;
-        const previewText = chosenSpans
-          .slice(0, 3)
-          .flatMap(([a, b]) => {
-            const out: string[] = [];
-            for (let no = a; no <= Math.min(b, a + 1) && no <= pages.length; no += 1) {
-              const page = pages[no - 1];
-              if (page) out.push(pageText(page));
-            }
-            return out;
-          })
-          .join('\n---\n');
-        previewEl.replaceChildren(createEl('pre', { text: previewText }, doc));
-      })
-      .catch(() => undefined);
+    let previewIndex = 0;
+    const showPreview = (): void => {
+      const ticket = ++previewIndex;
+      const chosenSpans = selection();
+      void this.options.shelf.getPages(book.id).then((pages) => {
+        if (this.closed || ticket !== previewIndex) return;
+        const text = chosenSpans.slice(0, 3).flatMap(([from, to]) =>
+          pages.slice(from - 1, Math.min(to, from + 1)).map(page => pageText(page)),
+        ).join('\n---\n');
+        previewEl.replaceChildren(createEl('pre', { text }, doc));
+      }).catch(() => undefined);
+    };
+    showPreview();
+  }
+
+  private saveDraft(draft: DraftBook): void {
+    this.drafts.set(draft.id, draft);
+    if (this.options.courseId) keepBook(this.options.courseId, draft.id, draft);
+  }
+
+  private choose(book: LibraryBook, chosen: number[]): void {
+    const draft = this.drafts.get(book.id) ?? draftOf(book);
+    this.saveDraft({ ...draft, chosen, byPage: false, out: !chosen.length });
   }
 
   private renderBranchCheckbox(
@@ -376,7 +441,7 @@ export class LibraryShelfComponent extends ObsidianComponent {
     input.indeterminate = state === 'some';
     input.addEventListener('change', () => {
       const next = toggled(book.chapters, [...chosen], at);
-      this.draftChoices.set(book.id, next);
+      this.choose(book, next);
       this.render();
     });
     const labelEl = createEl('label', { text: label || title, attrs: { for: id } }, doc);
@@ -413,21 +478,4 @@ export class LibraryShelfModal extends Modal {
     clearChildren(this.contentEl);
     void super.onClose();
   }
-}
-
-function initialLeafChoice(book: LibraryBook): number[] {
-  const leaves = allLeaves(book.chapters);
-  return leaves.filter((at) => {
-    const leaf = leaves.includes(at) ? leafRange(book, at) : null;
-    if (!leaf) return false;
-    return book.picks.some(([from, to]) => from <= leaf[1] && to >= leaf[0]);
-  });
-}
-
-function leafRange(book: LibraryBook, at: number): Span | null {
-  for (const branch of branchesOf(book.chapters)) {
-    if (branch.at === at && branch.subs.length === 0) return [branch.chapter.from, branch.chapter.to];
-    for (const sub of branch.subs) if (sub.at === at) return [sub.chapter.from, sub.chapter.to];
-  }
-  return null;
 }

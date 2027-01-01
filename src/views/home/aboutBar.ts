@@ -106,6 +106,7 @@ export class AboutBar extends Component {
   refresh(): void {
     const summary: HomeModelSummary = this.provider.getModelSummary();
     this.modelLabel.textContent = summary.label || this.copy.model.using(summary.model || summary.backend);
+    this.modelLabel.title = this.modelLabel.textContent;
     const detail = [summary.backend, summary.model, summary.effort].filter((part) => part.length > 0).join(' · ');
     this.modelBtn.title = detail ? `${this.copy.model.title} · ${detail}` : this.copy.model.title;
 

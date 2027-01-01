@@ -27,6 +27,7 @@ export {
   transformWikilinksOutsideMath,
   wordsOf,
 } from './markdown';
+export { renamed } from './rename';
 export {
   chapterNumbersCovering,
   intersectSpans,

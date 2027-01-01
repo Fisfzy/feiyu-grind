@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { notesId } from '@/core/library/hash';
+import { notesId, sha256Hex } from '@/core/library/hash';
+import { resolveChapterSelection } from '@/core/library/selection';
 import { MOST_NOTES } from '@/core/library/types';
 import { pageText } from '@/core/model/book/find';
 import { BOOK_ID } from '@/core/model/book/types';
@@ -8,6 +9,44 @@ import { BOOK_ID } from '@/core/model/book/types';
 import { makeShelf, makeTestApp } from './helpers';
 
 describe('LibraryShelf：Vault 原生书架导入与元数据', () => {
+  it('repairs old slide titles on reimport without changing the raw-byte identity or picks', async () => {
+    const shelf = makeShelf(makeTestApp());
+    const file = { name: 'notes.pptx', bytes: new Uint8Array([5, 6, 7]) };
+    const pages = ['初速度', '加速度', '总位移'].map(title => ({
+      w: 160, h: 90, lines: [
+        { y: 0.05, h: 0.08, runs: [[0, 1, title]] },
+        { y: 0.25, h: 0.18, runs: [[0, 1, 'v = u + at']] },
+      ],
+    }));
+    shelf.registerDocumentBackend({
+      id: 'slides', supports: () => true,
+      importDocument: vi.fn().mockResolvedValue({
+        name: 'Slides', kind: 'slides', pages, chapters: pages.map((_, i) => ({ title: 'v = u + at', level: 1, from: i + 1, to: i + 1 })),
+      }),
+    });
+    try {
+      const { book } = await shelf.importTextFile(file);
+      expect(book.id).toBe('b' + sha256Hex(file.bytes).slice(0, 10));
+      await shelf.setPicks(book.id, [[1, 1], [3, 3]]);
+      const second = await shelf.importTextFile(file);
+      expect(second.existed).toBe(true);
+      expect(second.book.chapters.map(chapter => chapter.title)).toEqual(['初速度', '加速度', '总位移']);
+      expect((await shelf.requireBook(book.id)).picks).toEqual([[1, 1], [3, 3]]);
+      const snapshot = (await shelf.repository.loadBook(book.id))!;
+      await shelf.repository.saveBook(book.id, { ...snapshot.value, index: { done: 3, preview: 1, state: 'reading' } }, snapshot.revision);
+      expect((await shelf.listBooks())[0]?.index?.state).toBe('ready');
+      expect((await shelf.importTextFile(file)).book.index?.state).toBe('ready');
+      const nested = { ...book, chapters: [
+        { title: 'A', from: 1, to: 2, level: 1 as const }, { title: 'a1', from: 1, to: 1, level: 2 as const },
+        { title: 'a2', from: 2, to: 2, level: 2 as const }, { title: 'B', from: 3, to: 3, level: 1 as const },
+      ] };
+      expect(resolveChapterSelection(nested, { leafIndices: [1, 3] })).toEqual([[1, 1], [3, 3]]);
+      expect(() => resolveChapterSelection(nested, { leafIndices: [0] })).toThrow();
+    } finally {
+      shelf.dispose();
+    }
+  });
+
   it('当前笔记：用 MetadataCache 读 title/Frontmatter/标签/链接、Vault.read 读正文，源笔记只读不动', async () => {
     const env = makeTestApp();
     const shelf = makeShelf(env);

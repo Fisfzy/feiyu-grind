@@ -157,10 +157,6 @@ body.theme-dark .dsh-grind-root {
   background: var(--dt2-press);
 }
 
-.dsh-grind-root .dt2-btn:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
 .dsh-grind-root .dt2-btn:disabled {
   cursor: default;
   opacity: 0.45;
@@ -431,10 +427,6 @@ body.theme-dark .dsh-grind-root .dt2-seg::before {
   font-weight: inherit;
 }
 
-.dsh-grind-root .dt2-choice:active:not(:disabled) {
-  transform: scale(0.985);
-}
-
 .dsh-grind-root .dt2-choice:disabled {
   cursor: default;
 }
@@ -654,10 +646,6 @@ body.theme-dark .dsh-grind-root .dt2-sym-key {
 .dsh-grind-root .dt2-sym-key:hover:not(:disabled) {
   background: color-mix(in srgb, var(--dt2-accent) 14%, var(--dt2-raised));
   color: var(--dt2-accent-ink);
-}
-
-.dsh-grind-root .dt2-sym-key:active:not(:disabled) {
-  transform: translateY(1px) scale(0.96);
 }
 
 .dsh-grind-root .dt2-sym-key:disabled {
@@ -1903,4 +1891,81 @@ body.theme-dark :is(.dsh-grind-root[data-dt2-back="glass"]:not([data-dt2-wall]),
 .dsh-grind-root .dt2-learn > button:focus-visible {
   outline: 2px solid var(--dt2-accent, #4176e6);
   outline-offset: 1px;
+}
+
+/* Let transforms continue to position controls while a press changes only their scale. */
+.dsh-grind-root :is(button, label, summary):is(.dt2-btn, .dt2-btn-link, .dt2-seg-item, .dt2-chip, .dt2-ol-tag, .dt2-dc-btn, .dt2-way, .dt2-kind-chip, .dt2-sym-key, .dt2-sym-tab, .dt2-sym-tip, .dt2-wb-show, .dt2-wb-stuff, .dt2-place, .dt2-crumb, .dt2-col-head, .dt2-jot-edge, .dt2-jot-dye, .dt2-wb-ring-mark, .dt2-choice, .dt2-kind, .dt2-idea, .dt2-resume-open) {
+  --dsh-press-scale: 0.96;
+  -webkit-tap-highlight-color: transparent;
+  transition: scale 280ms var(--dt2-spring), transform 160ms var(--dt2-out), background-color 160ms, color 160ms, box-shadow 160ms, opacity 160ms;
+}
+
+.dsh-grind-root :is(button, label, summary):is(.dt2-choice, .dt2-kind, .dt2-idea, .dt2-resume-open) {
+  --dsh-press-scale: 0.985;
+}
+
+.dsh-grind-root :is(button, label, summary)[class*="dt2-"]:active:not(:disabled, [data-disabled], :has(input:disabled)) {
+  scale: var(--dsh-press-scale, none);
+  transition-duration: 60ms;
+}
+
+.dsh-grind-root :is(button, label):is(.dt2-choice, .dt2-kind, .dt2-seg-item):active:not(:disabled, [data-disabled], [aria-pressed="true"], [aria-selected="true"], :has(input:checked, input:disabled)),
+.dsh-grind-root :is(.dt2-line-open, .dt2-strip-open, .dt2-obsidian-entry, .dt2-toc-row):active:not(:disabled, [data-disabled]),
+.dsh-grind-root .dt2-topic:has(> .dt2-topic-open:active) {
+  background-color: var(--dt2-press);
+}
+
+.dsh-grind-root .dt2-btn-link:active:not(:disabled, [data-disabled]) {
+  opacity: 0.65;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dsh-grind-root :is(button, label):is(.dt2-btn, .dt2-choice, .dt2-kind, .dt2-idea, .dt2-btn-link, .dt2-way):active:not(:disabled, [data-disabled], :has(input:disabled))::before {
+    content: '';
+    position: absolute;
+    inset: -3%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dsh-grind-root :is(button, label, summary)[class*="dt2-"]:active:not(:disabled, [data-disabled], :has(input:disabled)) {
+    scale: none;
+    opacity: 0.7;
+    transition: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .dsh-grind-root .dt2-btn:not(.dt2-btn-lg, .dt2-wb-round) {
+    min-height: 42px;
+  }
+
+  .dsh-grind-root .dt2-btn-icon.dt2-btn:not(.dt2-wb-round) {
+    flex: none;
+    width: 42px;
+  }
+
+  .dsh-grind-root .dt2-seg-item.dt2-seg-item {
+    min-height: 38px;
+  }
+
+  .dsh-grind-root :is(.dt2-home, .dt2-shell, .dt2-mirror) :is(.dt2-chip, .dt2-kind-chip, .dt2-way, .dt2-wb-show, .dt2-wb-stuff, .dt2-wb-levels button):not(:disabled) {
+    min-height: 40px;
+  }
+}
+
+.dsh-grind-root .dt2-math-code {
+  font-family: var(--font-monospace, monospace);
+  font-size: 0.86em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-root select.dsh-grind-select,
+.dsh-grind-root select option,
+.dsh-grind-root [role="option"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  line-height: 1.5;
 }

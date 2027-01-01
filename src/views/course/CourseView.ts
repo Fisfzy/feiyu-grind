@@ -6,7 +6,9 @@ import type { CoursePageModel, CourseService } from '@/core/course/CourseService
 import { waysCopy } from '@/core/course/intake';
 import type { DesignIconName } from '@/views/design';
 import { createLine } from '@/views/design/words';
+import { watchToday } from '@/views/home/today';
 import { createDiv, createEl, createSpan } from '@/views/shared/dom';
+import { buzzOnTap } from '@/views/shared/press';
 import type { RouteMountResult, RouteRenderer } from '@/views/shell/types';
 
 import type { CourseViewContext } from './context';
@@ -18,6 +20,7 @@ import { createIntakeDraftState, renderIntakeSection } from './IntakeView';
 import { createQuizSectionState, renderQuizSection } from './QuizView';
 import { createRouteSectionState, renderRouteSection } from './RouteView';
 import { createTutorChat } from './TutorChat';
+import { endWait, waitingTimer } from './waiting';
 import { renderWorkSection, renderWorkSwitch } from './WorkView';
 
 export interface CoursePageRendererOptions {
@@ -67,11 +70,13 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
       className: 'dsh-grind-course-page dt2-home', attrs: { 'data-course-id': courseId, 'data-dt2-root': 'course' },
     }, doc));
     ctx.component.register(design.applyBackdrop(root));
+    ctx.component.register(buzzOnTap(root));
     const canvas = root.appendChild(createDiv({ className: 'dt2-course dsh-grind-course-body' }, doc));
     const chat = createTutorChat(canvas, baseViewCtx, courseId, options);
     const bodyEl = canvas.appendChild(createDiv({ className: 'dsh-grind-course-content' }, doc));
     const footerStatus = makeStatus(canvas, doc);
     const footerAlert = makeAlert(canvas, doc);
+    footerAlert.classList.add('dt2-route-trouble');
     const adminHost = createEl('details', { className: 'dsh-grind-admin-host' }, doc);
     ctx.component.registerDomEvent(doc, 'pointerdown', (event) => {
       if (adminHost.open && !adminHost.contains(event.target as Node)) adminHost.open = false;
@@ -184,11 +189,16 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
           'data-busy': zh ? '导师正在处理…' : 'Your tutor is working…' },
       }, doc));
       makeStatus(host, doc);
+      chat.update();
+      const restart = waitingTimer(host, viewCtx.component, model);
       const retry = ctx.controls.button(host, viewCtx.component, {
         className: 'dt2-btn', text: zh ? '再叫一次' : 'Try again',
         onClick: () => runUiAction({
           button: retry, errorEl: footerAlert, signal: ctx.signal,
-          action: () => service.nudge(courseId, ctx.signal), onDone: requestRefresh,
+          action: () => {
+            restart();
+            return service.nudge(courseId, ctx.signal);
+          }, onDone: requestRefresh,
         }),
       });
       retry.el.dataset.action = model.phase === 'planning' ? 'nudge-plan' : 'nudge-' + model.phase;
@@ -258,6 +268,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
         return;
       }
 
+      endWait(model.courseId);
       if (model.phase === 'asking' && (model.intakeBatch || !model.basics || model.asking)) {
         const intakeHost = bodyEl.appendChild(createDiv({ className: 'dsh-grind-intake-host' }, doc));
         renderIntakeSection({ parent: intakeHost, model, ctx: viewCtx, state: intakeState, onChanged: requestRefresh });
@@ -288,7 +299,9 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
       if (model.phase === 'textbooks') {
         const tbHost = bodyEl.appendChild(createDiv({ className: 'dsh-grind-textbooks-box' }, doc));
         tbHost.appendChild(createDiv({ className: 'dsh-grind-section-title', text: copy.textbooksTitle }, doc));
-        tbHost.appendChild(createDiv({ className: 'dsh-grind-muted', text: copy.useBooksHint }, doc));
+        tbHost.appendChild(createDiv({ className: 'dsh-grind-muted', text: model.textbooks?.step === 'ask'
+          ? (model.locale === 'zh' ? '没有也没关系，选「' + copy.skipBooks + '」就行。' : 'No book is fine. You can go straight to the lesson.')
+          : copy.useBooksHint }, doc));
         if (options.onPickBooks) {
           ctx.controls.button(tbHost, viewCtx.component, {
             className: 'dt2-btn dt2-btn-accent', text: model.locale === 'zh' ? '选择教材/资料' : 'Choose books or materials',
@@ -646,6 +659,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
       }
     });
     ctx.component.register(unsubDeleted);
+    ctx.component.register(watchToday(doc, () => { void requestRefresh(); }));
     ctx.component.register(() => {
       disposed = true;
     });

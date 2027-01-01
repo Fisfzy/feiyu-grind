@@ -141,6 +141,8 @@ export function shortName(name: string, most = 24, letters = most * 2): string {
   return `${whole.replace(/[\s\-–—:：,，、]+$/u, '')}…`;
 }
 
+/** 按页码选，除了第一段最多再加几段。 */
+export const MAX_SPANS = 40
 /** 挨着的、重叠的并成一段，按先后排好。 */
 export function mergeSpans(spans: readonly Readonly<Span>[]): Span[] {
   const out: Span[] = []

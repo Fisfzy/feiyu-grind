@@ -33,7 +33,7 @@ const zh = {
   firstTime: '你第一次来学习', firstToday: '今天', firstTodayNote: '今天就是第一天', firstNote: (on: string) => `从${on}开始`,
   noDays: '学一步，这里就亮一格', daysLearned: (count: number) => `一共学了 ${count} 天`, fewer: '少', plenty: '多',
   dayDone: (steps: number, answers: number) => (steps + answers === 0 ? '没有学' : [steps > 0 && `听了 ${steps} 步`, answers > 0 && `答了 ${answers} 题`].filter(Boolean).join('，')),
-  sampleName: '试听课', sampleTitle: '先看看导师怎么上课', sampleHint: '一节一分钟左右的小课，会出声，也有字幕。不用等，点开就讲。', samplePlay: '试听一下', sampleSkip: '不看了', sampleAgain: '再看一遍试听课',
+  sampleName: '试听课', sampleTitle: '先看看导师怎么上课', sampleHint: '第一次来，先花一分钟听一节。有声音，也有字幕。', samplePlay: '试听一下', sampleSkip: '不看了', sampleAgain: '再看一遍试听课',
   ideasLabel: '没想好？点一个就开始', ideas: {
     short: ['CPU 怎么从内存里取数', '为什么天空是蓝的', '导数到底在说什么'],
     long: ['从零开始学 Python', '看懂经济新闻', '英语写作'],
@@ -55,7 +55,7 @@ const zh = {
   removing: {
     here: '删除这门课', ask: (title: string) => `删除「${title}」？`, note: (mode: StudyMode) => `${mode === 'course' ? '每节课、课后笔记和小测' : mode === 'teach' ? '这堂课和板书' : '答过的题和学习路线'}都会删掉。30 天内能在主页的「最近删除」里放回来。`,
     askForever: (title: string) => `彻底删掉「${title}」？`, foreverNote: '课、笔记和小测删了就再也找不回来。和导师的聊天记录保存在本地 Vault / Agent 会话记录里，不会跟着删，会留在这台电脑上。', yes: '删除', yesForever: '彻底删掉', foreverOf: (title: string) => `彻底删掉「${title}」`, no: '先留着', failed: '没有删成，请再试一次。',
-    done: (title: string) => `删掉了「${title}」`, undo: '撤销', back: '放回来', left: (days: number) => `还留 ${days} 天`, binNote: '删掉的先放在这里，满 30 天才真的删掉。和导师的聊天记录保存在本地 Vault / Agent 会话记录里，不会跟着删。', empty: '这里没有别的了。',
+    done: (title: string) => `删掉了「${title}」`, unsaved: '刚才改的没存上，还是原来的样子。请再试一次。', undo: '撤销', back: '放回来', left: (days: number) => `还留 ${days} 天`, binNote: '删掉的先放在这里，满 30 天才真的删掉。和导师的聊天记录保存在本地 Vault / Agent 会话记录里，不会跟着删。', empty: '这里没有别的了。',
     goneBoard: (title: string, days: number) => `「${title}」已经删掉了，还能放回来，留 ${days} 天。`,
   },
   subjects: {
@@ -114,7 +114,7 @@ const en: StudyCopy = {
   firstTime: 'You first came to learn', firstToday: 'Today', firstTodayNote: 'This is day one', firstNote: (on) => `Since ${on}`,
   noDays: 'Every step you take lights up a square', daysLearned: (count) => (count === 1 ? '1 day of learning' : `${count} days of learning`), fewer: 'Less', plenty: 'More',
   dayDone: (steps, answers) => (steps + answers === 0 ? 'nothing yet' : [steps > 0 && `${steps} ${steps === 1 ? 'step' : 'steps'} heard`, answers > 0 && `${answers} answered`].filter(Boolean).join(', ')),
-  sampleName: 'Sample lesson', sampleTitle: 'See how the tutor teaches', sampleHint: 'A small lesson of about a minute, with sound and captions. It plays right away.', samplePlay: 'Play the sample', sampleSkip: 'Close', sampleAgain: 'Watch the sample lesson again',
+  sampleName: 'Sample lesson', sampleTitle: 'See how the tutor teaches', sampleHint: 'New here? Start with this one-minute lesson. It has sound and captions.', samplePlay: 'Play the sample', sampleSkip: 'Close', sampleAgain: 'Watch the sample lesson again',
   ideasLabel: 'Not sure yet? Pick one to start', ideas: {
     short: ['How a CPU reads from memory', 'Why the sky is blue', 'What a derivative really means'],
     long: ['Python from scratch', 'Reading economic news', 'English writing'],
@@ -136,7 +136,7 @@ const en: StudyCopy = {
   removing: {
     here: 'Delete this course', ask: (title) => `Delete “${title}”?`, note: (mode) => `This deletes ${mode === 'course' ? 'its lessons, notes and quizzes' : mode === 'teach' ? 'the lesson and its board' : 'your answers and the route'}. For 30 days you can put it back from “Recently deleted” on the home page.`,
     askForever: (title) => `Delete “${title}” for good?`, foreverNote: 'The lessons, notes and quizzes cannot be brought back. Your chat with the tutor stays in local Vault / agent session logs on this computer and is not deleted.', yes: 'Delete', yesForever: 'Delete for good', foreverOf: (title) => `Delete ${title} for good`, no: 'Keep it', failed: 'That was not deleted. Please try again.',
-    done: (title) => `Deleted “${title}”`, undo: 'Undo', back: 'Put back', left: (days) => (days === 1 ? '1 day left' : `${days} days left`), binNote: 'Deleted topics stay here for 30 days before they are gone for good. Your chats with the tutor stay in local Vault / agent session logs and are not deleted.', empty: 'Nothing else here.',
+    done: (title) => `Deleted “${title}”`, unsaved: 'That change was not saved. Please try again.', undo: 'Undo', back: 'Put back', left: (days) => (days === 1 ? '1 day left' : `${days} days left`), binNote: 'Deleted topics stay here for 30 days before they are gone for good. Your chats with the tutor stay in local Vault / agent session logs and are not deleted.', empty: 'Nothing else here.',
     goneBoard: (title, days) => `“${title}” was deleted. You can still put it back for ${days === 1 ? '1 day' : `${days} days`}.`,
   },
   subjects: {
@@ -207,7 +207,7 @@ export function whenText(copy: StudyCopy, locale: Locale, iso: string, now = new
   if (daysAgo === 0 || daysAgo === 1) {
     return `${daysAgo === 0 ? copy.today : copy.yesterday} ${date.toLocaleTimeString(tag, { hour: '2-digit', minute: '2-digit', hour12: false })}`;
   }
-  return date.toLocaleDateString(tag, { month: 'long', day: 'numeric', ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+  return date.toLocaleDateString(tag, { month: locale === 'zh' ? 'long' : 'short', day: 'numeric', ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
 }
 
 export interface Quote {

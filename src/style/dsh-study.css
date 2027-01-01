@@ -561,6 +561,7 @@
 }
 
 .dsh-grind-root .dt2-release p {
+  text-wrap: pretty;
   margin: 0;
   color: var(--dt2-muted);
   font-size: 12px;
@@ -758,9 +759,12 @@
   align-self: start;
   color: var(--dt2-muted);
   font-size: 13px;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 /* Today's review: a stack of cards, opened and answered one by one */
@@ -2247,6 +2251,25 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
   }
 }
 
+.dsh-grind-root .dt2-composer-lacks {
+  margin: 0 14px 6px;
+  color: var(--dt2-accent-ink);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.dsh-grind-root .dt2-toc-spans {
+  grid-column: 2 / -1;
+  min-width: 0;
+  margin-bottom: 4px;
+}
+
+.dsh-grind-root .dt2-toc-spans > .dt2-btn-link,
+.dsh-grind-root .dt2-toc > .dt2-range-mode {
+  margin-top: 8px;
+  font-size: 13px;
+}
+
 .dsh-grind-root .dt2-toc-pages {
   grid-column: 2 / -1;
   display: flex;
@@ -2327,10 +2350,6 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
   background: var(--dt2-press);
 }
 
-.dsh-grind-root .dt2-kind:active {
-  transform: scale(0.985);
-}
-
 .dsh-grind-root .dt2-kind > svg {
   flex: none;
 }
@@ -2391,6 +2410,7 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
 /* Sample lesson: the small whiteboard on the left really is teaching */
 .dsh-grind-root .dt2-sample {
   display: grid;
+  margin-top: 24px;
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   border-radius: 28px;
   background: var(--dt2-raised);
@@ -2672,10 +2692,6 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
   box-shadow: none;
 }
 
-.dsh-grind-root .dt2-idea:active {
-  transform: scale(0.98);
-}
-
 .dsh-grind-root .dt2-idea .dt2-art {
   width: 100%;
   aspect-ratio: 8 / 5;
@@ -2848,7 +2864,7 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
 
 .dsh-grind-root .dt2-topic-open {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) 96px 178px 74px;
+  grid-template-columns: 16px minmax(0, 1fr) 96px 178px 108px;
   align-items: center;
   gap: 2px 14px;
   width: 100%;
@@ -2891,11 +2907,11 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
   color: var(--dt2-muted);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.5;
 }
 
 .dsh-grind-root .dt2-topic-open > time {
+  white-space: nowrap;
   text-align: right;
 }
 
@@ -2907,6 +2923,10 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
 
 .dsh-grind-root .dt2-topic-at {
   grid-column: 4;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 
 .dsh-grind-root .dt2-topic-open > time {
@@ -3182,6 +3202,35 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
   }
 }
 
+@container dt2-home (max-width: 900px) {
+  .dsh-grind-root .dt2-topic-open {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 1px 12px;
+    padding-left: 38px;
+  }
+
+  .dsh-grind-root .dt2-topic-open > svg {
+    position: absolute;
+    left: 12px;
+    top: 11px;
+  }
+
+  .dsh-grind-root .dt2-topic-title {
+    flex: 1 1 100%;
+  }
+
+  .dsh-grind-root .dt2-topic-steps {
+    display: none;
+  }
+
+  .dsh-grind-root .dt2-topic-at {
+    max-width: 100%;
+  }
+}
+
 @container dt2-home (max-width: 840px) {
   .dsh-grind-root .dt2-binder {
     grid-template-columns: 72px minmax(0, 1fr);
@@ -3191,30 +3240,6 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
   .dsh-grind-root .dt2-binder > .dt2-art {
     width: 72px;
     border-radius: 12px;
-  }
-
-  .dsh-grind-root .dt2-topic-open {
-    grid-template-columns: 16px minmax(0, 1fr) auto;
-    gap: 1px 10px;
-    height: auto;
-    margin: 0;
-    box-shadow: none;
-  }
-
-  .dsh-grind-root .dt2-topic-title {
-    grid-column: 2 / -1;
-  }
-
-  .dsh-grind-root .dt2-topic-steps {
-    display: none;
-  }
-
-  .dsh-grind-root .dt2-topic-at {
-    grid-column: 2;
-  }
-
-  .dsh-grind-root .dt2-topic-open > time {
-    grid-column: 3;
   }
 
   .dsh-grind-root .dt2-search {
@@ -3253,6 +3278,7 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
   }
 
   .dsh-grind-root .dt2-toc,
+  .dsh-grind-root .dt2-toc-spans,
   .dsh-grind-root .dt2-toc-pages,
   .dsh-grind-root .dt2-scan {
     grid-column: 1 / -1;
@@ -3558,6 +3584,7 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
 
 .dsh-grind-root .dt2-grill-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: 6px;

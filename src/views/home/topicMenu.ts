@@ -71,7 +71,14 @@ export class TopicMenu {
       this.close();
     });
     owner.registerDomEvent(this.doc, 'keydown', (event) => {
-      if (event.key === 'Escape' && this.open) this.close(true);
+      if (event.key === 'Escape' && this.open) {
+        const inside = this.host.contains(this.doc.activeElement);
+        if (inside) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        this.close(inside);
+      }
     });
     owner.register(() => {
       this.open = null;

@@ -184,6 +184,18 @@ describe('Native RecallView via GrindView review route', () => {
     expect(root.querySelector('[data-action="next-recall-round"]')?.textContent).toBe('再来一轮');
   });
 
+  it('clears a failed load on retry and shows only the refreshed review state', async () => {
+    harness = await createCourseHarness();
+    const read = vi.spyOn(harness.module.recall, 'view').mockRejectedValue(new Error('Review unavailable'));
+    view = await mountReview(harness);
+    const canvas = view.containerEl.querySelector('.dt2-recall-page .dt2-course')!;
+    await vi.waitFor(() => expect(canvas.querySelector('[role="alert"]')?.textContent).toContain('Review unavailable'));
+    read.mockRestore();
+    canvas.querySelector<HTMLButtonElement>('[data-action="reload-recall"]')!.click();
+    await vi.waitFor(() => expect(canvas.querySelector('[data-recall-empty]')).toBeTruthy());
+    expect(canvas.querySelector('[role="alert"], [role="status"]')).toBeNull();
+  });
+
   it('renders empty state cleanly when nothing is due', async () => {
     harness = await createCourseHarness();
     view = await mountReview(harness);

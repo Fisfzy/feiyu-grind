@@ -15,6 +15,8 @@ import { design, richLine } from './design';
 export interface RouteSectionState {
   editing: boolean;
   draft: RouteLessonInput[];
+  request?: string;
+  supplement?: string;
   selectedLessonId: string | undefined;
 }
 
@@ -502,6 +504,11 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
   }
 
   const bottomBar = body.appendChild(createEl('footer', { className: 'dsh-grind-route-bottom dt2-route-foot' }, doc));
+  if (state.editing) bottomBar.append(alert);
+  else {
+    alert.classList.add('dt2-route-trouble');
+    root.append(alert);
+  }
   let editHost: HTMLElement = bottomBar;
   if (model.phase === 'draft' && !state.editing) {
     bottomBar.classList.add('dt2-route-foot-draft');
@@ -537,9 +544,12 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
     editBtn.el.setAttribute('data-action', 'start-edit-route');
   }
 
+  const failed = (): Error => new Error(ctx.service.getLastPromptError(model.courseId)?.message ??
+    (zh ? '没有发给导师，写好的内容还在，请再试一次。' : 'Could not reach the tutor. Your text is still here. Please try again.'));
   const changeRow = createDiv({ className: 'dsh-grind-route-ask dt2-row' }, doc);
   bottomBar.appendChild(changeRow);
-  const changeInput = ctx.controls.text(changeRow, ctx.component, { placeholder: copy.askChange, ariaLabel: copy.askChangeSend });
+  const changeInput = ctx.controls.text(changeRow, ctx.component, { value: state.request ?? '', placeholder: copy.askChange, ariaLabel: copy.askChangeSend });
+  scope.registerDomEvent(changeInput.el, 'input', () => { state.request = changeInput.getValue(); });
   changeInput.el.classList.add('dt2-input');
   changeInput.el.setAttribute('data-route-ask-input', '1');
   const changeBtn = ctx.controls.button(changeRow, ctx.component, {
@@ -555,8 +565,9 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
         signal: ctx.signal,
         busyText: copy.changingRoute,
         action: async () => {
-          await ctx.service.requestPlanChange(model.courseId, text, ctx.signal);
-          changeInput.setValue('');
+          const { prompted } = await ctx.service.requestPlanChange(model.courseId, text, ctx.signal);
+          if (!prompted) throw failed();
+          if (state.request?.trim() === text) state.request = '';
         },
         onDone: onChanged,
       });
@@ -567,7 +578,8 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
   if (model.confirmed) {
     const supRow = createDiv({ className: 'dsh-grind-route-supplement dt2-row' }, doc);
     bottomBar.appendChild(supRow);
-    const supInput = ctx.controls.text(supRow, ctx.component, { placeholder: copy.supplementPlaceholder, ariaLabel: copy.supplement });
+    const supInput = ctx.controls.text(supRow, ctx.component, { value: state.supplement ?? '', placeholder: copy.supplementPlaceholder, ariaLabel: copy.supplement });
+    scope.registerDomEvent(supInput.el, 'input', () => { state.supplement = supInput.getValue(); });
     supInput.el.classList.add('dt2-input');
     supInput.el.setAttribute('data-supplement-input', '1');
     const supBtn = ctx.controls.button(supRow, ctx.component, {
@@ -582,8 +594,9 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
           errorEl: alert,
           signal: ctx.signal,
           action: async () => {
-            await ctx.service.supplementRoute(model.courseId, text, ctx.signal);
-            supInput.setValue('');
+            const { prompted } = await ctx.service.supplementRoute(model.courseId, text, ctx.signal);
+            if (!prompted) throw failed();
+            if (state.supplement?.trim() === text) state.supplement = '';
           },
           onDone: onChanged,
         });

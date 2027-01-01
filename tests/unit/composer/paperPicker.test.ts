@@ -218,6 +218,67 @@ describe('one book on the tray', () => {
 });
 
 describe('ticking the contents', () => {
+  it('keeps editable adjacent ranges and submits only the requested disjoint pages', async () => {
+    const onStart = vi.fn<ComposerActions['onStart']>().mockResolvedValue(undefined);
+    const { el, store } = mount({ actions: { onStart } });
+    store.setBooks([book({ id: 'a', name: '课本', pages: 90, toc: toc() })]);
+    action(el, 'toggle-pages').click();
+    const edge = (index: number, side: string) => one<HTMLInputElement>(el, '[data-range="' + index + '"][data-edge="' + side + '"]');
+    type('10', edge(0, 'to'), 'change');
+    action(el, 'add-span').click();
+    expect(edge(1, 'from').value).toBe('11');
+    expect(store.getSnapshot().books[0]?.selectedPages).toEqual([[1, 11]]);
+    type('25', edge(1, 'from'), 'change');
+    expect(edge(1, 'to').value).toBe('25');
+    type('500', edge(1, 'to'), 'change');
+    expect(edge(1, 'to').value).toBe('90');
+    action(el, 'add-span').click();
+    expect(edge(2, 'from').value).toBe('11');
+    all<HTMLButtonElement>(el, '[data-dt2-action="drop-span"]')[1]!.click();
+    action(el, 'toggle-pages').click();
+    expect(store.getSnapshot().tray).toBe('pick');
+    action(el, 'toggle-pages').click();
+    action(el, 'start-topic').click();
+    await settle();
+    expect(onStart.mock.calls[0]?.[0].books[0]?.selectedPages).toEqual([[1, 10], [25, 90]]);
+  });
+
+  it('distinguishes explicitly skipped books from untouched books and exam references', async () => {
+    const onStart = vi.fn<ComposerActions['onStart']>().mockResolvedValue(undefined);
+    const { el, store } = mount({ actions: { onStart } });
+    store.setBooks([book({ id: 'a', name: '极限', pages: 90, toc: toc() }), book({ id: 'b', name: '几何', pages: 10, toc: [] })]);
+    expect(store.getSnapshot().tray).toBe('pick');
+    expect(one(el, '[data-dt2-unpicked]').textContent).toContain('极限');
+    store.tickAll('a', true);
+    store.tickAll('a', false);
+    expect(el.textContent).toContain('这次不带');
+    store.setRole('b', 'exam');
+    expect(el.textContent).not.toContain('这次不带');
+    store.setRole('b', 'book');
+    action(el, 'start-topic').click();
+    await settle();
+    expect(onStart.mock.calls[0]?.[0].books.map(item => item.id)).toEqual(['b']);
+    expect(onStart.mock.calls[0]?.[0].goal).toBe('《几何》');
+  });
+
+  it('offers pictures beside documents separately and clears pending after a failed read', async () => {
+    const read = vi.fn<NonNullable<ComposerActions['onAttachFiles']>>().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('Could not read'));
+    const { el, picker, store } = mount({ actions: { onStart: vi.fn(), onAttachFiles: read } });
+    const files = ['1.pdf', '2.jpg', 'readme.txt'].map(name => {
+      const item = file(name);
+      Object.defineProperty(item, 'webkitRelativePath', { value: 'book/' + name });
+      return item;
+    });
+    await picker.dropFiles(files);
+    expect(read).toHaveBeenCalledWith([files[0]]);
+    expect(el.textContent).toContain('1 张图');
+    action(el, 'take-beside').click();
+    await settle();
+    expect(read).toHaveBeenLastCalledWith([files[1]]);
+    expect(store.getSnapshot().tray).toBe('none');
+    expect(picker.working).toBe(false);
+  });
+
   it('a chapter stands or falls with its sections, and the other way round', () => {
     const { el, component } = mount({ actions: { onStart: vi.fn() } });
     component.store.addBooks([book({ id: 'b1', name: '高数.pdf' })]);

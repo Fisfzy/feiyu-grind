@@ -380,6 +380,7 @@
 
 .dsh-grind-root .dt2-grill-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: 6px;
@@ -720,7 +721,14 @@
   font-size: 13px;
 }
 
+.dsh-grind-root .dt2-past-bar > svg:first-child {
+  position: absolute;
+  left: 18px;
+  top: 13px;
+}
+
 .dsh-grind-root .dt2-past-bar {
+  position: relative;
   flex: none;
   display: flex;
   flex-wrap: wrap;
@@ -729,7 +737,7 @@
   box-sizing: border-box;
   min-height: 42px;
   margin: 0;
-  padding: 8px 18px;
+  padding: 8px 18px 8px 44px;
   border-bottom: 0.5px solid var(--dt2-line);
   color: var(--dt2-muted);
   font-size: 13px;
@@ -838,10 +846,6 @@
 
 .dsh-grind-root .dt2-way:hover:not(:disabled) {
   background: var(--dt2-tint-2);
-}
-
-.dsh-grind-root .dt2-way:active:not(:disabled) {
-  transform: scale(0.97);
 }
 
 .dsh-grind-root .dt2-way:disabled {
@@ -3542,6 +3546,124 @@ body.theme-dark .dsh-grind-root .dt2-heap {
 .dsh-grind-root .dt2-work-tools > .dt2-sym {
   flex: 1 0 100%;
   min-width: 0;
+}
+
+.dsh-grind-root .dt2-route-trouble:not(:empty) {
+  position: sticky;
+  z-index: 3;
+  bottom: 16px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 16px auto 0;
+  padding: 10px 18px;
+  border-radius: 18px;
+  background: var(--dt2-raised);
+  box-shadow: var(--dt2-lift-3);
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-root :is(.dt2-route-trouble, .dsh-grind-planning-box > .dt2-muted, .dt2-wb-waited):empty {
+  display: none;
+}
+
+.dsh-grind-root .dsh-grind-planning-box .dt2-wb-waited {
+  font-variant-numeric: tabular-nums;
+  color: var(--dt2-muted);
+}
+
+/* Scale by both pane width and available height. Leave space for figures and choices. */
+.dsh-grind-root :is(.dt2-cq, .dt2-cq-result, .dsh-grind-work) {
+  --dsh-study-size: clamp(15px, min(1.1cqi, 2vh), 20px);
+  max-width: clamp(720px, 56cqi, 1080px);
+  font-size: calc(var(--dsh-study-size) * 0.934);
+}
+
+.dsh-grind-root .dt2-cq:has(.dt2-quiz-card > :is(.dt2-dc, .dt2-still, .dt2-lab, [data-question-figure])) {
+  --dsh-study-size: clamp(15px, min(1.1cqi, 1.7vh), 18px);
+}
+
+.dsh-grind-root .dt2-cq .dt2-quiz-card {
+  gap: calc(var(--dsh-study-size) * 0.8);
+  padding: calc(var(--dsh-study-size) * 1.47) calc(var(--dsh-study-size) * 1.6) calc(var(--dsh-study-size) * 1.07);
+}
+
+.dsh-grind-root .dt2-cq .dt2-grill-q {
+  font-size: calc(var(--dsh-study-size) * 1.334);
+}
+
+.dsh-grind-root .dt2-cq .dt2-grill-dots {
+  max-width: calc(var(--dsh-study-size) * 10.7);
+}
+
+.dsh-grind-root .dt2-cq .dt2-choice {
+  min-height: calc(var(--dsh-study-size) * 3.2);
+  font-size: var(--dsh-study-size);
+}
+
+.dsh-grind-root .dt2-cq .dt2-choice-key {
+  width: calc(var(--dsh-study-size) * 2.134);
+  height: calc(var(--dsh-study-size) * 2.134);
+}
+
+.dsh-grind-root .dt2-cq :is(.dt2-grill-top, .dt2-choice-key, .dt2-choice-hint, .dt2-like, .dt2-btn-link, .dt2-quiz-steps > .dt2-btn, .dt2-grill-foot > .dt2-btn, .dt2-verdict > .dt2-btn),
+.dsh-grind-root .dt2-cq-result :is(li .dt2-btn-link, .dt2-work-card > .dt2-btn),
+.dsh-grind-root :is(.dt2-cq, .dt2-cq-result, .dsh-grind-work) .dt2-muted,
+.dsh-grind-root .dt2-cq .dt2-choice[data-letter]::after {
+  font-size: calc(var(--dsh-study-size) * 0.867);
+}
+
+.dsh-grind-root :is(.dt2-cq, .dt2-cq-result) .dt2-cq-answer > small {
+  font-size: calc(var(--dsh-study-size) * 0.8);
+}
+
+.dsh-grind-root .dt2-cq :is(.dt2-grill-foot, .dt2-verdict) > .dt2-btn {
+  min-height: calc(var(--dsh-study-size) * 2.267);
+}
+
+.dsh-grind-root .dt2-cq .dt2-quiz-options,
+.dsh-grind-root .dt2-cq-result .dt2-often {
+  font-size: inherit;
+}
+
+.dsh-grind-root .dt2-cq-result h2 {
+  font-size: calc(var(--dsh-study-size) * 1.6);
+}
+
+.dsh-grind-root :is(.dt2-cq-result, .dsh-grind-work) .dt2-btn-lg {
+  min-height: calc(var(--dsh-study-size) * 2.934);
+  font-size: var(--dsh-study-size);
+}
+
+.dsh-grind-root .dsh-grind-work > header .dt2-work-q {
+  font-size: calc(var(--dsh-study-size) * 1.2);
+}
+
+.dsh-grind-root .dsh-grind-work > .dt2-work-said {
+  font-size: var(--dsh-study-size);
+}
+
+.dsh-grind-root .dsh-grind-work > .dt2-written > li > :is(textarea, p),
+.dsh-grind-root .dsh-grind-work .dsh-grind-work-input {
+  font-size: calc(var(--dsh-study-size) * 1.067);
+  line-height: calc(var(--dsh-study-size) * 1.6);
+}
+
+.dsh-grind-root .dsh-grind-work > .dt2-written > li > span {
+  font-size: calc(var(--dsh-study-size) * 0.867);
+  line-height: calc(var(--dsh-study-size) * 1.6 - 2px);
+}
+
+.dsh-grind-root .dsh-grind-work {
+  max-width: clamp(760px, 56cqi, 1080px);
+}
+
+.dsh-grind-root .dt2-recall-page .dt2-recall-done {
+  --dsh-study-size: clamp(15px, min(1.1cqi, 2vh), 20px);
+  font-size: var(--dsh-study-size);
+}
+
+.dsh-grind-root .dt2-recall-done h2 {
+  font-size: calc(var(--dsh-study-size, 15px) * 1.73);
 }
 
 /* Diagnostic map, tutor questions and blueprint */

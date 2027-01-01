@@ -14,6 +14,41 @@ const DAY_MS = 86_400_000;
 const dateOf = (at: number): string => new Date(at * DAY_MS).toISOString().slice(0, 10);
 const WEEKS = 40;
 
+/** Recheck on wake and schedule against local midnight, including 23/25-hour days. */
+export function watchToday(doc: Document, refresh: () => void, now: () => Date = () => new Date()): () => void {
+  const view = doc.defaultView ?? window;
+  let day = localDay(now());
+  let timer: number;
+  let disposed = false;
+  const look = (): void => {
+    if (disposed) return;
+    view.clearTimeout(timer);
+    const date = now();
+    const next = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
+    timer = view.setTimeout(look, Math.max(1, Math.min(60_000, next.getTime() - date.getTime())));
+    const current = localDay(date);
+    if (day === current) return;
+    day = current;
+    refresh();
+  };
+  look();
+  doc.addEventListener('visibilitychange', look);
+  view.addEventListener('focus', look);
+  return () => {
+    disposed = true;
+    view.clearTimeout(timer);
+    doc.removeEventListener('visibilitychange', look);
+    view.removeEventListener('focus', look);
+  };
+}
+
+export function shortDate(date: Date, locale: Locale, now: Date): string {
+  return date.toLocaleDateString(locale === 'zh' ? 'zh-CN' : 'en', {
+    month: locale === 'zh' ? 'long' : 'short', day: 'numeric',
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+  });
+}
+
 /** 五档深浅。听一步算一份，答一题算两份：答题比听讲费劲。 */
 export function levelOf(day: ActivityDay | undefined): 0 | 1 | 2 | 3 | 4 {
   const done = day ? day.steps + day.answers * 2 : 0;
@@ -214,8 +249,7 @@ export class Today extends Component {
     if (hover === null) {
       this.heatSummary.textContent = summary;
     } else {
-      const tag = this.locale === 'zh' ? 'zh-CN' : 'en';
-      const name = new Date(`${hover}T00:00`).toLocaleDateString(tag, { month: 'long', day: 'numeric' });
+      const name = shortDate(new Date(hover + 'T00:00'), this.locale, this.now);
       this.heatSummary.textContent = `${name} · ${this.copy.dayDone(byDate.get(hover)?.steps ?? 0, byDate.get(hover)?.answers ?? 0)}`;
     }
   }
@@ -228,7 +262,7 @@ export class Today extends Component {
     const week = recent.length;
     const steps = recent.reduce((sum, day) => sum + day.steps, 0);
     const answers = recent.reduce((sum, day) => sum + day.answers, 0);
-    const short = (date: string): string => new Date(`${date}T00:00`).toLocaleDateString(this.locale === 'zh' ? 'zh-CN' : 'en', { month: 'long', day: 'numeric' });
+    const short = (date: string): string => shortDate(new Date(date + 'T00:00'), this.locale, this.now);
 
     const fact = (label: string, bigText: string, unit: string, note: string): HTMLElement => {
       const box = make(doc, 'div', 'dt2-today-fact');
