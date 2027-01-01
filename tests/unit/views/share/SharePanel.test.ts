@@ -197,7 +197,10 @@ describe('SharePanel native view', () => {
     const panel = new SharePanel(document.body, { locale: 'en', handlers: makeHandlers() });
     try {
       expect(panel.el.textContent).toContain('Share, export and migrate');
-      expect(panel.el.textContent).toContain('your own version');
+      expect(panel.el.textContent).not.toContain('your own version');
+      expect(panel.el.querySelector('.dsh-grind-share-privacy')).toBeNull();
+      expect(panel.el.querySelector('.dsh-grind-share-source input')).not.toBeNull();
+      expect(panel.el.querySelector('label.dsh-grind-share-file-label input[type="file"]')).not.toBeNull();
     } finally {
       panel.dispose();
     }
@@ -208,7 +211,16 @@ describe('ShareModal and print helpers', () => {
   it('opens and closes cleanly without leaving panel DOM or children', () => {
     const app = createMockApp() as unknown as App;
     const modal = new ShareModal(app, { courseId, handlers: makeHandlers() });
+    const render = vi.spyOn(SharePanel.prototype, 'render');
+    const setTitle = vi.fn();
+    const modalEl = document.createElement('div');
+    modal.containerEl.appendChild(modalEl).appendChild(modal.contentEl);
+    Object.assign(modal, { modalEl, setTitle });
     modal.open();
+    expect(render).toHaveBeenCalledOnce();
+    expect(setTitle).toHaveBeenCalledWith(SHARE_TEXT.zh.title);
+    expect(modalEl.matches('.dsh-grind-root.dsh-grind-modal.dsh-grind-share-modal')).toBe(true);
+    expect(modal.contentEl.querySelector('h2, .dsh-grind-root')).toBeNull();
     expect(modal.getPanel()).not.toBeNull();
     expect(modal.contentEl.querySelector('.dsh-grind-share-panel')).not.toBeNull();
     const panel = modal.getPanel()!;

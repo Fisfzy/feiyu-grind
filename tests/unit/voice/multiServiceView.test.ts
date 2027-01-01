@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { VOICE_KINDS } from '@/core/model/voices/kinds';
 import type { VoiceSuite } from '@/core/voice/suite';
 import type { VoiceTransport } from '@/core/voice/transport';
 import { DesktopVoiceSuite } from '@/platform/audio/desktop';
@@ -136,6 +137,28 @@ describe('VoiceSettingsComponent multi-service UI', () => {
     });
   });
 
+  it('filters options by category, labels the fields and exposes pressed chips', async () => {
+    const s = await mount(async () => jsonReply({}));
+    const root = s.container;
+    for (const field of ['svc-base', 'svc-key', 'svc-lang', 'svc-model', 'svc-format', 'svc-name']) {
+      expect(q(root, `[data-field="${field}"]`).closest('label.dt2-tts-field')).toBeTruthy();
+    }
+    expect([...root.querySelectorAll('.dsh-grind-service-links a')].map((a) => a.textContent)).toEqual(['去领 Key ↗', '官方文档 ↗']);
+    const first = q(root, '.dsh-grind-chip.is-selected');
+    first.click();
+    expect(q(root, '.dsh-grind-chip').getAttribute('aria-pressed')).toBe('false');
+    expect(q(root, '.dsh-grind-chip').classList.contains('is-selected')).toBe(false);
+    for (const category of ['cn', 'abroad', 'home', 'any', 'all']) {
+      q(root, `[data-category="${category}"]`).click();
+      expect(q(root, '[data-category][aria-pressed="true"]').dataset.category).toBe(category);
+      const select = q<HTMLSelectElement>(root, '[data-field="service-kind"]');
+      expect([...select.options].map((option) => option.value))
+        .toEqual(VOICE_KINDS.filter((kind) => category === 'all' || kind.where === category).map((kind) => kind.id));
+      expect(select.value).toBeTruthy();
+    }
+    s.component.unload();
+  });
+
   it('category buttons switch to first service of group and provider key/balance errors surface redacted', async () => {
     const key = 'bad-minimax-key-123456';
     const transport: VoiceTransport = async () => jsonReply({ base_resp: { status_code: 1008, status_msg: `insufficient balance ${key}` } }, 401);
@@ -144,6 +167,7 @@ describe('VoiceSettingsComponent multi-service UI', () => {
     q(s.container, '[data-action="service-group"][data-category="abroad"]').click();
     expect(q<HTMLSelectElement>(s.container, '[data-field="service-kind"]').value).toBe('azure');
 
+    q(s.container, '[data-category="cn"]').click();
     const kindSel = q<HTMLSelectElement>(s.container, '[data-field="service-kind"]');
     kindSel.value = 'minimax';
     kindSel.dispatchEvent(new Event('change', { bubbles: true }));

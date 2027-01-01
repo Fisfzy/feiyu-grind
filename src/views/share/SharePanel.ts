@@ -87,11 +87,6 @@ export class SharePanel extends Component {
     this.register(() => this.cleanupListeners());
   }
 
-  override onload(): void {
-    super.onload();
-    this.render();
-  }
-
   override onunload(): void {
     this.dispose();
     super.onunload();
@@ -166,13 +161,15 @@ export class SharePanel extends Component {
     if (this.disposed) return;
 
     const doc = this.el.ownerDocument;
-    this.el.appendChild(createEl('h2', { className: grindClass('share-title'), text: this.copy.title }, doc));
-
-    const privacyBox = createDiv({ className: grindClass('share-privacy') }, doc);
-    privacyBox.setAttribute('role', 'note');
-    privacyBox.appendChild(createDiv({ className: grindClass('share-privacy-public'), text: this.copy.publicShareWarning }, doc));
-    privacyBox.appendChild(createDiv({ className: grindClass('share-privacy-personal'), text: this.copy.personalNotesWarning }, doc));
-    this.el.appendChild(privacyBox);
+    if (!this.el.closest('.dsh-grind-share-modal')) {
+      this.el.appendChild(createEl('h2', { className: grindClass('share-title'), text: this.copy.title }, doc));
+    }
+    if (this.options.courseId) {
+      const privacyBox = createDiv({ className: grindClass('share-privacy'), attrs: { role: 'note' } }, doc);
+      privacyBox.appendChild(createDiv({ className: grindClass('share-privacy-public'), text: this.copy.publicShareWarning }, doc));
+      privacyBox.appendChild(createDiv({ className: grindClass('share-privacy-personal'), text: this.copy.personalNotesWarning }, doc));
+      this.el.appendChild(privacyBox);
+    }
 
     this.renderCoursePackageSection(doc);
     if (this.options.courseId) this.renderLessonSection(doc, this.options.courseId);
@@ -198,7 +195,7 @@ export class SharePanel extends Component {
       });
     }
 
-    const fileLabel = createDiv({ className: grindClass('share-file-label'), text: this.copy.chooseCourseFile }, doc);
+    const fileLabel = createEl('label', { className: grindClass('share-file-label'), text: this.copy.chooseCourseFile }, doc);
     section.appendChild(fileLabel);
     const fileInput = createEl('input', { attrs: { type: 'file', accept: '.json,application/json', 'data-action': 'import-course-package-file' } }, doc);
     this.on(fileInput, 'change', () => {
@@ -206,7 +203,7 @@ export class SharePanel extends Component {
       this.selectedFile = file;
       if (file) this.showStatus(this.copy.loadedFile(file.name));
     });
-    section.appendChild(fileInput);
+    fileLabel.appendChild(fileInput);
 
     if (this.handlers.importCoursePackage) {
       this.makeButton(section, this.copy.importCoursePackage, 'import-course-package', async () => {
@@ -307,7 +304,7 @@ export class SharePanel extends Component {
       if (spec.lessonRequired && !lessonId) button.disabled = true;
       section.appendChild(row);
     }
-    this.el.appendChild(section);
+    if (specs.length > 0) this.el.appendChild(section);
   }
 
   private presentArtifact(artifact: ExportArtifact, audience: ActionKind): void {
@@ -319,15 +316,16 @@ export class SharePanel extends Component {
     card.appendChild(createDiv({ className: grindClass('share-privacy-notice'), text: artifact.privacyNotice }, doc));
     card.appendChild(createDiv({ className: grindClass('share-artifact-name'), text: artifact.fileName }, doc));
 
+    const actions = card.appendChild(createDiv({ className: grindClass('share-actions') }, doc));
     if (artifact.kind === 'print-html') {
-      this.makeButton(card, this.copy.print, 'print-artifact', async () => {
+      this.makeButton(actions, this.copy.print, 'print-artifact', async () => {
         if (this.options.openPrint) await this.options.openPrint(artifact.content, artifact.fileName);
         else printHtmlInHiddenFrame(artifact.content, doc);
         this.showStatus(this.copy.done);
       });
     }
 
-    this.makeButton(card, this.copy.download, 'download-artifact', async () => {
+    this.makeButton(actions, this.copy.download, 'download-artifact', async () => {
       const payload = { fileName: artifact.fileName, mimeType: artifact.mimeType, content: artifact.content };
       if (this.options.download) await this.options.download(payload);
       else browserDownload(payload, doc);
@@ -335,13 +333,14 @@ export class SharePanel extends Component {
     });
 
     if (this.handlers.saveToVault && artifact.mimeType === 'text/markdown') {
-      this.makeButton(card, this.copy.saveToVault, 'save-artifact-vault', async () => {
+      this.makeButton(actions, this.copy.saveToVault, 'save-artifact-vault', async () => {
         const saved = await this.handlers.saveToVault!(artifact);
         const path = typeof saved === 'string' ? saved : saved && typeof saved.path === 'string' ? saved.path : undefined;
         this.showStatus(path ? this.copy.savedTo(path) : this.copy.done);
       });
     }
     this.artifactHost.appendChild(card);
+    this.showStatus(this.copy.done);
   }
 
   private renderDshSection(doc: Document): void {
@@ -350,34 +349,27 @@ export class SharePanel extends Component {
     section.appendChild(createEl('h3', { text: this.copy.dshTitle }, doc));
     section.appendChild(createDiv({ className: grindClass('share-section-note'), text: this.copy.dshNote }, doc));
 
-    const label = createEl('label', { text: this.copy.dshSourceLabel }, doc);
+    const label = createEl('label', { className: grindClass('share-source'), text: this.copy.dshSourceLabel }, doc);
     const input = createEl('input', { attrs: { type: 'text', 'data-action': 'dsh-source-dir' } }, doc);
     input.value = this.options.defaultDshSourceDir ?? '';
     label.appendChild(input);
     section.appendChild(label);
 
-    let currentPath = input.value;
-    this.on(input, 'input', () => {
-      currentPath = input.value;
-    });
-
+    const actions = section.appendChild(createDiv({ className: grindClass('share-actions') }, doc));
     if (this.handlers.pickDshDirectory) {
-      this.makeButton(section, this.copy.dshBrowse, 'pick-dsh-source-dir', async () => {
+      this.makeButton(actions, this.copy.dshBrowse, 'pick-dsh-source-dir', async () => {
         const picked = await this.handlers.pickDshDirectory!();
-        if (picked) {
-          input.value = picked;
-          currentPath = picked;
-        }
-        this.showStatus(currentPath);
+        if (picked) input.value = picked;
+        this.showStatus(input.value);
       });
     }
 
     if (this.handlers.migrateDsh) {
-      this.makeButton(section, this.copy.runDshMigration, 'run-dsh-migration', async () => {
-        const report = await this.handlers.migrateDsh!(currentPath.trim());
+      this.makeButton(actions, this.copy.runDshMigration, 'run-dsh-migration', async () => {
+        const report = await this.handlers.migrateDsh!(input.value.trim());
         this.renderDshReport(report);
         this.showStatus(this.copy.migrationSummary(report.imported.courses, report.imported.lectures, report.imported.recallCards, report.quarantined.length));
-      });
+      }, 'mod-cta');
     }
 
     this.dshHost = createDiv({ className: grindClass('share-dsh-report') }, doc);
