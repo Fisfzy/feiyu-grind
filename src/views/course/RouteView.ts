@@ -283,7 +283,7 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
             errorEl: alert,
             signal: ctx.signal,
             action: async () => {
-              if (!lesson.quiz || lesson.quiz.done) await ctx.service.requestQuiz(model.courseId, lesson.id, ctx.signal);
+              if (!lesson.quiz) await ctx.service.requestQuiz(model.courseId, lesson.id, ctx.signal);
             },
             onDone: onChanged,
           });

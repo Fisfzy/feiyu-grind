@@ -4,7 +4,8 @@ import type { GrindEventBus } from '@/contracts/events';
 import type { CourseId } from '@/contracts/ids';
 import type { RecallRepository } from '@/contracts/repositories';
 import type { CourseStore } from '@/core/course/CourseStore';
-import { copyCircuit, copyLab } from '@/core/model/circuit/plan';
+import { pictureOf } from '@/core/model/course/figure';
+import { fits, isMulti, isRight, type Picked } from '@/core/model/course/picks';
 import { localDay } from '@/core/model/course/types';
 import { pointsByPlace } from '@/core/model/options';
 import type { Planned, RecallCard, RecallRecord, RecallReply, RecallView } from '@/core/model/recall';
@@ -103,8 +104,8 @@ export class RecallService {
         lesson,
         question: question.question,
         options: [...question.options],
-        ...(question.lab ? { lab: copyLab(question.lab) } : {}),
-        ...(question.circuit ? { circuit: copyCircuit(question.circuit, true) } : {}),
+        ...pictureOf(question, true),
+        ...(isMulti(question.right) ? { multi: true } : {}),
         ...(question.kept ? { fixed: true } : {}),
       };
     });
@@ -138,7 +139,7 @@ export class RecallService {
     });
   }
 
-  async answer(id: string, choice: number | null, today?: string, signal?: AbortSignal): Promise<RecallReply | undefined> {
+  async answer(id: string, choice: Picked | null, today?: string, signal?: AbortSignal): Promise<RecallReply | undefined> {
     await this.ready();
     return this.enqueue(async () => {
       const day = today ?? this.today();
@@ -146,10 +147,10 @@ export class RecallService {
       const card = dueToday(planned, day).find((entry) => entry.id === id);
       const question = card?.quiz.questions[card.index];
       if (!card || !question) return undefined;
-      if (choice !== null && (choice < 0 || choice >= question.options.length)) {
+      if (!fits(choice, question)) {
         throw new GrindError('validation', 'no such option');
       }
-      const correct = choice === question.right;
+      const correct = isRight(choice, question.right);
       const turn = turnAfter(card.step, correct, day);
       const record: RecallRecord = RecallSchema.parse({ v: 1, id, sessionId: card.quiz.sessionId, ...turn });
       const snap = await this.repo.load(signal);
@@ -159,8 +160,7 @@ export class RecallService {
       const reply: RecallReply = {
         right: question.right,
         why: question.why,
-        ...(question.lab ? { lab: copyLab(question.lab) } : {}),
-        ...(question.circuit ? { circuit: copyCircuit(question.circuit) } : {}),
+        ...pictureOf(question),
         correct,
         due: turn.due,
         ...(!question.kept && pointsByPlace(question.why, question.options.length) ? { astray: true } : {}),
@@ -172,7 +172,7 @@ export class RecallService {
     });
   }
 
-  async answerCard(cardId: string, choice: number, signal?: AbortSignal): Promise<RecallAnswerResult> {
+  async answerCard(cardId: string, choice: Picked, signal?: AbortSignal): Promise<RecallAnswerResult> {
     const reply = await this.answer(cardId, choice, undefined, signal);
     if (!reply) throw new GrindError('conflict', 'this question is not due today or has already been answered today');
     return { cardId, correct: reply.correct, due: reply.due };

@@ -4,7 +4,7 @@ import { GrindError } from '@/contracts/errors';
 import type { CourseId } from '@/contracts/ids';
 
 import type { CourseHarness } from './testUtils';
-import { basicsAnswersForShort, createCourseHarness, planTwoLessonRoute } from './testUtils';
+import { basicsAnswersForShort, buildIllustratedQuiz, createCourseHarness, planTwoLessonRoute } from './testUtils';
 
 let harness: CourseHarness | undefined;
 
@@ -25,6 +25,29 @@ async function buildConfirmedCourse(h: CourseHarness, source?: Parameters<typeof
 }
 
 describe('CourseService and GrindController integration', () => {
+  it('validates multi-select answers, keeps the shuffled key private and scores the exact set across restarts', async () => {
+    harness = await createCourseHarness();
+    const id = await buildIllustratedQuiz(harness);
+    const { course, store } = harness.module;
+    const pending = (await store.need(id)).lessons[0]!.quiz!.items[0]!;
+    expect(pending).toMatchObject({ multi: true, figure: { type: 'chalk' } });
+    expect(pending).not.toHaveProperty('right');
+    expect(pending).not.toHaveProperty('why');
+    const indices = ['支持力', '静摩擦力'].map(label => pending.options.indexOf(label)).sort((a, b) => a - b);
+    for (const invalid of [0, [], [1, 1], [-1], [3], [0.5]]) {
+      await expect(course.answerQuiz(id, 'l1', 1, [invalid])).rejects.toMatchObject({ code: 'validation' });
+    }
+    await expect(course.answerQuiz(id, 'l1', 1, [indices, [0]])).rejects.toMatchObject({ code: 'validation' });
+    expect((await store.getQuiz(id, 'l1', 1))!.value.answers).toEqual([]);
+    await course.answerQuiz(id, 'l1', 1, [[...indices].reverse()]);
+    await expect(course.skipQuiz(id, 'l1', 1, 0)).rejects.toMatchObject({ code: 'conflict' });
+    harness = await harness.restartModule();
+    const quiz = (await harness.module.store.need(id)).lessons[0]!.quiz!;
+    expect(quiz).toMatchObject({ answered: 1, correct: 1, done: false });
+    expect(quiz.items[0]).toMatchObject({ chosen: indices, right: indices });
+    expect(quiz.items[1]).not.toHaveProperty('right');
+  });
+
   it('supports all four course kinds, keeps internal courseId separate from ACP sessionId and treats source text as data', async () => {
     harness = await createCourseHarness();
     const kinds = ['short', 'long', 'review', 'paper'] as const;
@@ -88,7 +111,9 @@ describe('CourseService and GrindController integration', () => {
     expect(JSON.stringify(l1Quiz)).not.toContain('"right"');
 
     const storedQuiz = (await harness.module.store.getQuiz(courseId, 'l1', 1))!.value;
-    await harness.controller.answerQuiz(courseId, 'l1', 1, [storedQuiz.questions[0]!.right, 0]);
+    const key = storedQuiz.questions[0]!.right;
+    if (typeof key !== 'number') throw new Error('Expected a single-choice question');
+    await harness.controller.answerQuiz(courseId, 'l1', 1, [key, 0]);
     const pageAfter = (await harness.module.course.getPageModel(courseId))!;
     expect(pageAfter.lessons.find((l) => l.id === 'l1')!.quiz!.correct).toBe(1);
 
@@ -115,7 +140,7 @@ describe('CourseService and GrindController integration', () => {
     expect(restored!.quizzes.find((q) => q.lessonId === 'l1')!.answers).toHaveLength(2);
     const restoredPage = (await harness.module.course.getPageModel(courseId))!;
     expect(restoredPage.phase).toBe('learning');
-    expect(restoredPage.lessons.find((l) => l.id === 'l1')!.quiz!.items[0]!.right).toBe(storedQuiz.questions[0]!.right);
+    expect(restoredPage.lessons.find((l) => l.id === 'l1')!.quiz!.items[0]!.right).toBe(key);
   });
 
   it('rejects invalid route edits without changing saved plan and protects started lessons', async () => {

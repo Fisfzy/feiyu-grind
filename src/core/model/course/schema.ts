@@ -8,11 +8,16 @@ import type { CourseBook } from '../book/types.js'
 import { BOOK_ID, MAX_BOOKS, MAX_PAGES } from '../book/types.js'
 import { quizModels } from '../circuit/plan.js'
 import { CircuitSchema } from '../circuit/schema.js'
+import { ActionSchema } from '../lecture/schema.js'
 import { LocaleSchema, SAFE_KEY } from '../schema.js'
+import type { Figure } from './figure.js'
+import { FIGURE_TYPES } from './figure.js'
 import type { Gauge } from './gauge.js'
 import type { FromOther, SharedCourse } from './shared.js'
 import { SHARED_FORMAT, SHARED_VERSION } from './shared.js'
 import type { Course, Quiz } from './types.js'
+import type { Work } from './work.js'
+import { LINE_MAX, LINES_MAX, VERDICTS } from './work.js'
 
 const Key = z.string().regex(SAFE_KEY)
 export const LessonId = z.string().regex(/^l\d+$/)
@@ -127,6 +132,46 @@ export const SourceSchema = z.discriminatedUnion('kind', [
 ])
 export type Source = z.infer<typeof SourceSchema>
 
+const Index = z.number().int().nonnegative()
+/** 单选题一个，多选题一组。 */
+export const PickedSchema = z.union([Index, z.array(Index).min(1).max(5)])
+const LabFigureSchema = z.strictObject({
+  model: z.enum(quizModels),
+  params: z.array(z.strictObject({ key: z.string().trim().min(1).max(40), value: z.number() })).max(16).optional(),
+})
+
+/** 存着的白板图。 */
+const PartId = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/)
+const InclineSchema = z.strictObject({
+  type: z.literal('chalk'), id: PartId, domain: z.literal('incline'),
+  parts: z.tuple([
+    z.strictObject({ id: PartId, kind: z.literal('plane'), angle: z.number().min(0).lt(90), mu: z.number().nonnegative().optional(), static: z.number().nonnegative().optional(), g: z.number().positive().optional() }),
+    z.strictObject({ id: PartId, kind: z.literal('block'), on: PartId, m: z.number().positive(), state: z.enum(['rest', 'up', 'down']) }),
+  ]),
+}).refine(({ parts: [plane, block] }) => plane.id !== block.id && plane.id === block.on, 'The block must be on this plane')
+export const FigureSchema = z.union([
+  InclineSchema, ActionSchema.refine(({ type }) => (FIGURE_TYPES as readonly string[]).includes(type)),
+]) as z.ZodType<Figure>
+/** 导师送来的白板图先收下，画法在 `host/course/figure.ts` 里查。 */
+const Drawing = z.preprocess((value) => { if (typeof value !== 'string') return value; try { return JSON.parse(value) as unknown } catch { return value } }, z.record(z.string(), z.unknown()))
+
+export const QuizSchema: z.ZodType<Quiz> = z.object({
+  v: z.literal(1), sessionId: Key, lessonId: LessonId, no: z.number().int().positive(), createdAt: z.string(),
+  questions: z.array(z.object({ question: z.string(), circuit: CircuitSchema.optional(), lab: LabFigureSchema.optional(), figure: FigureSchema.optional(), options: z.array(z.string()), right: PickedSchema, why: z.string(), point: z.number().int().positive().optional(), pause: PauseId.optional(), like: QuestionId.optional(), kept: z.boolean().optional(), older: z.object({ lesson: LessonId, point: z.number().int().positive() }).optional() })).min(1),
+  answers: z.array(PickedSchema.nullable()), times: z.array(z.string()).optional(), answeredAt: z.string().optional(),
+})
+
+const Before = z.strictObject({ title: z.string().trim().min(1).max(80), why: z.string().trim().min(1).max(200) })
+export const WorkSchema: z.ZodType<Work> = z.object({
+  v: z.literal(1), sessionId: Key, lessonId: LessonId, createdAt: z.string(), question: z.string(), circuit: CircuitSchema.optional(), figure: FigureSchema.optional(), skippedAt: z.string().optional(), bridge: z.enum(['yes', 'no']).optional(),
+  turns: z.array(z.object({
+    at: z.string(), lines: z.array(z.string()), stuck: z.boolean().optional(),
+    review: z.object({ at: z.string(), verdict: z.enum(VERDICTS), line: z.number().int().nonnegative().optional(), say: z.string(), cause: z.string().optional(), before: Before.optional() }).optional(),
+  })),
+})
+/** 学习者交上来的：一行一步。 */
+export const WorkLinesSchema = z.array(z.string().trim().min(1).max(LINE_MAX)).max(LINES_MAX)
+
 export const CourseSchema: z.ZodType<Course> = z.object({
   v: z.literal(1), sessionId: Key, kind: CourseKindSchema, topic: z.string().min(1).max(300), locale: LocaleSchema, createdAt: z.string(),
   source: z.object({ kind: z.enum(['file', 'chat']), name: z.string(), path: z.string().optional() }).optional(),
@@ -138,21 +183,10 @@ export const CourseSchema: z.ZodType<Course> = z.object({
     answers: z.array(z.string().max(PICKED_MAX).nullable()).optional(), skippedFrom: z.number().int().nonnegative().optional(), answeredAt: z.string().optional(),
   })),
   plan: z.object({ rev: z.number().int().positive(), note: z.string(), lessons: z.array(Lesson), by: z.enum(['tutor', 'learner']), rules: z.number().int().optional() }).optional(),
-  confirmedAt: z.string().optional(), startOn: DaySchema.optional(), lastLesson: z.number().int().nonnegative(), open: LessonId.optional(),
+  confirmedAt: z.string().optional(), startOn: DaySchema.optional(), lastLesson: z.number().int().nonnegative(), open: LessonId.optional(), homework: z.boolean().optional(), works: z.array(WorkSchema).optional(),
   checking: z.object({ lessonId: LessonId, pauses: z.array(PauseId).min(1) }).optional(),
   quizRequest: z.object({ lessonId: LessonId, after: z.number().int().nonnegative() }).optional(),
 })
-const LabFigureSchema = z.strictObject({
-  model: z.enum(quizModels),
-  params: z.array(z.strictObject({ key: z.string().trim().min(1).max(40), value: z.number() })).max(16).optional(),
-})
-
-export const QuizSchema: z.ZodType<Quiz> = z.object({
-  v: z.literal(1), sessionId: Key, lessonId: LessonId, no: z.number().int().positive(), createdAt: z.string(),
-  questions: z.array(z.object({ question: z.string(), circuit: CircuitSchema.optional(), lab: LabFigureSchema.optional(), options: z.array(z.string()), right: z.number().int().nonnegative(), why: z.string(), point: z.number().int().positive().optional(), pause: PauseId.optional(), like: QuestionId.optional(), kept: z.boolean().optional(), older: z.object({ lesson: LessonId, point: z.number().int().positive() }).optional() })).min(1),
-  answers: z.array(z.number().int().nonnegative().nullable()), times: z.array(z.string()).optional(), answeredAt: z.string().optional(),
-})
-
 /* ------------------------------------------------------- 导师的三个工具 */
 
 export const AskArgsSchema = z.strictObject({ questions: z.array(Question).min(1).max(5) })
@@ -170,11 +204,13 @@ export const GaugeArgsSchema = z.strictObject({ blocks: z.array(z.strictObject({
   needs: z.array(z.number().int().min(1).max(20)).max(8).optional(), topic: TopicId.optional(), marks: z.number().min(0).max(300).optional(),
 })).min(1).max(20) })
 export type GaugeArgs = z.infer<typeof GaugeArgsSchema>
+const Answer = z.string().trim().min(1).max(120)
 export const QuizArgsSchema = z.strictObject({
   lesson: LessonId,
   questions: z.array(z.strictObject({
-    question: z.string().trim().min(1).max(400), options: Options, circuit: CircuitSchema.optional(), lab: LabFigureSchema.optional(),
-    answer: z.string().trim().min(1).max(120), why: z.string().trim().min(1).max(400),
+    question: z.string().trim().min(1).max(400), options: Options, circuit: CircuitSchema.optional(), lab: LabFigureSchema.optional(), figure: Drawing.optional(),
+    /** 有好几项都对的，写成一组。 */
+    answer: z.union([Answer, z.array(Answer).min(1).max(5)], '"answer" is the right option, copied exactly, or the list of all right options when several are right'), why: z.string().trim().min(1).max(400),
     /** 考的是这一节的第几个知识点。 */
     point: z.number().int().min(1).max(8).optional(),
     /** 考的是以前哪一节的知识点时写那一节的编号。 */
@@ -184,8 +220,18 @@ export const QuizArgsSchema = z.strictObject({
     /** 照着往年卷子上的哪一题出的。 */
     like: QuestionId.optional(),
   })).min(1).max(12),
+  /** 课后写过程的那道题。 */
+  work: z.string().trim().min(1).max(1200).optional(),
+  /** 那道题的图：电路图，或者白板上那套图。 */
+  work_circuit: CircuitSchema.optional(), work_figure: Drawing.optional(),
 })
 export type QuizArgs = z.infer<typeof QuizArgsSchema>
+/** 看完学习者写的过程。 */
+export const WorkArgsSchema = z.strictObject({
+  lesson: LessonId, verdict: z.enum(VERDICTS), line: z.number().int().min(0).max(LINES_MAX).optional(),
+  say: z.string().trim().min(1).max(400), cause: z.string().trim().min(1).max(300).optional(), before: Before.optional(),
+})
+export type WorkArgs = z.infer<typeof WorkArgsSchema>
 /** 把往年卷子上的题按考点分开。`missed`：程序没认出来的题，指给程序看写在哪。 */
 export const SortArgsSchema = z.strictObject({
   topics: z.array(z.strictObject({ name: z.string().trim().min(1).max(60), questions: z.array(QuestionId).max(200), pages: Pages.optional() })).min(1).max(24),

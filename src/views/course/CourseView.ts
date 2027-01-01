@@ -13,6 +13,7 @@ import { renderGaugeSection } from './GaugeView';
 import { createIntakeDraftState, renderIntakeSection } from './IntakeView';
 import { createQuizSectionState,renderQuizSection } from './QuizView';
 import { createRouteSectionState,renderRouteSection } from './RouteView';
+import { renderWorkSection, renderWorkSwitch } from './WorkView';
 
 export interface CoursePageRendererOptions {
   readonly service: CoursePageContextService;
@@ -67,6 +68,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
 
     const intakeState = createIntakeDraftState();
     const routeState = createRouteSectionState(ctx.route.kind === 'course' ? ctx.route.lessonId : undefined);
+    const workDrafts = new Map<string, string>();
     const quizState = createQuizSectionState();
     const state: PageViewState = {
       selectedLessonId: ctx.route.kind === 'course' ? ctx.route.lessonId : undefined,
@@ -176,6 +178,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
       }
 
       if (model.phase === 'draft' || model.phase === 'learning' || model.phase === 'finished') {
+        renderWorkSwitch({ parent: bodyEl, model, ctx: viewCtx, onChanged: requestRefresh });
         const routeHost = bodyEl.appendChild(createDiv({ className: 'dsh-grind-route-host' }, doc));
         renderRouteSection({
           parent: routeHost,
@@ -204,6 +207,10 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
               state.quizLessonId = nextId;
             },
           });
+          const lesson = model.lessons.find(one => one.id === quizTarget);
+          if (lesson?.work && (lesson.quiz?.done || lesson.work.turns.length || lesson.work.skippedAt)) {
+            renderWorkSection({ parent: bodyEl, ctx: viewCtx, model, work: lesson.work, drafts: workDrafts, onChanged: requestRefresh });
+          }
         }
 
         renderNotesBox(model);
@@ -470,7 +477,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
 
     const pickQuizLesson = (model: CoursePageModel): string | undefined => {
       if (state.quizLessonId) return state.quizLessonId;
-      const unfinished = model.lessons.find((l) => l.quiz && !l.quiz.done);
+      const unfinished = model.lessons.find((l) => (l.quiz && !l.quiz.done) || (l.check && !l.check.done));
       if (unfinished) return unfinished.id;
       return state.selectedLessonId ?? model.openLessonId ?? model.nextLessonId ?? model.lessons[0]?.id;
     };

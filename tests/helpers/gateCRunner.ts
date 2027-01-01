@@ -471,10 +471,12 @@ export async function runGateCLoop(input: RunGateCLoopInput): Promise<GateCLoopR
       const snap = await host!.runtime.repos.quizzes.load(cid, lid, quizView.no);
       if (!snap) throw new Error('Stored quiz missing in repository');
       const questions = snap.value.questions;
-      const answers = questions.map((q, index) =>
-        index === 0 ? (q.right + 1) % q.options.length : q.right,
-      );
-      await host!.plugin.controller.answerQuiz(cid, lid, quizView.no, answers);
+      const answers = questions.map((q, index) => {
+        if (index !== 0) return q.right;
+        return Array.isArray(q.right) ? q.right.slice(0, 1) : (q.right + 1) % q.options.length;
+      });
+      if (answers.some(Array.isArray)) await service.answerQuiz(cid, lid, quizView.no, answers);
+      else await host!.plugin.controller.answerQuiz(cid, lid, quizView.no, answers.filter((choice) => typeof choice === 'number'));
       const answeredSnap = await host!.runtime.repos.quizzes.load(cid, lid, quizView.no);
       const afterPage = await service.getPageModel(cid);
       const afterQuiz = afterPage?.lessons.find((l) => l.id === lid)?.quiz;

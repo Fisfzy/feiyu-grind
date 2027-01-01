@@ -6,9 +6,12 @@ import type { GrindEventBus } from '@/contracts/events';
 import type { CourseId } from '@/contracts/ids';
 import type { Logger } from '@/contracts/logger';
 import type { VaultPaths } from '@/contracts/paths';
+import { WorkArgsSchema } from '@/core/model/course/schema';
 import { localDay } from '@/core/model/course/types';
+import { wantsWork } from '@/core/model/course/work';
 import type { RecallService } from '@/core/recall/RecallService';
 import { RecallService as RecallServiceImpl } from '@/core/recall/RecallService';
+import { defineTeachingTool } from '@/core/tools/base/TeachingTool';
 import type { TeachingToolRegistry } from '@/core/tools/base/TeachingToolRegistry';
 import type { MissedExamResolver } from '@/core/tools/course';
 import { registerCourseLearningTools } from '@/core/tools/course';
@@ -20,10 +23,14 @@ import { CourseService } from './CourseService';
 import { CourseStore } from './CourseStore';
 import type { CoursePromptBridge } from './prompt';
 import { TutorService } from './TutorService';
+import { reviewed } from './work';
+import { WORK_DESCRIPTION } from './work-protocol';
 
+export * from './answering';
 export * from './asked';
 export * from './CourseService';
 export * from './CourseStore';
+export * from './figure';
 export * from './gauge';
 export * from './guards';
 export * from './intake';
@@ -32,6 +39,7 @@ export * from './parseInput';
 export * from './prompt';
 export * from './tutorOps';
 export * from './TutorService';
+export * from './work';
 
 export interface CourseLearningModuleOptions {
   readonly root?: string;
@@ -132,12 +140,27 @@ export function createCourseLearningModule(host: VaultHost, options: CourseLearn
     domainControllers: course.domainControllers,
     promptBridge: options.prompt,
     registerTools(registry) {
-      const dispose = registerCourseLearningTools({
+      const disposeBase = registerCourseLearningTools({
         course,
         registry,
         ...(options.missedResolver ? { missedResolver: options.missedResolver } : {}),
         ...(options.random ? { random: options.random } : {}),
       });
+      const disposeWork = registry.register(defineTeachingTool({
+        name: 'course_work',
+        description: WORK_DESCRIPTION,
+        inputSchema: WorkArgsSchema,
+        async execute({ lesson, ...review }, { courseId, signal }) {
+          const detail = await store.changeWork(courseId, lesson, work => reviewed(work, review, options.now?.().toISOString()), signal, 'tool');
+          return { ok: true, lesson, title: store.needLesson(detail.view, lesson).title, verdict: review.verdict };
+        },
+      }), {
+        visibleWhen: ({ courseId }) => {
+          const current = store.getCachedCourse(courseId);
+          return !!current && (wantsWork(current) || !!current.works?.length);
+        },
+      });
+      const dispose = () => { disposeWork(); disposeBase(); };
       toolDisposers.push(dispose);
       return dispose;
     },

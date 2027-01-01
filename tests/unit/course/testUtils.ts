@@ -187,7 +187,7 @@ export async function planTwoLessonRoute(harness: CourseHarness, courseId: Cours
   });
 }
 
-export async function buildQuizReadyCourse(harness: CourseHarness): Promise<CourseId> {
+export async function buildOpenLesson(harness: CourseHarness): Promise<CourseId> {
   const { courseId } = await harness.controller.createCourse({ goal: '导数速通练习', kind: 'short' });
   await harness.controller.answerIntake(courseId, 'basics', basicsAnswersForShort());
   await harness.callTool(courseId, 'course_ask', { questions: [{ question: '基础如何？', options: ['零基础', '学过'], multi: false }] });
@@ -196,12 +196,43 @@ export async function buildQuizReadyCourse(harness: CourseHarness): Promise<Cour
   await planTwoLessonRoute(harness, courseId);
   await harness.controller.confirmRoute(courseId);
   await harness.controller.openLesson(courseId, 'l1');
+  return courseId;
+}
+
+export async function buildQuizReadyCourse(harness: CourseHarness): Promise<CourseId> {
+  const courseId = await buildOpenLesson(harness);
   const quiz = await harness.callTool(courseId, 'course_quiz', {
     lesson: 'l1',
     questions: [
       { question: '导数衡量什么？', options: ['瞬时变化率', '曲线下面积', '体积'], answer: '瞬时变化率', why: '导数是瞬时变化率' },
       { question: 'x^2 的导数？', options: ['2x', 'x'], answer: '2x', why: '幂法则' },
     ],
+  });
+  if (quiz.isError) throw new Error(`quiz failed: ${JSON.stringify(quiz.data)}`);
+  return courseId;
+}
+
+export async function buildIllustratedQuiz(harness: CourseHarness): Promise<CourseId> {
+  const courseId = await buildOpenLesson(harness);
+  await harness.module.course.switchWork(courseId, true);
+  const quiz = await harness.callTool(courseId, 'course_quiz', {
+    lesson: 'l1',
+    questions: [
+      {
+        question: '图中物块静止，哪些力来自斜面？',
+        figure: {
+          type: 'chalk', domain: 'incline',
+          parts: [
+            { kind: 'plane', id: 'p', angle: 30, static: 0.8, g: 10 },
+            { kind: 'block', id: 'b', on: 'p', m: 2, state: 'rest' },
+          ],
+        },
+        options: ['支持力', '重力', '静摩擦力'], answer: ['静摩擦力', '支持力'], why: '斜面提供法向和切向的接触力。',
+      },
+      { question: '重力方向是什么？', options: ['竖直向下', '水平向左'], answer: '竖直向下', why: '重力朝向地心。' },
+    ],
+    work: '根据表中数据计算物块的重力和斜面对它的支持力。',
+    work_figure: { type: 'table', rows: [['质量', '倾角', '重力加速度'], ['2 kg', '30°', '10 m/s²']] },
   });
   if (quiz.isError) throw new Error(`quiz failed: ${JSON.stringify(quiz.data)}`);
   return courseId;

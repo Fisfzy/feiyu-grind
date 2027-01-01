@@ -28,6 +28,7 @@ describe('Spaced repetition RecallService', () => {
     const quizSnap = (await harness.module.store.getQuiz(courseId, 'l1', 1))!;
     const q1Right = quizSnap.value.questions[0]!.right;
     const q2Right = quizSnap.value.questions[1]!.right;
+    if (typeof q1Right !== 'number' || typeof q2Right !== 'number') throw new Error('Expected single-choice questions');
     const q1Wrong = q1Right === 0 ? 1 : 0;
 
     await harness.controller.answerQuiz(courseId, 'l1', 1, [q1Wrong, q2Right]);
@@ -83,7 +84,9 @@ describe('Spaced repetition RecallService', () => {
     harness = await createCourseHarness();
     const courseId = await buildQuizReadyCourse(harness);
     const q = (await harness.module.store.getQuiz(courseId, 'l1', 1))!.value;
-    await harness.controller.answerQuiz(courseId, 'l1', 1, [q.questions[0]!.right === 0 ? 1 : 0, q.questions[1]!.right]);
+    const key = q.questions[1]!.right;
+    if (typeof key !== 'number') throw new Error('Expected a single-choice question');
+    await harness.controller.answerQuiz(courseId, 'l1', 1, [q.questions[0]!.right === 0 ? 1 : 0, key]);
     harness.clock.advanceDays(1);
 
     const updates: string[] = [];
