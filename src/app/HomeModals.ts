@@ -225,6 +225,7 @@ export class SampleLessonModal extends Modal {
     readonly kit: DesignKit;
     readonly locale: GrindLocale;
     readonly suite?: VoiceSuite | undefined;
+    readonly onFinishSample?: (() => void) | undefined;
   }) {
     super(options.app);
   }
@@ -282,18 +283,20 @@ export class SampleLessonModal extends Modal {
             guess: t('画出你猜的曲线。', 'Sketch your prediction.'),
           },
         },
-        { say: t('这条示意曲线先陡后缓。试着圈住曲线的一段，问问看。',
-          'This example drops quickly at first, then levels out. Try circling part of the curve to ask about it.') },
+        { say: t('这条示意曲线先陡后缓。想问哪一段，点下面「圈一下」，把它圈出来。',
+          'This example drops quickly at first, then levels out. To ask about a part of it, press Circle it below and draw around it.') },
+        { say: t('想打字问，就点「举手提问」，我会停下来回答你。',
+          'Rather type? Press Raise hand, and I will stop and answer.') },
       ],
     });
     const recall = t('合上书回想', 'Recall from memory');
     const question = t('明天复习时，先做什么？', 'What will you try first tomorrow?');
     await service.addSegment(sessionId, {
-      kind: 'lesson', title: t('间隔回想', 'Spaced recall'), last: true,
+      kind: 'lesson', title: t('正式上课是这样走的', 'How a real lesson goes'), last: true,
       steps: [
         {
-          say: t('隔一段时间，先回想，再核对。把难记的词留给下一轮。',
-            'After a break, try to recall the words, then check them. Save the tricky ones for another round.'),
+          say: t('正式上课前答几道选择题，导师照着排课；课中边画边讲，课后小测再隔几天回顾。',
+            'Before class you answer a few questions for the route; in class the tutor draws and explains; afterwards you take a quiz and review days later.'),
           do: {
             type: 'diagram', id: 'practice',
             nodes: [
@@ -309,7 +312,7 @@ export class SampleLessonModal extends Modal {
           replies: [
             t('对，先回想就能发现哪里记不牢。', 'Yes. Recalling first shows you what needs work.'),
             t('重读让词看着眼熟。先合上书试一次，才知道还能想起哪些。', 'Rereading can feel familiar. Try without the list first to find out what you can retrieve.'),
-            t('先回想，再核对。明天用一个词试试。', 'Recall first, then check. Try it with one word tomorrow.'),
+            t('试听就到这里。换你说一个想弄懂的东西吧。', 'That is the end of the sample. Now name something you want to understand.'),
           ],
         } },
       ],
@@ -318,7 +321,11 @@ export class SampleLessonModal extends Modal {
     const board = new WhiteboardClassroomView({
       app: this.app, parentEl: this.contentEl, courseId, lessonId, classroom,
       locale, i18n: createI18n(locale), voice: createLocalVoice(locale),
-      offerGuesses: true, autoPlay: true, onBack: () => this.close(),
+      offerGuesses: true, autoPlay: true,
+      onBack: () => {
+        this.options.onFinishSample?.();
+        this.close();
+      },
       integrations: { getDefaultRate: () => this.options.suite?.prefs.rate ?? 1 },
     });
     this.board = board;

@@ -263,7 +263,13 @@ export function createDshHomeRouteRenderer(options: CreateHomeRouteOptions): Rou
         ctx.navigate({ kind: 'review' });
       },
       openSample: () => {
-        new SampleLessonModal({ app: options.app, kit, locale: options.getSettings().locale, suite: options.voiceSuite }).open();
+        new SampleLessonModal({
+          app: options.app,
+          kit,
+          locale: options.getSettings().locale,
+          suite: options.voiceSuite,
+          onFinishSample: () => homeView?.finishSample(),
+        }).open();
       },
     };
 

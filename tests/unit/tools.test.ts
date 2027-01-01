@@ -286,7 +286,7 @@ describe('whiteboard_teach wire format', () => {
     expect(form.required).not.toContain('repair');
     const actions = form.properties.steps!.items!.properties!.do!.oneOf!;
     const action = (name: string) => actions.find((a) => a.properties?.type?.const === name)!.properties!;
-    expect(domains).toHaveLength(21);
+    expect(domains).toHaveLength(22);
     expect(action('chalk').domain!.enum).toEqual(domains);
     expect(action('revise').at!.oneOf).toContainEqual({ type: 'string' });
     expect(action('revise').set!.description).toContain('Flat fields');

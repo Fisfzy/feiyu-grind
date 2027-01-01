@@ -1,3 +1,4 @@
+import type { Input, Value } from '@/core/model/lecture/chalk/kit-types';
 import type { Chalk, ChalkViewProps } from '@/core/model/lecture/chalk/types';
 import { piecesOf } from '@/core/model/lecture/labels';
 import { type Thing,THINGS } from '@/core/model/lecture/things';
@@ -23,16 +24,7 @@ import {
   shown,
   wording,
 } from './kit-model';
-// The only material input types used by this view before the shared model lands.
-export type Value = number | string | number[] | string[];
-export interface Input {
-  readonly value: Value;
-  readonly min?: number;
-  readonly max?: number;
-  readonly step?: number;
-  readonly label?: readonly [string, string];
-  readonly unit?: string;
-}
+export type { Input, Value };
 export interface KitViewProps extends ChalkViewProps {
   readonly cover?: readonly string[] | undefined;
   readonly over?: boolean | undefined;

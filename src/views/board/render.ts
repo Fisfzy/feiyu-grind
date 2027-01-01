@@ -1,6 +1,7 @@
 import katex from 'katex';
 import type { Component } from 'obsidian';
 
+import { codeLines } from '@/core/model/lecture/code-line';
 import type { LecturePlayer, PlayerView } from '@/whiteboard/player';
 
 import { mountBulbBoard, mountSchematicBoard } from '../../circuit/board';
@@ -26,7 +27,6 @@ import { mountGuarded } from './guard';
 import { mountBoardCard, mountChalkBoard } from './mount';
 import type { DocumentRenderPort, ExperimentRenderPort } from './ports';
 import { attachSymbolPad } from './symbols';
-import { codeLines } from './views/code-line';
 import { twin } from './views/twins';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';

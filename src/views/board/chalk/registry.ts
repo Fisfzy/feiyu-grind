@@ -25,7 +25,7 @@ import { View as signal } from './signal';
 import { View as solid } from './solid';
 import { View as wave } from './wave';
 
-export const renderers: Record<ChalkDomain | 'kit', ComponentType<ChalkViewProps>> = {
+export const renderers: Record<ChalkDomain, ComponentType<ChalkViewProps>> = {
   kit,
   motion,
   sightline,

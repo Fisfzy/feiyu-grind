@@ -52,8 +52,8 @@ describe('VoiceTransport multi-service integration and secret isolation', () => 
   it('exposes the upstream catalog and sapi voice choice parsing', () => {
     const where = (w: string): number => VOICE_KINDS.filter((kind) => kind.where === w).length;
     expect(where('cn')).toBe(19);
-    expect(where('abroad')).toBe(29);
-    expect(where('home')).toBe(26);
+    expect(where('abroad')).toBe(30);
+    expect(where('home')).toBe(27);
     expect(where('any')).toBe(2);
     expect(parseVoiceChoice('sapi:Microsoft Huihui Desktop')).toEqual({ provider: 'sapi', name: 'Microsoft Huihui Desktop' });
     expect(parseVoiceChoice('sapi:   ')).toEqual({ provider: 'system' });

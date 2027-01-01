@@ -150,10 +150,16 @@ export class LectureClassroom {
     return view;
   }
 
+  async resume(sessionKey: string, signal?: AbortSignal): Promise<LectureView> {
+    return this.service.resume(sessionKey, signal);
+  }
+
   async reportCursor(sessionKey: string, cursor: Cursor, rate: number, signal?: AbortSignal): Promise<LectureView> {
     const view = await this.service.setCursor(sessionKey, cursor, rate, signal);
-    this.options.onStudied?.('steps');
-    await this.prepareAhead(view, signal);
+    if (!cursor.playing) {
+      this.options.onStudied?.('steps');
+      await this.prepareAhead(view, signal);
+    }
     return this.service.requireView(sessionKey);
   }
 

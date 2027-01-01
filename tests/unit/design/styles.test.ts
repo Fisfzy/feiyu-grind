@@ -240,14 +240,14 @@ describe('home page layout', () => {
     const expected = [
       '@container dt2-shell (max-width: 1240px)', '@container dt2-shell (max-width: 700px)', '@container dt2-shell (max-width: 1000px)',
       '@container dt2-shell (max-width: 800px)', '@container dt2-shell (max-width: 640px)',
-      '@container dt2-home (max-width: 760px)', '@container dt2-home (max-width: 840px)', '@container dt2-home (max-width: 600px)', '@container dt2-home (max-width: 480px)', '@container dt2-course (max-width: 520px)',
+      '@container dt2-home (max-width: 760px)', '@container dt2-home (max-width: 900px)', '@container dt2-home (max-width: 840px)', '@container dt2-home (max-width: 600px)', '@container dt2-home (max-width: 480px)', '@container dt2-course (max-width: 520px)',
     ];
     expect(study.containers.filter((c) => c.startsWith('@container dt2-'))).toEqual(expected);
     const inside = (container: string, selector: string): ReadonlyMap<string, string> =>
       study.rules.find((rule) => rule.context.includes(container) && rule.selectors.includes(selector))?.declarations ?? new Map();
     expect(inside('@container dt2-home (max-width: 760px)', `${ROOT} .dt2-today-date`).get('font-size')).toBe('30px');
     expect(inside('@container dt2-home (max-width: 760px)', `${ROOT} .dt2-about-open`).get('margin-bottom')).toBe('0');
-    expect(inside('@container dt2-home (max-width: 840px)', `${ROOT} .dt2-topic-steps`).get('display')).toBe('none');
+    expect(inside('@container dt2-home (max-width: 900px)', `${ROOT} .dt2-topic-steps`).get('display')).toBe('none');
     expect(inside('@container dt2-home (max-width: 480px)', `${ROOT} .dt2-topic-gone`).get('flex-wrap')).toBe('wrap');
     expect(inside('@container dt2-home (max-width: 480px)', `${ROOT} .dt2-ideas`).get('grid-template-columns')).toBe('1fr 1fr');
     const tabs = inside('@container dt2-shell (max-width: 800px)', `${ROOT} .dt2-bar > .dt2-seg[data-of="3"]`);
@@ -277,7 +277,7 @@ describe('home page layout', () => {
     const board = top(study, `${ROOT} .dt2-peek .dt2-wb-board`);
     expect([board.get('min-height'), board.get('flex')]).toEqual(['0', '1 1 0']);
     expect(top(study, `${ROOT} .dt2-peek-say`).get('flex')).toBe('none');
-    expect(top(study, `${ROOT} .dt2-sample`).has('margin-top')).toBe(false);
+    expect(top(study, `${ROOT} .dt2-sample`).get('margin-top')).toBe('24px');
     expect(top(study, `${ROOT} .dt2-today-big`).get('font-variant-numeric')).toBe('tabular-nums');
     expect(STUDY.text).not.toContain('[data-dt2-action="put-papers"]');
     expect(STUDY.text).not.toContain('container: dt2-shell / inline-size');
