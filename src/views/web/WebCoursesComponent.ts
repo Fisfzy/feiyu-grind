@@ -12,6 +12,12 @@ export const isLink = (text: string): boolean =>
   /^https?:\/\/\S+\.\S+$/i.test(text.trim()) ||
   /^[\w-]+(\.[\w-]+)*\.(com|org|net|edu|cn|io|wiki|dev|ai|uk|jp|de|fr|ch|tw|hk|me|info)(\/\S*)?$/i.test(text.trim());
 
+/** Extract a URL from shared app snippets such as "【课名】 https://…". */
+export const linkIn = (text: string): string | undefined =>
+  isLink(text)
+    ? text.trim()
+    : /https?:\/\/[^\s<>"'“”‘’（）【】，。；]+\.[^\s<>"'“”‘’（）【】，。；]+/i.exec(text)?.[0];
+
 const hostOf = (url: string): string => {
   try {
     return new URL(url).hostname.replace(/^www\./, '');
@@ -183,7 +189,7 @@ export class WebCoursesComponent extends ObsidianComponent {
     if (this.timer !== undefined) window.clearTimeout(this.timer);
     const text = this.topicText;
     const token = (this.offerToken += 1);
-    if (!this.open || isLink(text)) {
+    if (!this.open || linkIn(text) !== undefined) {
       // Still resolve `direct` availability locally (SecretStorage lookup, zero network) for paid retry hints.
       const tokenLocal = token;
       void this.options.service.offers('', this.locale).then((offer) => {
@@ -222,7 +228,8 @@ export class WebCoursesComponent extends ObsidianComponent {
     clearChildren(content);
     const doc = this.el.ownerDocument;
     const text = this.topicText;
-    const link = isLink(text);
+    const extracted = linkIn(text);
+    const link = extracted !== undefined;
     const offer = this.matchingOffer();
 
     if (this.readButton) this.readButton.el.hidden = !link;
@@ -401,8 +408,8 @@ export class WebCoursesComponent extends ObsidianComponent {
   }
 
   private startUrlRead(raw: string): void {
-    const link = raw.trim();
-    this.runAdd({ url: link }, false, isLink(link) ? raw : `https://${link}`);
+    const link = linkIn(raw) ?? raw.trim();
+    this.runAdd({ url: link }, false, /^https?:\/\//i.test(link) ? link : `https://${link}`);
   }
 
   private startCourseTake(course: CourseOffer): void {

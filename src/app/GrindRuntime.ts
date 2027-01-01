@@ -288,6 +288,11 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
   const bindingStore = createVaultSessionBindingStore(repos.agentBindings);
   const servicesByBackend = new Map<string, CourseAgentSessionService>();
   const sessionByCourse = new Map<CourseId, { service: CourseAgentSessionService; session: ACPSession }>();
+  const appliedSettingsByCourse = new Map<
+    CourseId,
+    { backend: GrindSettings['backend']; model: string; effort: GrindSettings['effort'] }
+  >();
+  const explicitModelCourses = new Set<CourseId>();
   const agentTextByCourse = new Map<CourseId, string>();
   const toolTitlesByCourse = new Map<CourseId, string[]>();
   const promptHistoryByCourse = new Map<CourseId, CoursePromptReportEntry[]>();
@@ -399,15 +404,37 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
     signal?: AbortSignal,
     forceService?: CourseAgentSessionService,
   ): Promise<{ service: CourseAgentSessionService; session: ACPSession }> => {
+    const currentSettings = getSettings();
     const active = sessionByCourse.get(courseId);
     if (!forceService && active && active.service.getSession(courseId)) {
-      return active;
+      const applied = appliedSettingsByCourse.get(courseId);
+      if (!explicitModelCourses.has(courseId) && applied) {
+        if (applied.backend !== currentSettings.backend) {
+          sessionByCourse.delete(courseId);
+          await active.service.closeCourseSession(courseId, { forgetBinding: false }).catch(() => undefined);
+        } else {
+          if (applied.model !== currentSettings.model && currentSettings.model.trim().length > 0) {
+            await active.service.setModel(courseId, { modelId: currentSettings.model.trim() }).catch(() => undefined);
+          }
+          if (applied.effort !== currentSettings.effort) {
+            await active.service.setReasoningEffort(courseId, currentSettings.effort).catch(() => undefined);
+          }
+          appliedSettingsByCourse.set(courseId, {
+            backend: currentSettings.backend,
+            model: currentSettings.model,
+            effort: currentSettings.effort,
+          });
+          return active;
+        }
+      } else {
+        return active;
+      }
     }
     const service = forceService ?? getService();
     const route = await routeFor(courseId);
     const workspaceDir = resolveCourseAgentWorkspaceDir(vaultBase, root, courseId);
     const detail = await activeModule().store.detail(courseId, signal);
-    const protocolText = courseProtocolText(detail?.course ?? { kind: getSettings().defaultCourseKind, locale: getSettings().locale });
+    const protocolText = courseProtocolText(detail?.course ?? { kind: currentSettings.defaultCourseKind, locale: currentSettings.locale });
     const courseSummary = detail ? summaryForDetail(detail) : undefined;
     setAgentStatus(courseId, 'starting');
     try {
@@ -416,13 +443,18 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
         workspaceDir,
         mcpServers: [],
         resolveMcpServers: (capabilities) => mcpConfigsForRoute(route, capabilities),
-        locale: getSettings().locale,
+        locale: currentSettings.locale,
         protocolText,
         ...(courseSummary !== undefined ? { courseSummary } : {}),
         ...(signal ? { signal } : {}),
       });
       const pair = { service, session };
       sessionByCourse.set(courseId, pair);
+      appliedSettingsByCourse.set(courseId, {
+        backend: currentSettings.backend,
+        model: currentSettings.model,
+        effort: currentSettings.effort,
+      });
       setAgentStatus(courseId, 'idle');
       return pair;
     } catch (error) {
@@ -602,10 +634,12 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
   const modelDomain: ModelDomainController = {
     setModel: async (courseId: CourseId, selection: ModelSelection, signal?: AbortSignal) => {
       if (signal?.aborted) throw new GrindError('cancelled', '已取消');
+      explicitModelCourses.add(courseId);
       await serviceForCourse(courseId).setModel(courseId, selection);
     },
     setReasoningEffort: async (courseId: CourseId, effort: GrindSettings['effort'], signal?: AbortSignal) => {
       if (signal?.aborted) throw new GrindError('cancelled', '已取消');
+      explicitModelCourses.add(courseId);
       await serviceForCourse(courseId).setReasoningEffort(courseId, effort);
     },
   };

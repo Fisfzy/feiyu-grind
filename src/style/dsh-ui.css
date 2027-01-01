@@ -190,6 +190,15 @@ body.theme-dark .dsh-grind-root {
   color: var(--dt2-text);
 }
 
+.dsh-grind-root .dt2-btn-tint {
+  background: var(--dt2-tint);
+  color: var(--dt2-accent-ink);
+}
+
+.dsh-grind-root .dt2-btn-tint:hover:not(:disabled) {
+  background: var(--dt2-tint-2);
+}
+
 .dsh-grind-root .dt2-btn-danger {
   background: color-mix(in srgb, var(--dt2-red) 11%, transparent);
   color: var(--dt2-red);

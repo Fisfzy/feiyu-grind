@@ -66,6 +66,11 @@
   flex: none;
 }
 
+.dsh-grind-root :is(.dt2-bar-left, .dt2-resume-name, .dt2-removed > span) .dt2-rich-text {
+  white-space: inherit;
+  overflow-wrap: normal;
+}
+
 .dsh-grind-root .dt2-crumb-gap {
   flex: none;
   width: 5px;

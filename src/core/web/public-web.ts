@@ -1,8 +1,32 @@
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
+import { promisify } from 'node:util';
+import { brotliDecompress, gunzip, inflate } from 'node:zlib';
 
 import { type RawSend, requestUrlSend } from './request';
 import { raceAbort } from './timeout';
+
+const UNPACK = {
+  gzip: promisify(gunzip),
+  'x-gzip': promisify(gunzip),
+  deflate: promisify(inflate),
+  br: promisify(brotliDecompress),
+} as const;
+const UNPACKED = 4 * 1024 * 1024;
+
+async function unpacked(data: Buffer, encoding: string, most: number): Promise<Buffer> {
+  let out = data;
+  for (const one of encoding
+    .toLowerCase()
+    .split(',')
+    .map((name) => name.trim())
+    .reverse()) {
+    if (one === '' || one === 'identity') continue;
+    if (!(one in UNPACK)) throw new Error(`unknown encoding ${one}`);
+    out = await UNPACK[one as keyof typeof UNPACK](out, { maxOutputLength: most });
+  }
+  return out;
+}
 
 const reserved = new BlockList();
 for (const block of [
@@ -30,6 +54,7 @@ export interface Reply {
   readonly location?: string | undefined;
   readonly size?: number | undefined;
   readonly type?: string | undefined;
+  readonly encoding?: string | undefined;
 }
 
 export type Load = (url: URL, address: string, pdf: boolean, signal: AbortSignal) => Promise<Reply>;
@@ -68,6 +93,7 @@ export function requestUrlLoad(send: RawSend = requestUrlSend): Load {
       location: headers['location'],
       size,
       type: headers['content-type'],
+      encoding: headers['content-encoding'],
     };
   };
 }
@@ -127,7 +153,7 @@ export async function probe(
       continue;
     }
     const address = addresses.find((one) => isIP(one) === 4) ?? addresses[0]!;
-    const { status, data, location, size, type } = await raceAbort(read(url, address, pdf, signal), signal);
+    const { status, data: rawData, location, size, type, encoding } = await raceAbort(read(url, address, pdf, signal), signal);
     if ([301, 302, 303, 307, 308].includes(status) && location) {
       const next = new URL(location, url);
       if (url.protocol === 'https:' && next.protocol !== 'https:') throw new Error('insecure redirect');
@@ -135,7 +161,8 @@ export async function probe(
       continue;
     }
     if (status !== 200 && !(pdf && status === 206)) throw new Error(`HTTP ${status}`);
-    if (!data.length || data.length > LIMIT) throw new Error('bad size');
+    if (!rawData.length || rawData.length > LIMIT) throw new Error('bad size');
+    const data = encoding && !pdf ? await raceAbort(unpacked(rawData, encoding, UNPACKED), signal) : rawData;
     if (pdf) {
       if (/html|json/i.test(type ?? '') || !/^%PDF-\d\.\d/.test(data.subarray(0, 9).toString('latin1'))) {
         throw new Error('not a PDF');

@@ -6,7 +6,7 @@ export { createDeepSeekWeb, DeepSeekError } from './deepseek';
 export type { GuideRow } from './guide-list';
 export { GUIDE_LICENSE, guideRows } from './guide-list';
 export type { Link, Page, Row } from './page';
-export { pageOf, plainPage, sizeOf, THIN } from './page';
+export { pageOf, plainPage, sizeOf, THIN, wordsOf } from './page';
 export type { ProbeOptions, Reply } from './public-web';
 export { isPublic, LIMIT, probe, requestUrlLoad } from './public-web';
 export type { RawHttpRequest, RawHttpResponse, RawSend } from './request';
@@ -21,4 +21,6 @@ export { catalog, chapterCard, profile,recommend, topicOf, wantsBooks } from './
 export type { BookSearch, CheckBook, Outcome } from './textbooks/search';
 export { findOnline, searchFor } from './textbooks/search';
 export { candidate, verify } from './textbooks/verify';
+export type { Video } from './video';
+export { isVideoSite, videoOf } from './video';
 export { layOut, webBook } from './web-book';

@@ -358,7 +358,7 @@ describe('the action row', () => {
     expect(input.hasAttribute('hidden')).toBe(true);
     expect(ACCEPT.split(',')).toEqual(expect.arrayContaining(['.pdf', '.docx', '.pptx', '.md', '.txt', '.jpg', '.png']));
     const put = action(row, 'put-papers');
-    expect(put.className).toBe('dt2-btn dt2-btn-quiet');
+    expect(put.className).toBe('dt2-btn dt2-btn-tint');
     expect(put.querySelector(':scope > [data-icon="book"]')?.getAttribute('width')).toBe('18');
     expect(put.textContent).toBe('放教材、往年卷子或论文');
     const vault = action(row, 'obsidian-open-home');
@@ -385,7 +385,7 @@ describe('the action row', () => {
     const { el, component } = mount({ actions: { onStart: vi.fn(), onAttachFiles: vi.fn(async () => []) } });
     const put = (): HTMLButtonElement => action(el, 'put-papers');
     const hint = (): string => one(el, '.dt2-papers-put > small').textContent ?? '';
-    expect(put().className).toBe('dt2-btn dt2-btn-quiet');
+    expect(put().className).toBe('dt2-btn dt2-btn-tint');
     expect(put().querySelector('[data-icon="book"]')).not.toBeNull();
     kindRadio(el, 'paper').click();
     expect(put().className).toBe('dt2-btn dt2-btn-accent');

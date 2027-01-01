@@ -323,7 +323,7 @@ export class Shelf extends Component {
   private readonly callbacks: Pick<ShelfOptions, 'onTopicsChange' | 'onRemoved' | 'onRestored' | 'onDismissRemoved'>;
 
   private topics: readonly StudyTopic[];
-  private chosen: ShelfKind = 'all';
+  private chosen: ShelfKind | undefined;
   private query = '';
   private openMenu: { sessionId: string; mode: 'menu' | 'remove' } | null = null;
   private eraseFor: string | null = null;
@@ -452,9 +452,11 @@ export class Shelf extends Component {
 
   private visibleState(): { here: readonly StudyTopic[]; lists: Record<ShelfKind, readonly StudyTopic[]>; kinds: ShelfKind[]; shown: ShelfKind } {
     const here = this.topics.filter(({ deletedAt }) => !deletedAt);
+    const out = here.filter(({ away }) => !away);
     const lists = this.listsOf();
-    const kinds = KIND_ORDER.filter((kind) => kind === 'all' || (lists[kind].length > 0 && (kind === 'gone' || lists[kind].length < here.length)));
-    const shown: ShelfKind = kinds.includes(this.chosen) ? this.chosen : 'all';
+    const kinds = KIND_ORDER.filter((kind) => kind === 'all' || (lists[kind].length > 0 && (kind === 'gone' || kind === 'away' || lists[kind].length < here.length)));
+    const fallback: ShelfKind = out.length === 0 && lists.away.length > 0 ? 'away' : 'all';
+    const shown: ShelfKind = this.chosen && kinds.includes(this.chosen) ? this.chosen : fallback;
     return { here, lists, kinds, shown };
   }
 
@@ -487,7 +489,7 @@ export class Shelf extends Component {
     } else if (!kindsVisible) {
       this.kindsEl.remove();
     }
-    const searchVisible = here.length >= SEARCH_FROM;
+    const searchVisible = here.length >= SEARCH_FROM || this.query !== '';
     if (searchVisible && this.searchLabel.parentElement !== this.headerEl) this.headerEl.appendChild(this.searchLabel);
     else if (!searchVisible) this.searchLabel.remove();
 

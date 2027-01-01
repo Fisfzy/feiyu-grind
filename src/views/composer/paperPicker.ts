@@ -722,7 +722,7 @@ export class PaperPickerComponent extends ObsidianComponent {
     // "Import a course" only while the tray is empty: once there is material, the course comes from it
     const takes = tray === 'none' && this.importCourse !== undefined;
 
-    this.putButton.className = want && books.length === 0 ? 'dt2-btn dt2-btn-accent' : 'dt2-btn dt2-btn-quiet';
+    this.putButton.className = books.length > 0 ? 'dt2-btn dt2-btn-quiet' : want ? 'dt2-btn dt2-btn-accent' : 'dt2-btn dt2-btn-tint';
     this.putButton.disabled = this.pending > 0;
     this.putText.textContent = want ? copy.books.putPaper : copy.books.put;
     this.setPutIcon(want ? 'file' : 'book');
