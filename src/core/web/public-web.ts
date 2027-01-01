@@ -22,7 +22,11 @@ async function unpacked(data: Buffer, encoding: string, most: number): Promise<B
     .map((name) => name.trim())
     .reverse()) {
     if (one === '' || one === 'identity') continue;
-    if (!(one in UNPACK)) throw new Error(`unknown encoding ${one}`);
+    if (!Object.hasOwn(UNPACK, one)) throw new Error(`unknown encoding ${one}`);
+    // Electron can return decoded bytes with the original Content-Encoding.
+    // Only inflate actual gzip/zlib streams, keeping size and corruption errors intact.
+    if ((one === 'gzip' || one === 'x-gzip') && (out[0] !== 0x1f || out[1] !== 0x8b)) continue;
+    if (one === 'deflate' && (out.length < 2 || (out[0]! & 0x0f) !== 8 || out.readUInt16BE(0) % 31 !== 0)) continue;
     out = await UNPACK[one as keyof typeof UNPACK](out, { maxOutputLength: most });
   }
   return out;

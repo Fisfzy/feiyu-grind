@@ -1,9 +1,9 @@
+import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 
 import { GrindError } from '../../contracts/errors';
-import { notesId } from '../library/hash';
 import type {
   DocumentImportOutput,
   DocumentImportRequest,
@@ -71,6 +71,7 @@ export interface PageClip {
 
 export interface ImportBookResult {
   readonly book: Book;
+  readonly contentHash: string;
   readonly pages: readonly BookPage[];
   readonly existed: boolean;
 }
@@ -216,6 +217,8 @@ export class DesktopDocumentPipeline implements LibraryDocumentBackend {
     const result = await this.importBook(request);
     const { book, pages } = result;
     return {
+      bookId: book.id,
+      contentHash: result.contentHash,
       name: book.name,
       kind: book.kind,
       pages: pages.map((p) => ({ ...p })),
@@ -223,6 +226,9 @@ export class DesktopDocumentPipeline implements LibraryDocumentBackend {
       ...(book.blank.length > 0 ? { blank: [...book.blank] } : {}),
       ...(book.shift !== undefined ? { shift: book.shift } : {}),
       tall: book.tall,
+      ...(book.scan ? { scan: book.scan, scanAll: book.scan.all } : {}),
+      ...(book.exam ? { exam: book.exam } : {}),
+      ...(book.article ? { article: book.article } : {}),
     };
   }
 
@@ -249,6 +255,7 @@ export class DesktopDocumentPipeline implements LibraryDocumentBackend {
       if (!office || !await office.ready()) throw officeMissingError();
       const input = await this.resolveInputBytes({ ...request, name: cleanName }, 'office', signal);
       throwIfAborted(signal);
+      const contentHash = sha256Of(input.bytes);
       const normalized = this.options.normalizeOffice ? this.options.normalizeOffice(input.bytes, officeKind) : input.bytes;
       let pdfBytes: Uint8Array;
       try {
@@ -263,6 +270,7 @@ export class DesktopDocumentPipeline implements LibraryDocumentBackend {
       if (!isPdfBytes(pdfBytes)) throw officeConversionError();
       if (pdfBytes.byteLength > MAX_PDF_BYTES) throw pdfSizeError(pdfBytes.byteLength, MAX_PDF_BYTES);
       const built = await this.importPdfArtifact(pdfBytes, {
+        contentHash,
         displayName: bareName(cleanName) || cleanName,
         kind: OFFICE_KIND_MAP[officeKind],
         signal,
@@ -275,11 +283,8 @@ export class DesktopDocumentPipeline implements LibraryDocumentBackend {
         throw new GrindError('validation', '照片超过大小上限', { details: { reason: 'photos-too-big' } });
       }
       const bytes = request.bytes ?? (await this.resolveInputBytes({ ...request, name: cleanName }, 'office', signal)).bytes;
-      const imported = await this.importPhotos([{ name: cleanName, bytes }], { name: bareName(cleanName), signal });
-      const meta = await this.loadMeta(imported.bookId);
-      const pages = (await this.loadPages(imported.bookId, imported.pages)) ?? [];
-      const book = this.bookFromMeta(imported.bookId, meta, pages.length);
-      return { book, pages, existed: false };
+      const { book, pages, contentHash } = await this.buildPhotoBook([{ name: cleanName, bytes }], { name: bareName(cleanName), signal });
+      return { book, pages, contentHash, existed: false };
     }
 
     throw new GrindError('unsupported_capability', `文档管线不支持该格式：${cleanName}`, { details: { reason: 'unsupported-format' } });
@@ -308,9 +313,12 @@ export class DesktopDocumentPipeline implements LibraryDocumentBackend {
 
   private async importPdfArtifact(
     pdfBytes: Uint8Array,
-    options: { readonly displayName: string; readonly kind: BookKind; readonly signal: AbortSignal; readonly sourceFilePath?: string; readonly forceScanAll?: boolean },
-  ): Promise<{ readonly book: Book; readonly pages: readonly BookPage[] }> {
+    options: { readonly displayName: string; readonly kind: BookKind; readonly signal: AbortSignal; readonly sourceFilePath?: string; readonly forceScanAll?: boolean; readonly contentHash?: string },
+  ): Promise<Omit<ImportBookResult, 'existed'>> {
     if (pdfBytes.byteLength > MAX_PDF_BYTES) throw pdfSizeError(pdfBytes.byteLength, MAX_PDF_BYTES);
+    const sourcePdfSha256 = sha256Of(pdfBytes);
+    const contentHash = options.contentHash ?? sourcePdfSha256;
+    const bookId = 'b' + contentHash.slice(0, 10);
     const source: PdfReadSource = { bytes: pdfBytes };
     const extracted = await this.options.pdf.extract(source, { signal: options.signal });
     if (!extracted.ok) throw pdfTroubleError(extracted.trouble);
@@ -319,7 +327,6 @@ export class DesktopDocumentPipeline implements LibraryDocumentBackend {
     if (pages.length === 0 || total < 1) throw pdfTroubleError('broken');
     throwIfAborted(options.signal);
 
-    const bookId = notesId(JSON.stringify(pages.map((p) => ({ ...p }))));
     const known = analyzeContent({
       pages,
       marks: extracted.marks,
@@ -339,7 +346,7 @@ export class DesktopDocumentPipeline implements LibraryDocumentBackend {
       scanAll,
       ...(known.shift !== undefined ? { shift: known.shift } : {}),
       chapters: known.chapters,
-      sourcePdfSha256: sha256Of(pdfBytes),
+      sourcePdfSha256,
       addedAt: this.nowIso(),
       marks: extracted.marks,
       labels: extracted.labels,
@@ -360,27 +367,8 @@ export class DesktopDocumentPipeline implements LibraryDocumentBackend {
         : {}),
       ...(known.exam.likely || known.exam.papers.length > 0 ? { exam: known.exam } : {}),
       ...(known.article.likely || known.article.parts.length > 0 ? { article: known.article } : {}),
-      ...(scanAll.length === 0 ? { scan: undefined } : {}),
     };
-    if (scanAll.length === 0) {
-      const clean: Book = {
-        v: 1,
-        id: book.id,
-        name: book.name,
-        kind: book.kind,
-        pages: book.pages,
-        ...(book.shift !== undefined ? { shift: book.shift } : {}),
-        chapters: book.chapters,
-        blank: book.blank,
-        tall: book.tall,
-        addedAt: book.addedAt,
-        ...(book.exam ? { exam: book.exam } : {}),
-        ...(book.article ? { article: book.article } : {}),
-        ...(book.index ? { index: book.index } : {}),
-      };
-      return { book: clean, pages };
-    }
-    return { book, pages };
+    return { book, pages, contentHash };
   }
 
   async renderPage(bookId: string, page: number, signal?: AbortSignal): Promise<PageImage | undefined> {
@@ -561,14 +549,25 @@ export class DesktopDocumentPipeline implements LibraryDocumentBackend {
     files: readonly PhotoInput[],
     options: { readonly name?: string; readonly signal?: AbortSignal } = {},
   ): Promise<AppendPhotosResult> {
+    const { book, skipped } = await this.buildPhotoBook(files, options);
+    return { bookId: book.id, added: book.pages, skipped, pages: book.pages };
+  }
+
+  private async buildPhotoBook(
+    files: readonly PhotoInput[],
+    options: { readonly name?: string; readonly signal?: AbortSignal },
+  ) {
     const signal = this.signalWithLifetime(options.signal);
     const platform = this.options.platform ?? process.platform;
     const canHandleHeic = Boolean(this.options.buildPhotosPdf) || platform === 'darwin';
     const plan = planPhotos(files, { platform, canHandleHeic });
     if (plan.items.length === 0) throw new GrindError('validation', '没有可导入的照片', { details: { reason: 'empty-photos' } });
+    const hash = createHash('sha256');
+    for (const photo of plan.items) hash.update(photo.bytes);
     const pdfBytes = await this.buildPhotosPdfBytes(plan.items, signal);
     if (pdfBytes.byteLength > MAX_PDF_BYTES) throw pdfSizeError(pdfBytes.byteLength, MAX_PDF_BYTES);
     const built = await this.importPdfArtifact(pdfBytes, {
+      contentHash: hash.digest('hex'),
       displayName: options.name ?? bareName(plan.items[0]!.name),
       kind: 'photos',
       signal,
@@ -587,7 +586,7 @@ export class DesktopDocumentPipeline implements LibraryDocumentBackend {
       await this.store.writeJson(artifactKeys.meta(built.book.id), updated);
       this.rememberMeta(updated);
     }
-    return { bookId: built.book.id, added: built.book.pages, skipped: plan.skippedExisting, pages: built.book.pages };
+    return { ...built, book: { ...built.book, blank: [] }, skipped: plan.skippedExisting };
   }
 
   async appendPhotos(bookId: string, files: readonly PhotoInput[], signal?: AbortSignal): Promise<AppendPhotosResult> {
@@ -647,6 +646,7 @@ export class DesktopDocumentPipeline implements LibraryDocumentBackend {
           pages: newTotal,
           chapters: nextMeta.chapters,
           blank: nextMeta.blank,
+          scanAll: nextMeta.scanAll,
           scan: { all: nextMeta.scanAll, todo: nextMeta.scanAll.filter((n) => !done.has(n)) },
         };
         await this.options.books.saveBookText(bookId, pages, textSnap.revision).catch(() => undefined);

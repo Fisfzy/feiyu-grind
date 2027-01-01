@@ -776,8 +776,11 @@ export class DshMigrationService {
       if (isIgnoredStorageEntry(name)) continue;
       const full = join(dir, name);
       if (name === 'file.pdf' && await safeIsFile(fs, full)) await copyFile(full, paths.bookPdfFile(bookId));
-      else if (name === 'all.pdf' && await safeIsFile(fs, full)) await copyFile(full, paths.bookCombinedPdfFile(bookId));
-      else {
+      else if (name === 'all.pdf' && await safeIsFile(fs, full)) {
+        await copyFile(full, paths.bookCombinedPdfFile(bookId));
+        // Photo books often have only the combined PDF. Prefer a dedicated original when present.
+        if (!names.includes('file.pdf')) await copyFile(full, paths.bookPdfFile(bookId));
+      } else {
         const pageMatch = /^p(\d+)\.png$/.exec(name);
         if (pageMatch && pageMatch[1] && await safeIsFile(fs, full)) {
           const pageNo = Number(pageMatch[1]);

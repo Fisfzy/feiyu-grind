@@ -108,7 +108,7 @@ export class VoiceSuite {
     });
     this.dictation = new Dictation(this.secrets, {
       transport,
-      ...(options.localAsrProvider ? { localAsrProvider: options.localAsrProvider } : {}),
+      ...(options.localAsrProvider ? { localProvider: options.localAsrProvider } : {}),
       preferredWay: () => this.#prefs.hearWay,
       selectionMode: () => (this.#prefs.hearWayExplicit ? 'explicit' : 'auto'),
     });

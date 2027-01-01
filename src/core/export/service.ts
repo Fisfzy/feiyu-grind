@@ -37,6 +37,7 @@ export type ExportKind =
 
 export interface ExportArtifact {
   readonly kind: ExportKind;
+  readonly locale?: Locale;
   readonly fileName: string;
   readonly mimeType: string;
   readonly content: string;
@@ -147,12 +148,12 @@ export class ExportService {
     audience: 'self' | 'public',
     privacyNotice: string,
     target: 'vault' | 'download' | 'memory',
-    vaultDir?: string,
+    locale?: Locale,
   ): Promise<ExportArtifact> {
     let savedPath: string | undefined;
     if (target === 'vault') {
-      if (!this.options.vault || !vaultDir) throw new GrindError('unsupported_capability', '未配置 Vault，无法写入导出文件');
-      savedPath = (await writeTextNonOverwrite(this.options.vault, vaultDir, fileName, content)).path;
+      if (!this.options.vault || !locale) throw new GrindError('unsupported_capability', '未配置 Vault，无法写入导出文件');
+      savedPath = (await writeTextNonOverwrite(this.options.vault, this.defaultMarkdownDirectory(locale), fileName, content)).path;
     } else if (target === 'download') {
       if (this.options.download) await this.options.download({ fileName, mimeType, content });
       else browserDownload({ fileName, mimeType, content });
@@ -164,6 +165,7 @@ export class ExportService {
       content,
       audience,
       privacyNotice,
+      ...(locale ? { locale } : {}),
       ...(savedPath !== undefined ? { path: savedPath } : {}),
     };
   }
@@ -184,7 +186,7 @@ export class ExportService {
       audience,
       audience === 'self' ? '个人课后笔记，含你的笔记与回答。' : '公开课后笔记。',
       options.target ?? 'vault',
-      this.defaultMarkdownDirectory(view.lecture.locale),
+      view.lecture.locale,
     );
   }
 
@@ -200,7 +202,7 @@ export class ExportService {
       'self',
       '小抄来自你的听课与小测记录。',
       options.target ?? 'vault',
-      this.defaultMarkdownDirectory(detail.course.locale),
+      detail.course.locale,
     );
   }
 
@@ -281,7 +283,7 @@ export class ExportService {
       'self',
       '这是你自己的版本，含个人白板笔记、回答和提问。',
       options.target ?? 'vault',
-      this.defaultMarkdownDirectory(view.lecture.locale),
+      view.lecture.locale,
     );
   }
 
@@ -303,7 +305,7 @@ export class ExportService {
   async saveMarkdownArtifact(artifact: ExportArtifact, directory?: string): Promise<ExportArtifact> {
     if (!this.options.vault) throw new GrindError('unsupported_capability', '未配置 Vault');
     if (artifact.audience === 'public') throw new GrindError('validation', '公开分享文件请下载保存，不写入私人笔记目录');
-    const dir = directory ?? this.defaultMarkdownDirectory('zh');
+    const dir = directory ?? this.defaultMarkdownDirectory(artifact.locale ?? 'zh');
     const saved = await writeMarkdownNonOverwrite(this.options.vault, { directory: dir, topic: artifact.fileName.replace(/\.md$/i, ''), content: artifact.content });
     return { ...artifact, path: saved.path };
   }
