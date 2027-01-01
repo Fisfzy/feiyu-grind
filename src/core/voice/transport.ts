@@ -59,8 +59,17 @@ export const requestUrlTransport: VoiceTransport = async (req) => {
       status: res.status,
       headers: res.headers ?? {},
       arrayBuffer: res.arrayBuffer,
-      text: res.text ?? new TextDecoder().decode(res.arrayBuffer),
-      json: (res.json as unknown),
+      get text(): string {
+        return res.text ?? new TextDecoder().decode(res.arrayBuffer);
+      },
+      // Obsidian parses JSON in a throwing getter, including for audio and ZIP downloads.
+      get json(): unknown {
+        try {
+          return res.json as unknown;
+        } catch {
+          return undefined;
+        }
+      },
     }));
     const raced = await Promise.race([call, guard]);
     if (req.signal?.aborted) throw new SpeechError('cancelled');

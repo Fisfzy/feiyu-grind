@@ -306,7 +306,7 @@ export class LibraryShelf {
       name = input.name;
       bytes = input.bytes;
       if (!isText(name)) {
-        if (this.backends.current?.supports(name)) return this.importViaBackend({ name, bytes });
+        if (this.backends.current?.supports(name)) return this.importViaBackend({ name, bytes, signal: options.signal });
         throw new GrindError('validation', `仅支持 Markdown 或 TXT 文本资料：${name}`, { details: { reason: 'type' } });
       }
       if (bytes.length > MAX_TEXT_BYTES) throw new GrindError('validation', `文本资料超过 ${String(MAX_TEXT_BYTES)} 字节上限`, { details: { reason: 'heavy' } });
@@ -673,6 +673,7 @@ export class LibraryShelf {
     if (!backend?.importDocument || !backend.supports(input.name)) {
       throw new GrindError('unsupported_capability', `文档转换后端不支持 ${input.name}`, { details: { name: input.name } });
     }
+    this.throwIfAborted(input.signal);
     const out = await backend.importDocument({
       name: input.name,
       extension: input.name.split('.').pop()?.toLowerCase() ?? '',
@@ -680,11 +681,15 @@ export class LibraryShelf {
       ...(input.sourcePath ? { sourcePath: input.sourcePath } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
     });
-    const pages = out.pages.map((p) => ({ ...p }));
-    const pagesHashSource = JSON.stringify(pages);
-    const id = notesId(pagesHashSource);
+    this.throwIfAborted(input.signal);
+    // Legacy backends may omit the raw hash. Read the source only in that case.
+    const contentHash = out.contentHash ?? sha256Hex(input.bytes ?? await this.readBytes(this.resolveTFile(input.sourcePath!)));
+    const id = 'b' + contentHash.slice(0, 10);
     const existing = await this.findReusableBook(id, input.signal);
     if (existing) return { book: existing, skipped: [], existed: true };
+    const pages = out.pages.map((p) => ({ ...p }));
+    const scanAll = out.scanAll ?? out.scan?.all;
+    const scan = out.scan ?? (scanAll?.length ? { all: [...scanAll], todo: [...scanAll] } : undefined);
     const libBook: LibraryBook = {
       v: 1,
       id,
@@ -695,7 +700,11 @@ export class LibraryShelf {
       chapters: out.chapters.map((c: Chapter) => ({ ...c })),
       blank: out.blank ? [...out.blank] : [],
       tall: out.tall ?? 1.414,
-      contentHash: sha256Hex(pagesHashSource),
+      contentHash,
+      ...(scan ? { scan } : {}),
+      ...(scanAll ? { scanAll } : {}),
+      ...(out.exam ? { exam: out.exam } : {}),
+      ...(out.article ? { article: out.article } : {}),
       sourceKind: 'file',
       tags: [],
       links: [],

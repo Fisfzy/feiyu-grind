@@ -10,7 +10,7 @@ import type { OpenAiAudioFormat, OpenAiTtsEndpointView } from '../../core/model/
 import type { VoiceField, VoiceKind, VoiceRow } from '../../core/model/voices/kind';
 import { LANG, withoutBlanks } from '../../core/model/voices/kind';
 import { kindOf, VOICE_KINDS } from '../../core/model/voices/kinds';
-import { VOICE_FORM_URL } from '../../core/voice/community';
+import { TtsCommunity, VOICE_FORM_URL } from '../../core/voice/community';
 import { isSecretExtraField } from '../../core/voice/configStore';
 import { SpeechError } from '../../core/voice/errors';
 import { chosenVoice, listVoices, type PlayClipFn, type Voice } from '../../core/voice/playback';
@@ -101,7 +101,12 @@ export class VoiceSettingsComponent extends Component {
   private voicesToken = 0;
 
   private preflightResult: GptSovitsSetupCheck | undefined;
+  private gptStatus = '';
+  private gptBusy = false;
+  private managedTimer: number | undefined;
   private consentChecked = false;
+  private browseAbort: AbortController | undefined;
+  private collection: { repo: string; root: string; entries: Awaited<ReturnType<TtsCommunity['browse']>> } | undefined;
   private systemVoices: { name: string; good: boolean }[] = [];
 
   constructor(private readonly options: VoiceSettingsOptions) {
@@ -147,6 +152,8 @@ export class VoiceSettingsComponent extends Component {
     this.stopPreview();
     this.testAbort?.abort();
     this.voicesAbort?.abort();
+    this.browseAbort?.abort();
+    this.stopManagedWatch();
     this.voicesToken += 1;
     this.serviceDraft.apiKey = '';
     for (const key of Object.keys(this.serviceDraft.extra)) {
@@ -301,6 +308,8 @@ export class VoiceSettingsComponent extends Component {
 
   private switchTab(id: VoiceTab): void {
     this.syncDrafts();
+    if (id !== 'community') this.browseAbort?.abort();
+    if (id !== 'gptsovits') this.stopManagedWatch();
     this.tab = id;
     this.notice = '';
     this.error = '';
@@ -419,11 +428,30 @@ export class VoiceSettingsComponent extends Component {
         case 'save-gptsovits':
           await this.saveGptSovits();
           break;
+        case 'start-gptsovits':
+        case 'stop-gptsovits':
         case 'probe-gptsovits':
-          await this.probeGptSovits();
+          await this.controlGpt(action);
           break;
         case 'add-gpt-voice':
           await this.addGptVoice();
+          break;
+        case 'delete-gpt-voice': {
+          const { store, prefs } = this.options.suite;
+          const choice = `gptsovits:${id}`;
+          if (this.previewChoice === choice) this.stopPreview();
+          await store.deleteGptSovitsVoice(id);
+          if (prefs.voice === choice) await this.options.suite.updatePrefs({ voice: 'system' });
+          await TtsCommunity.tidy(store);
+          this.exportedJson = '';
+          this.notice = this.locale === 'zh' ? '音色已删除' : 'Voice deleted';
+          break;
+        }
+        case 'browse-community':
+          await this.browseCommunity(button.dataset.repo ?? this.field('cm-repo'), button.dataset.path ?? this.field('cm-root'));
+          break;
+        case 'import-pack':
+          await this.importCommunity(button.dataset.repo, id);
           break;
         case 'import-community':
           await this.importCommunity();
@@ -485,8 +513,9 @@ export class VoiceSettingsComponent extends Component {
         await this.options.suite.updatePrefs({ diskCache: (target as HTMLInputElement).checked });
         this.notice = '';
       } else if (inputKind === 'cm-consent-toggle') {
-        const button = this.root?.querySelector<HTMLButtonElement>('[data-action="import-community"]');
-        if (button) button.disabled = !this.consentChecked || this.options.suite.community.job().state === 'running';
+        const disabled = !this.consentChecked || this.options.suite.community.job().state === 'running';
+        this.root?.querySelectorAll<HTMLButtonElement>('[data-action="import-community"], [data-action="import-pack"]')
+          .forEach((button) => { button.disabled = disabled; });
         return;
       } else if (inputKind === 'ref-file') {
         const file = (target as HTMLInputElement).files?.[0];
@@ -745,15 +774,47 @@ export class VoiceSettingsComponent extends Component {
       command: this.field('gs-cmd'),
     });
     this.fieldValues.delete('gs-key');
+    this.gptStatus = '';
     this.exportedJson = '';
     this.notice = this.locale === 'zh' ? 'GPT-SoVITS 设置已保存' : 'GPT-SoVITS settings saved';
     this.error = '';
   }
 
-  private async probeGptSovits(): Promise<void> {
-    const cfg = this.options.suite.store.configWithKeys().gptsovits;
-    const status = await this.options.suite.runtime.status(cfg);
-    this.notice = status.reachable ? this.copy.reachable : this.copy.unreachable;
+  private stopManagedWatch(): void {
+    if (this.managedTimer !== undefined) window.clearInterval(this.managedTimer);
+    this.managedTimer = undefined;
+  }
+
+  private async controlGpt(action: 'start-gptsovits' | 'stop-gptsovits' | 'probe-gptsovits'): Promise<void> {
+    if (this.gptBusy) return;
+    const { runtime, store } = this.options.suite;
+    const zh = this.locale === 'zh';
+    const cfg = store.configWithKeys().gptsovits;
+    this.gptBusy = true;
+    this.gptStatus = {
+      'start-gptsovits': zh ? '正在启动…' : 'Starting…',
+      'stop-gptsovits': zh ? '正在停止…' : 'Stopping…',
+      'probe-gptsovits': zh ? '正在检查…' : 'Checking…',
+    }[action];
+    this.render();
+    try {
+      if (action === 'stop-gptsovits') {
+        await runtime.stop();
+        this.stopManagedWatch();
+        this.gptStatus = zh ? '本机服务已停止' : 'Local server stopped';
+      } else if (action === 'start-gptsovits') {
+        await runtime.ensureRunning(cfg);
+        this.gptStatus = this.copy.reachable;
+      } else {
+        const status = await runtime.status(cfg);
+        this.gptStatus = status.reachable ? this.copy.reachable : this.copy.unreachable;
+      }
+    } catch (error) {
+      this.gptStatus = zh ? '操作失败' : 'Operation failed';
+      throw error;
+    } finally {
+      this.gptBusy = false;
+    }
   }
 
   private async addGptVoice(): Promise<void> {
@@ -771,13 +832,31 @@ export class VoiceSettingsComponent extends Component {
     this.error = '';
   }
 
-  private async importCommunity(): Promise<void> {
+  private async browseCommunity(repo: string, root: string): Promise<void> {
+    this.browseAbort?.abort();
+    const controller = new AbortController();
+    this.browseAbort = controller;
+    this.fieldValues.set('cm-repo', repo);
+    this.fieldValues.set('cm-root', root);
+    this.collection = undefined;
+    this.render();
+    try {
+      const entries = await this.options.suite.community.browse(repo, root, controller.signal);
+      if (!controller.signal.aborted) this.collection = { repo, root, entries };
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      if (this.browseAbort === controller) this.browseAbort = undefined;
+    }
+  }
+
+  private async importCommunity(repo = this.field('cm-repo'), path = this.field('cm-path')): Promise<void> {
     if (!this.checkbox('cm-consent')) {
       this.error = this.locale === 'zh' ? '请先勾选同意授权说明' : 'Please confirm the license notice first';
       return;
     }
-    const repo = this.field('cm-repo');
-    const path = this.field('cm-path');
+    this.fieldValues.set('cm-repo', repo);
+    this.fieldValues.set('cm-path', path);
     this.error = '';
     try {
       const voice = await this.options.suite.community.import(this.options.suite.store, repo, path, {
@@ -1019,10 +1098,42 @@ export class VoiceSettingsComponent extends Component {
     advanced.appendChild(this.labeled(copy.installDir, this.textInput('gs-install', '', 'text', gs.installDir), doc));
     advanced.appendChild(this.labeled(copy.command, this.textInput('gs-cmd', '', 'text', gs.command), doc));
     const actions = card.appendChild(createDiv({ className: 'dt2-tts-actions' }, doc));
-    actions.appendChild(this.button('save-gptsovits', copy.saveGpt)).classList.add('dt2-btn-accent');
-    actions.appendChild(this.button('probe-gptsovits', copy.probeGpt));
+    const save = actions.appendChild(this.button('save-gptsovits', copy.saveGpt));
+    save.classList.add('dt2-btn-accent');
+    save.disabled = this.gptBusy;
+    actions.appendChild(this.button('probe-gptsovits', copy.probeGpt)).disabled = this.gptBusy;
+    const { runtime } = this.options.suite;
+    const managed = runtime.managed;
+    const start = actions.appendChild(this.button('start-gptsovits', zh ? '启动本机服务' : 'Start local server'));
+    start.disabled = this.gptBusy || managed || !gs.enabled || gs.mode !== 'local';
+    start.title = zh ? '使用已保存的本机配置启动' : 'Start with the saved local configuration';
+    actions.appendChild(this.button('stop-gptsovits', zh ? '停止本机服务' : 'Stop local server')).disabled = this.gptBusy || !managed;
+    card.appendChild(createDiv({
+      className: 'dt2-tts-status', attrs: { 'data-role': 'gpt-status', role: 'status' },
+      text: [managed ? (zh ? '本机服务运行中' : 'Local server running') : '', this.gptStatus].filter(Boolean).join(' · ')
+        || (zh ? '尚未检查服务状态' : 'Server status unchecked'),
+    }, doc));
+    // Observe process exits and idle shutdown without sending unsolicited network probes.
+    if (managed && this.managedTimer === undefined) {
+      this.managedTimer = window.setInterval(() => {
+        if (runtime.managed || this.gptBusy) return;
+        this.stopManagedWatch();
+        this.gptStatus = zh ? '本机服务已停止' : 'Local server stopped';
+        this.render();
+      }, 1000);
+    }
     actions.appendChild(this.button('run-preflight', copy.runPreflight)).title = copy.preflightTitle;
     if (this.preflightResult) this.renderPreflight(card, this.preflightResult);
+
+    for (const item of gs.voices) {
+      const row = panel.appendChild(createDiv({ className: 'dt2-tts-item', attrs: { 'data-gpt-voice': item.id } }, doc));
+      row.appendChild(createSpan({ text: item.name }, doc));
+      const choice = `gptsovits:${item.id}`;
+      row.appendChild(this.previewChoice === choice
+        ? this.button('stop-preview', copy.stopPreview)
+        : this.button('preview-service-voice', copy.preview, choice));
+      row.appendChild(this.button('delete-gpt-voice', zh ? '删除' : 'Delete', item.id));
+    }
 
     const voice = panel.appendChild(createDiv({ className: 'dt2-tts-form' }, doc));
     voice.appendChild(createEl('h4', { text: copy.addGptVoice }, doc));
@@ -1071,8 +1182,24 @@ export class VoiceSettingsComponent extends Component {
 
   private renderCommunity(panel: HTMLElement, doc: Document): void {
     const { community } = this.options.suite;
+    const zh = this.locale === 'zh';
+    const job = community.job();
+    const browsing = Boolean(this.browseAbort && !this.browseAbort.signal.aborted);
     const copy = this.copy;
     const lists = community.listsView();
+    const browse = (label: string, repo?: string, path?: string): HTMLButtonElement => {
+      const button = this.button('browse-community', label);
+      if (repo !== undefined) button.dataset.repo = repo;
+      if (path !== undefined) button.dataset.path = path;
+      button.disabled = browsing;
+      return button;
+    };
+    const pack = (repo: string, path: string): HTMLButtonElement => {
+      const button = this.button('import-pack', copy.importBtn, path);
+      button.dataset.repo = repo;
+      button.disabled = !this.consentChecked || job.state === 'running';
+      return button;
+    };
     const card = panel.appendChild(createDiv({ className: 'dt2-tts-form' }, doc));
     card.appendChild(createEl('h4', { text: copy.communityTitle }, doc));
     card.appendChild(createDiv({ className: 'dt2-set-note', text: copy.communityHint }, doc));
@@ -1083,18 +1210,34 @@ export class VoiceSettingsComponent extends Component {
       card.appendChild(createDiv({
         className: 'dt2-tts-item', text: `${col.label} · ${col.by} · ${col.license} · ${col.revision.slice(0, 8)}`,
         attrs: { 'data-collection': col.repo },
-      }, doc));
+      }, doc)).appendChild(browse(zh ? '浏览' : 'Browse', col.repo, ''));
     }
     for (const item of lists.reviewed) {
       card.appendChild(createDiv({
         className: 'dt2-tts-item', text: `${item.name} · ${item.by} · ${item.license}`, attrs: { 'data-reviewed': item.path },
-      }, doc));
+      }, doc)).appendChild(pack(item.repo, item.path));
     }
     const grid = card.appendChild(createDiv({ className: 'dt2-tts-grid' }, doc));
     grid.appendChild(this.labeled(copy.browseRepo, this.textInput('cm-repo', '', 'text', lists.collections[0]?.repo ?? ''), doc));
+    grid.appendChild(this.labeled(zh ? '浏览目录' : 'Browse folder', this.textInput('cm-root', '/'), doc));
+    grid.appendChild(browse(browsing ? (zh ? '浏览中…' : 'Browsing…') : (zh ? '浏览 / 刷新' : 'Browse / refresh')));
     grid.appendChild(this.labeled(copy.importPath, this.textInput('cm-path', '', 'text'), doc));
     card.appendChild(this.check(copy.consent, this.consentChecked, { 'data-field': 'cm-consent', 'data-input': 'cm-consent-toggle' }));
-    const job = community.job();
+    if (this.collection) {
+      const { repo, root, entries } = this.collection;
+      const results = card.appendChild(createDiv({ attrs: { 'data-role': 'community-results' } }, doc));
+      if (root) results.appendChild(browse(zh ? '返回上级' : 'Up one folder', repo, root.split('/').slice(0, -1).join('/')));
+      if (!entries.length) results.appendChild(createDiv({ text: zh ? '此目录为空' : 'Empty folder' }, doc));
+      for (const entry of entries) {
+        const row = results.appendChild(createDiv({ className: 'dt2-tts-item', attrs: { 'data-path': entry.path } }, doc));
+        if (/\.zip$/i.test(entry.path)) {
+          row.appendChild(createSpan({ text: entry.name }, doc));
+          row.appendChild(pack(repo, entry.path));
+        } else {
+          row.appendChild(browse(entry.name, repo, entry.path));
+        }
+      }
+    }
     const actions = card.appendChild(createDiv({ className: 'dt2-tts-actions' }, doc));
     const submit = actions.appendChild(this.button('import-community', copy.importBtn));
     submit.classList.add('dt2-btn-accent');

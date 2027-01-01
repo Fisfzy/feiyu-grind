@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { artifactKeys, InMemoryArtifactStore } from '../../../src/core/documents/artifacts';
 import { DesktopDocumentPipeline } from '../../../src/core/documents/pipeline';
 import { LibraryDocumentBackendRegistry } from '../../../src/core/library/documents';
-import { notesId } from '../../../src/core/library/hash';
+import { sha256Hex } from '../../../src/core/library/hash';
 import { registerDesktopDocuments } from '../../../src/platform/documents';
 import { LibreOfficeConverter } from '../../../src/platform/documents/officeConverter';
 import { decodePdfReaderBundle, materializePdfReader, PdfSubprocessReader } from '../../../src/platform/documents/pdfSubprocessReader';
@@ -140,7 +140,8 @@ esbuild.build({
     expect(out.kind).toBe('pdf');
     expect(out.pages).toHaveLength(1);
 
-    const bookId = notesId(JSON.stringify(out.pages.map((p) => ({ ...p }))));
+    const bookId = 'b' + sha256Hex(pdfBytes).slice(0, 10);
+    expect(out.bookId).toBe(bookId);
     const img = await backend.renderPage(bookId, 1);
     expect(img).toBeDefined();
     expect(img?.mimeType).toBe('image/png');

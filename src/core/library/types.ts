@@ -36,6 +36,7 @@ export interface LibraryOrigin {
 
 export interface LibraryBook extends Book {
   readonly contentHash: string;
+  readonly scanAll?: readonly number[];
   readonly sourceKind: LibrarySourceKind;
   readonly tags: readonly string[];
   readonly links: readonly string[];
@@ -111,6 +112,9 @@ export interface DocumentImportRequest {
 }
 
 export interface DocumentImportOutput {
+  /** Identity of the original file, before conversion, page extraction or OCR. */
+  readonly bookId?: string;
+  readonly contentHash?: string;
   readonly name: string;
   readonly kind: BookKind;
   readonly pages: readonly BookPage[];
@@ -118,6 +122,10 @@ export interface DocumentImportOutput {
   readonly blank?: readonly number[] | undefined;
   readonly shift?: number | undefined;
   readonly tall?: number | undefined;
+  readonly scan?: Book['scan'];
+  readonly scanAll?: readonly number[];
+  readonly exam?: Book['exam'];
+  readonly article?: Book['article'];
 }
 
 export interface OcrConfirmation {

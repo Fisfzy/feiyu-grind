@@ -255,6 +255,43 @@ export interface OpenMediaEarMicOptions extends MediaRecorderBaseOptions {
   readonly now?: (() => number) | undefined;
 }
 
+function monitorLevel(stream: MediaStream, onLevel: OpenMicHooks['onLevel']): () => void {
+  let context: AudioContext | undefined;
+  let source: MediaStreamAudioSourceNode | undefined;
+  let analyser: AnalyserNode | undefined;
+  let timer: number | undefined;
+  const close = (): void => {
+    if (timer !== undefined) window.clearInterval(timer);
+    source?.disconnect?.();
+    analyser?.disconnect?.();
+    void context?.close?.()?.catch(() => undefined);
+  };
+  try {
+    if (!window.AudioContext) return () => undefined;
+    context = new window.AudioContext();
+    const meter = context.createAnalyser();
+    analyser = meter;
+    if (typeof meter.getFloatTimeDomainData !== 'function') return close;
+    meter.fftSize = 2048;
+    source = context.createMediaStreamSource(stream);
+    source.connect(meter);
+    if (context.state === 'suspended') void context.resume().catch(() => undefined);
+    const samples = new Float32Array(meter.fftSize);
+    timer = window.setInterval(() => {
+      meter.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (const sample of samples) sum += sample * sample;
+      const rms = Math.min(1, Math.sqrt(sum / samples.length));
+      onLevel(rms, rms >= 0.02);
+    }, 50);
+    return close;
+  } catch {
+    // Level metering is optional on hosts with partial Web Audio support.
+    close();
+    return () => undefined;
+  }
+}
+
 /**
  * Continuous `Ear` mic built on MediaRecorder segment rotation. All segments are complete files kept in memory;
  * `stop()` and `drop()` immediately call `track.stop()` on every track and close AudioContext resources.
@@ -283,21 +320,31 @@ export function createMediaEarMic(options: OpenMediaEarMicOptions = {}): OpenMic
     let closed = false;
     let dropped = false;
     let segmentChain: Promise<void> = Promise.resolve();
+    let interval: number | undefined;
+    const stopMeter = monitorLevel(stream, hooks.onLevel);
+    const release = (): void => {
+      closed = true;
+      if (interval !== undefined) window.clearInterval(interval);
+      stopMeter();
+      for (const track of stream.getTracks()) {
+        track.onended = null;
+        track.stop();
+      }
+    };
 
     const startSegment = (): void => {
       if (closed) return;
-      const recorder = createRec(stream);
-      const seg: Segment = { recorder, chunks: [], tag: currentTag, startedAt: now() };
-      recorder.ondataavailable = (ev) => {
-        if (!dropped && ev.data && ev.data.size > 0) seg.chunks.push(ev.data);
-      };
       try {
+        const recorder = createRec(stream);
+        const seg: Segment = { recorder, chunks: [], tag: currentTag, startedAt: now() };
+        recorder.ondataavailable = (ev) => {
+          if (!dropped && ev.data && ev.data.size > 0) seg.chunks.push(ev.data);
+        };
         recorder.start(500);
         current = seg;
       } catch {
         current = null;
-        closed = true;
-        for (const track of stream.getTracks()) track.stop();
+        release();
         hooks.onLost();
       }
     };
@@ -321,11 +368,11 @@ export function createMediaEarMic(options: OpenMediaEarMicOptions = {}): OpenMic
       if (!closed) startSegment();
     };
 
-    startSegment();
-    const interval = window.setInterval(() => {
+    interval = window.setInterval(() => {
       if (closed || !current) return;
       if (now() - current.startedAt >= segmentMs) rotate(true, false);
     }, 250);
+    startSegment();
     return {
       mark: (nextTag) => {
         if (closed || nextTag === currentTag) return;
@@ -337,12 +384,7 @@ export function createMediaEarMic(options: OpenMediaEarMicOptions = {}): OpenMic
           await segmentChain;
           return;
         }
-        closed = true;
-        window.clearInterval(interval);
-        for (const track of stream.getTracks()) {
-          track.onended = null;
-          track.stop();
-        }
+        release();
         const seg = current;
         current = null;
         if (seg) await closeSegment(seg, !dropped, true);
@@ -353,9 +395,8 @@ export function createMediaEarMic(options: OpenMediaEarMicOptions = {}): OpenMic
           dropped = true;
           return;
         }
-        closed = true;
         dropped = true;
-        window.clearInterval(interval);
+        release();
         const seg = current;
         current = null;
         if (seg) {
@@ -366,10 +407,6 @@ export function createMediaEarMic(options: OpenMediaEarMicOptions = {}): OpenMic
           } catch {
             // already stopped
           }
-        }
-        for (const track of stream.getTracks()) {
-          track.onended = null;
-          track.stop();
         }
         segmentChain = Promise.resolve();
       },
