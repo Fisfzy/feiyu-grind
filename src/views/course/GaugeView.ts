@@ -1,8 +1,10 @@
 import type { CoursePageModel, CourseService } from '@/core/course/CourseService';
-import { createDiv } from '@/views/shared/dom';
+import { createLine } from '@/views/design/words';
+import { createDiv, createEl, createSpan } from '@/views/shared/dom';
 
 import type { CourseViewContext } from './context';
 import { copyFor, makeAlert, makeStatus, runUiAction } from './context';
+import { choiceLabel, design, grillCard, progressDots, richLine } from './design';
 
 function gaugeDomain(ctx: CourseViewContext, fallback: CourseService) {
   try {
@@ -25,190 +27,155 @@ export function renderGaugeSection(options: GaugeSectionOptions): HTMLElement {
   const doc = parent.ownerDocument;
   const root = createDiv({ className: 'dsh-grind-gauge', attrs: { 'data-gauge-settled': model.gauge?.settledAt ? 'true' : 'false' } }, doc);
   parent.appendChild(root);
-  root.appendChild(createDiv({ className: 'dsh-grind-section-title', text: copy.gaugeTitle }, doc));
-  root.appendChild(createDiv({ className: 'dsh-grind-muted', text: copy.gaugeHint }, doc));
-
-  const status = makeStatus(root, doc);
-  const alert = makeAlert(root, doc);
+  const statusEl = makeStatus(root, doc);
+  const errorEl = makeAlert(root, doc);
   const gauge = model.gauge;
-  const gaugeCtl = gaugeDomain(ctx, ctx.service);
-
-  if (!gauge || gauge.blocks.length === 0) {
-    root.appendChild(createDiv({ className: 'dsh-grind-muted', text: copy.loading }, doc));
-    const skipEmpty = ctx.controls.button(root, ctx.component, {
-      text: copy.skipGauge,
-      onClick: () => {
-        runUiAction({
-          button: skipEmpty,
-          statusEl: status,
-          errorEl: alert,
-          signal: ctx.signal,
-          action: () => gaugeCtl.skipGauge(model.courseId, ctx.signal),
-          onDone: onChanged,
-        });
-      },
+  const ctl = gaugeDomain(ctx, ctx.service);
+  const { component, controls, signal } = ctx;
+  const { courseId } = model;
+  const actionButton = (host: HTMLElement, id: string, text: string, action: () => Promise<unknown>, className = 'dt2-btn dt2-btn-quiet') => {
+    const button = controls.button(host, component, {
+      text, className,
+      onClick: () => runUiAction({ button, statusEl, errorEl, signal, action, onDone: onChanged }),
     });
-    skipEmpty.el.setAttribute('data-action', 'skip-gauge');
+    button.el.dataset.action = id;
+    return button;
+  };
+  const skip = (host: HTMLElement): void => {
+    actionButton(host, 'skip-gauge', copy.skipGauge, () => ctl.skipGauge(courseId, signal));
+  };
+
+  const next = gauge?.blocks.find((block) => block.id === gauge.nextBlockId);
+  if (!gauge?.blocks.length || (next && !gauge.answersShown)) {
+    const grill = root.appendChild(createDiv({}, doc));
+    const card = grillCard(grill, copy.gaugeTitle, copy.gaugeHint);
+    if (!gauge || !next) {
+      card.append(createDiv({ className: 'dt2-muted', text: copy.loading }, doc));
+    } else {
+      card.classList.add('dsh-grind-gauge-card');
+      card.dataset.blockId = next.id;
+      const at = gauge.blocks.indexOf(next);
+      const top = card.appendChild(createDiv({ className: 'dt2-grill-top' }, doc));
+      top.append(progressDots(doc, at, gauge.blocks.length), createSpan({ text: copy.counter(at + 1, gauge.blocks.length) }, doc));
+      const question = card.appendChild(createEl('h2', { className: 'dsh-grind-gauge-question dt2-grill-q' }, doc));
+      question.appendChild(createEl('em', { className: 'dsh-grind-gauge-name' }, doc)).append(createLine(doc, next.name));
+      question.append(createLine(doc, next.question, true));
+      const choices = card.appendChild(createDiv({ className: 'dsh-grind-gauge-options dt2-grill-options' }, doc));
+      [...next.options, copy.cannotRecall].forEach((text, i) => {
+        const choice = i === next.options.length ? null : i;
+        const button = controls.button(choices, component, {
+          text: '', className: choice === null ? 'dt2-choice dsh-grind-gauge-cannot' : 'dt2-choice dsh-grind-gauge-option',
+          onClick: () => {
+            const buttons = card.querySelectorAll('button');
+            for (const option of buttons) option.disabled = true;
+            button.el.setAttribute('aria-pressed', 'true');
+            runUiAction({
+              statusEl, errorEl, signal,
+              action: async () => {
+                try {
+                  await ctl.answerGauge(courseId, [{ blockId: next.id, choice }], signal);
+                } finally {
+                  for (const option of buttons) option.disabled = false;
+                  button.el.setAttribute('aria-pressed', 'false');
+                }
+              },
+              onDone: onChanged,
+            });
+          },
+        });
+        choiceLabel(button.el, i, text);
+        button.el.setAttribute('aria-pressed', 'false');
+        if (choice === null) button.el.dataset.choice = 'cannot';
+        else button.el.dataset.choiceIndex = String(choice);
+      });
+    }
+    skip(card.appendChild(createDiv({ className: 'dt2-grill-foot' }, doc)));
+    card.append(statusEl, errorEl);
     return root;
   }
 
-  const nextBlock = gauge.nextBlockId ? gauge.blocks.find((b) => b.id === gauge.nextBlockId) : undefined;
-  if (nextBlock && !gauge.answersShown) {
-    const card = createDiv({ className: 'dsh-grind-gauge-card', attrs: { 'data-block-id': nextBlock.id } }, doc);
-    root.appendChild(card);
-    card.appendChild(createDiv({ className: 'dsh-grind-gauge-name', text: nextBlock.name }, doc));
-    card.appendChild(createDiv({ className: 'dsh-grind-gauge-question', text: nextBlock.question }, doc));
-    const choices = createDiv({ className: 'dsh-grind-gauge-options' }, doc);
-    card.appendChild(choices);
-    nextBlock.options.forEach((optionText, choiceIndex) => {
-      const btn = ctx.controls.button(choices, ctx.component, {
-        text: optionText,
-        className: 'dsh-grind-gauge-option',
+  const results = root.appendChild(createDiv({ className: 'dsh-grind-gauge-results dt2-gauge' }, doc));
+  const header = results.appendChild(createEl('header', { className: 'dt2-gauge-head' }, doc));
+  const face = design.createTutorFace(doc, { size: 52 });
+  if (face) header.append(face);
+  const title = header.appendChild(createDiv({}, doc));
+  title.append(createEl('h1', { text: gauge.answersShown ? copy.gaugeTitle : copy.gaugeResultTitle }, doc));
+  if (!gauge.answersShown) title.append(createEl('p', { className: 'dt2-muted', text: copy.gaugeHint }, doc));
+  const heaps = results.appendChild(createDiv({ className: 'dt2-gauge-heaps' }, doc));
+  const groups = ['kept', 'rusty', 'lost', 'out'] as const;
+  const hasLater = gauge.placed.some((item) => item.later);
+  for (const heap of groups) {
+    const placed = gauge.placed.filter((item) => item.heap === heap);
+    if (heap === 'out' && !placed.length) continue;
+    const section = heaps.appendChild(createEl('section', { attrs: { 'data-dt2-heap': heap, 'data-count': String(placed.length) } }, doc));
+    const heading = section.appendChild(createEl('h2', {}, doc));
+    heading.append(createEl('b', { text: String(placed.length) }, doc), copy.heaps[heap]);
+    const list = section.appendChild(createEl('ul', {}, doc));
+    for (const item of placed) {
+      const row = list.appendChild(createEl('li', {
+        className: 'dsh-grind-gauge-result-row dt2-strip', attrs: { 'data-block-id': item.blockId, 'data-heap': heap },
+      }, doc));
+      const toggle = controls.button(row, component, {
+        text: '', className: 'dt2-strip-open',
         onClick: () => {
-          runUiAction({
-            button: btn,
-            statusEl: status,
-            errorEl: alert,
-            signal: ctx.signal,
-            action: () => gaugeCtl.answerGauge(model.courseId, [{ blockId: nextBlock.id, choice: choiceIndex }], ctx.signal),
-            onDone: onChanged,
-          });
+          body.hidden = !body.hidden;
+          row.toggleAttribute('data-open', !body.hidden);
+          toggle.el.setAttribute('aria-expanded', String(!body.hidden));
         },
       });
-      btn.el.setAttribute('data-choice-index', String(choiceIndex));
-    });
-    const cannotBtn = ctx.controls.button(choices, ctx.component, {
-      text: copy.cannotRecall,
-      className: 'dsh-grind-gauge-cannot',
-      onClick: () => {
-        runUiAction({
-          button: cannotBtn,
-          statusEl: status,
-          errorEl: alert,
-          signal: ctx.signal,
-          action: () => gaugeCtl.answerGauge(model.courseId, [{ blockId: nextBlock.id, choice: null }], ctx.signal),
-          onDone: onChanged,
-        });
-      },
-    });
-    cannotBtn.el.setAttribute('data-choice', 'cannot');
-  }
-
-  const results = createDiv({ className: 'dsh-grind-gauge-results' }, doc);
-  root.appendChild(results);
-  results.appendChild(createDiv({ className: 'dsh-grind-section-title', text: copy.gaugeResultTitle }, doc));
-
-  for (const item of gauge.placed) {
-    const row = createDiv({ className: 'dsh-grind-gauge-result-row', attrs: { 'data-block-id': item.blockId, 'data-heap': item.heap } }, doc);
-    results.appendChild(row);
-    row.appendChild(createDiv({ className: 'dsh-grind-gauge-heap-label', text: `${copy.heaps[item.heap]} · ${item.name}` }, doc));
-    const moveRow = createDiv({ className: 'dsh-grind-gauge-move-row' }, doc);
-    row.appendChild(moveRow);
-    moveRow.appendChild(createDiv({ className: 'dsh-grind-muted', text: copy.moveTo }, doc));
-    for (const target of ['kept', 'rusty', 'lost', 'out'] as const) {
-      if (target === item.heap) continue;
-      const btn = ctx.controls.button(moveRow, ctx.component, {
-        text: copy.heaps[target],
-        onClick: () => {
-          runUiAction({
-            button: btn,
-            statusEl: status,
-            errorEl: alert,
-            signal: ctx.signal,
-            action: () => gaugeCtl.moveGaugeBlock(model.courseId, item.blockId, target, ctx.signal),
-            onDone: onChanged,
-          });
-        },
-      });
-      btn.el.setAttribute('data-action', 'move-gauge');
-      btn.el.setAttribute('data-to', target);
-    }
-    const blockInfo = gauge.blocks.find((b) => b.id === item.blockId);
-    if (blockInfo && (item.later || blockInfo.put || gauge.placed.some((p) => p.later))) {
-      const inBtn = ctx.controls.button(moveRow, ctx.component, {
-        text: copy.putIn,
-        onClick: () => {
-          runUiAction({
-            button: inBtn,
-            statusEl: status,
-            errorEl: alert,
-            signal: ctx.signal,
-            action: () => gaugeCtl.moveGaugeBlock(model.courseId, item.blockId, 'in', ctx.signal),
-            onDone: onChanged,
-          });
-        },
-      });
-      inBtn.el.setAttribute('data-action', 'gauge-in');
-      const laterBtn = ctx.controls.button(moveRow, ctx.component, {
-        text: copy.putLater,
-        onClick: () => {
-          runUiAction({
-            button: laterBtn,
-            statusEl: status,
-            errorEl: alert,
-            signal: ctx.signal,
-            action: () => gaugeCtl.moveGaugeBlock(model.courseId, item.blockId, 'later', ctx.signal),
-            onDone: onChanged,
-          });
-        },
-      });
-      laterBtn.el.setAttribute('data-action', 'gauge-later');
-    }
-
-    if (gauge.answersShown && gauge.revealed) {
-      const rev = gauge.revealed.find((r) => r.id === item.blockId);
-      if (rev) {
-        row.appendChild(createDiv({ className: 'dsh-grind-gauge-answer', text: `${copy.rightAnswer}: ${rev.rightText}`, attrs: { 'data-revealed-right': String(rev.right) } }, doc));
-        row.appendChild(createDiv({ className: 'dsh-grind-gauge-why', text: rev.why }, doc));
+      toggle.el.appendChild(createEl('b', { className: 'dsh-grind-gauge-heap-label' }, doc)).append(createLine(doc, item.name));
+      toggle.el.append(createEl('small', { text: item.later ? copy.putLater : copy.minutes(item.minutes) }, doc), design.createIcon(doc, 'forward', 16));
+      const body = row.appendChild(createDiv({ className: 'dt2-strip-body' }, doc));
+      body.hidden = !gauge.answersShown;
+      row.toggleAttribute('data-open', !body.hidden);
+      toggle.el.setAttribute('aria-expanded', String(!body.hidden));
+      const block = gauge.blocks.find((entry) => entry.id === item.blockId);
+      if (block) body.append(richLine(doc, 'dt2-muted', block.question, true));
+      if (gauge.answersShown) {
+        const answer = gauge.revealed?.find((entry) => entry.id === item.blockId);
+        if (answer) {
+          const right = richLine(doc, 'dsh-grind-gauge-answer', copy.rightAnswer + ': ' + answer.rightText, true);
+          right.dataset.revealedRight = String(answer.right);
+          body.append(right, richLine(doc, 'dsh-grind-gauge-why', answer.why, true));
+        }
+      } else {
+        const moveRow = body.appendChild(createDiv({ className: 'dsh-grind-gauge-move-row dt2-strip-move' }, doc));
+        moveRow.append(createSpan({ text: copy.moveTo }, doc));
+        const move = (to: string) => ctl.moveGaugeBlock(courseId, item.blockId, to, signal);
+        for (const target of groups) {
+          if (target === heap || (target === 'out' && block?.topic)) continue;
+          const btn = actionButton(moveRow, 'move-gauge', copy.heaps[target], () => move(target), 'dt2-chip');
+          btn.el.dataset.to = target;
+        }
+        if (block?.put || hasLater) {
+          actionButton(moveRow, 'gauge-in', copy.putIn, () => move('in'), 'dt2-chip');
+          actionButton(moveRow, 'gauge-later', copy.putLater, () => move('later'), 'dt2-chip');
+        }
       }
     }
   }
 
   if (!gauge.answersShown) {
-    const moreInput = ctx.controls.text(root, ctx.component, { placeholder: copy.morePlaceholder, ariaLabel: copy.settleGauge });
-    moreInput.el.setAttribute('data-gauge-more', '1');
-    const settleBtn = ctx.controls.button(root, ctx.component, {
-      text: copy.settleGauge,
-      cta: true,
-      disabled: !gauge.canSettle,
-      onClick: () => {
-        runUiAction({
-          button: settleBtn,
-          statusEl: status,
-          errorEl: alert,
-          signal: ctx.signal,
-          action: () => ctx.service.settleGauge(model.courseId, moreInput.getValue().trim() || undefined, ctx.signal),
-          onDone: onChanged,
-        });
-      },
-    });
-    settleBtn.el.setAttribute('data-action', 'settle-gauge');
-    const skipBtn = ctx.controls.button(root, ctx.component, {
-      text: copy.skipGauge,
-      onClick: () => {
-        runUiAction({
-          button: skipBtn,
-          statusEl: status,
-          errorEl: alert,
-          signal: ctx.signal,
-          action: () => gaugeCtl.skipGauge(model.courseId, ctx.signal),
-          onDone: onChanged,
-        });
-      },
-    });
-    skipBtn.el.setAttribute('data-action', 'skip-gauge');
-  } else if (gauge.firstSteps && gauge.firstSteps.length > 0) {
-    const page = createDiv({ className: 'dsh-grind-first-steps', attrs: { 'data-section': 'first-steps' } }, doc);
-    root.appendChild(page);
-    page.appendChild(createDiv({ className: 'dsh-grind-section-title', text: copy.firstStepsTitle }, doc));
+    const foot = results.appendChild(createEl('footer', { className: 'dt2-gauge-foot' }, doc));
+    const more = controls.text(foot, component, { placeholder: copy.morePlaceholder, ariaLabel: copy.morePlaceholder });
+    more.el.classList.add('dt2-input');
+    more.el.dataset.gaugeMore = '1';
+    skip(foot);
+    const settle = actionButton(foot, 'settle-gauge', copy.settleGauge,
+      () => ctx.service.settleGauge(courseId, more.getValue().trim() || undefined, signal), 'dt2-btn dt2-btn-accent');
+    settle.setDisabled(!gauge.canSettle);
+    foot.append(statusEl, errorEl);
+  } else if (gauge.firstSteps?.length) {
+    const page = results.appendChild(createDiv({ className: 'dsh-grind-first-steps dt2-exam-page', attrs: { 'data-section': 'first-steps' } }, doc));
+    page.append(createEl('h2', { text: copy.firstStepsTitle }, doc));
+    const steps = page.appendChild(createEl('ol', {}, doc));
     for (const step of gauge.firstSteps) {
-      const item = createDiv({ className: 'dsh-grind-first-step' }, doc);
-      item.appendChild(createDiv({ text: `${step.name}${step.later ? ' (later)' : ''}`, className: 'dsh-grind-strong' }, doc));
-      item.appendChild(createDiv({ text: step.step, className: 'dsh-grind-first-step-step' }, doc));
-      item.appendChild(createDiv({ text: step.why, className: 'dsh-grind-muted' }, doc));
-      page.appendChild(item);
+      const item = steps.appendChild(createEl('li', { className: 'dsh-grind-first-step' }, doc));
+      const name = item.appendChild(createEl('b', {}, doc));
+      name.append(createLine(doc, step.name));
+      if (step.later) name.append(createEl('small', { text: copy.putLater }, doc));
+      item.append(richLine(doc, 'dsh-grind-first-step-step', step.step, true), richLine(doc, 'dt2-muted', step.why, true));
     }
   }
-
   return root;
 }

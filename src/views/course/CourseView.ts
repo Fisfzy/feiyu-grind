@@ -3,16 +3,19 @@ import { Component } from 'obsidian';
 import { toGrindError } from '@/contracts/errors';
 import type { CoursePageModel, CourseService } from '@/core/course/CourseService';
 import { waysCopy } from '@/core/course/intake';
-import { createDiv } from '@/views/shared/dom';
-import type { RouteMountResult,RouteRenderer } from '@/views/shell/types';
+import type { DesignIconName } from '@/views/design';
+import { createLine } from '@/views/design/words';
+import { createDiv, createEl, createSpan } from '@/views/shared/dom';
+import type { RouteMountResult, RouteRenderer } from '@/views/shell/types';
 
 import type { CourseViewContext } from './context';
 import { copyFor, makeAlert, makeStatus, runUiAction } from './context';
+import { design, renderPageBar } from './design';
 import { renderDiagnosticSection } from './DiagnosticPanel';
 import { renderGaugeSection } from './GaugeView';
 import { createIntakeDraftState, renderIntakeSection } from './IntakeView';
-import { createQuizSectionState,renderQuizSection } from './QuizView';
-import { createRouteSectionState,renderRouteSection } from './RouteView';
+import { createQuizSectionState, renderQuizSection } from './QuizView';
+import { createRouteSectionState, renderRouteSection } from './RouteView';
 import { renderWorkSection, renderWorkSwitch } from './WorkView';
 
 export interface CoursePageRendererOptions {
@@ -21,14 +24,14 @@ export interface CoursePageRendererOptions {
 
 type CoursePageContextService = CourseService;
 
+type CourseTab = 'route' | 'lesson' | 'notes' | 'exam';
+
 interface PageViewState {
   selectedLessonId: string | undefined;
-  quizLessonId: string | undefined;
   examPicked: Set<string> | undefined;
-  showNotes: boolean;
+  tab: CourseTab | undefined;
+  previousTab: CourseTab;
   notesMarkdown: string | undefined;
-  wayDraft: string;
-  learnDraft: string;
 }
 
 export function createCoursePageRouteRenderer(options: CoursePageRendererOptions): RouteRenderer {
@@ -54,36 +57,102 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
     let renderScope: Component | null = null;
     const copy = copyFor(viewCtx, ctx.i18n.getLocale());
     const doc = ctx.containerEl.ownerDocument;
-    const root = createDiv({ className: 'dsh-grind-course-page', attrs: { 'data-course-id': courseId } }, doc);
-    ctx.containerEl.appendChild(root);
-
-    const headerEl = createDiv({ className: 'dsh-grind-course-header' }, doc);
-    root.appendChild(headerEl);
-    const adminHost = createDiv({ className: 'dsh-grind-admin-host' }, doc);
-    root.appendChild(adminHost);
-    const bodyEl = createDiv({ className: 'dsh-grind-course-body' }, doc);
-    root.appendChild(bodyEl);
-    const footerStatus = makeStatus(root, doc);
-    const footerAlert = makeAlert(root, doc);
-
+    const root = ctx.containerEl.appendChild(createDiv({
+      className: 'dsh-grind-course-page dt2-home', attrs: { 'data-course-id': courseId, 'data-dt2-root': 'course' },
+    }, doc));
+    ctx.component.register(design.applyBackdrop(root));
+    const canvas = root.appendChild(createDiv({ className: 'dt2-course dsh-grind-course-body' }, doc));
+    const bodyEl = canvas.appendChild(createDiv({ className: 'dsh-grind-course-content' }, doc));
+    const footerStatus = makeStatus(canvas, doc);
+    const footerAlert = makeAlert(canvas, doc);
+    const adminHost = createEl('details', { className: 'dsh-grind-admin-host' }, doc);
+    ctx.component.registerDomEvent(doc, 'pointerdown', (event) => {
+      if (adminHost.open && !adminHost.contains(event.target as Node)) adminHost.open = false;
+    });
+    ctx.component.registerDomEvent(adminHost, 'keydown', (event) => {
+      if (event.key !== 'Escape' || !adminHost.open) return;
+      event.stopPropagation();
+      adminHost.open = false;
+      adminHost.querySelector('summary')?.focus();
+    });
+    let bar: HTMLElement | undefined;
+    let notesRequest = 0;
     const intakeState = createIntakeDraftState();
-    const routeState = createRouteSectionState(ctx.route.kind === 'course' ? ctx.route.lessonId : undefined);
+    const routeState = createRouteSectionState(ctx.route.lessonId);
     const workDrafts = new Map<string, string>();
     const quizState = createQuizSectionState();
     const state: PageViewState = {
-      selectedLessonId: ctx.route.kind === 'course' ? ctx.route.lessonId : undefined,
-      quizLessonId: undefined,
+      selectedLessonId: ctx.route.lessonId,
       examPicked: undefined,
-      showNotes: false,
+      tab: undefined,
+      previousTab: 'route',
       notesMarkdown: undefined,
-      wayDraft: '',
-      learnDraft: '',
     };
 
     let currentModel: CoursePageModel | null = null;
     let disposed = false;
     let dirty = false;
     let running = false;
+
+    const switchTab = (tab: CourseTab): void => {
+      const model = currentModel;
+      if (!model) return;
+      const previous = state.tab ?? 'route';
+      const next = tab === 'notes' && previous === 'notes' ? state.previousTab : tab;
+      if (next === previous) return;
+      const ticket = ++notesRequest;
+      if (next === 'notes') {
+        state.previousTab = previous;
+        state.notesMarkdown = undefined;
+      }
+      state.tab = next;
+      canvas.scrollTop = 0;
+      render(model);
+      if (next !== 'notes') return;
+      void service.getCheatSheetMarkdown(courseId, ctx.signal).then((markdown) => {
+        if (disposed || ctx.signal.aborted || ticket !== notesRequest || !currentModel) return;
+        state.notesMarkdown = markdown;
+        render(currentModel);
+      }).catch((error: unknown) => {
+        if (disposed || ctx.signal.aborted || ticket !== notesRequest) return;
+        footerAlert.textContent = toGrindError(error).message;
+        switchTab(state.previousTab);
+      });
+    };
+
+    const renderHeader = (model: CoursePageModel, active: boolean): HTMLElement => {
+      bar?.remove();
+      const right = createDiv({ className: 'dsh-grind-course-header dt2-row' }, doc);
+      const badges = right.appendChild(createDiv({ className: 'dsh-grind-course-badges' }, doc));
+      badges.append(
+        createSpan({ className: 'dsh-grind-phase-badge', text: copy.phases[model.phase], attrs: { 'data-phase': model.phase } }, doc),
+        createSpan({ className: 'dsh-grind-kind-badge', text: copy.kinds[model.kind], attrs: { 'data-kind': model.kind } }, doc),
+      );
+      const summary = createEl('summary', {
+        className: 'dt2-btn dt2-btn-icon dt2-btn-quiet', title: copy.adminTitle, attrs: { 'aria-label': copy.adminTitle },
+      }, doc);
+      summary.append(design.createIcon(doc, 'more'));
+      adminHost.replaceChildren(summary);
+      adminHost.open = !!model.study.deletedAt;
+      right.append(adminHost);
+      const admin = adminHost.appendChild(createDiv({ className: 'dsh-grind-course-admin' }, doc));
+      renderAdminBar(model, admin);
+      const tabs: CourseTab[] = active ? ['route', 'lesson', 'notes'] : [];
+      if (active && (model.exam || model.gauge?.settledAt)) tabs.push('exam');
+      const icons: Record<CourseTab, DesignIconName> = { route: 'route', lesson: 'quiz', notes: 'note', exam: 'book' };
+      bar = renderPageBar(root, {
+        owner: viewCtx.component, locale: model.locale, title: model.title, cover: model.topic,
+        levels: [{ at: 'home', label: copy.home, go: () => ctx.navigate({ kind: 'home' }) }],
+        options: tabs.map((key) => ({
+          key, label: copy.tabs[key], icon: icons[key], on: key === state.tab, go: () => switchTab(key),
+        })),
+        rightContent: right,
+      });
+      bar.querySelector('.dt2-bar-title')?.classList.add('dsh-grind-course-title');
+      bar.querySelector('[data-dt2-mode="notes"]')?.setAttribute('data-action', 'toggle-notes');
+      canvas.before(bar);
+      return admin;
+    };
 
     const render = (model: CoursePageModel): void => {
       currentModel = model;
@@ -92,37 +161,45 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
       if (renderScope) ctx.component.removeChild(renderScope);
       renderScope = ctx.component.addChild(new Component());
       viewCtx = { ...baseViewCtx, component: renderScope };
-      headerEl.replaceChildren();
-      adminHost.replaceChildren();
       bodyEl.replaceChildren();
-
-      const title = createDiv({ className: 'dsh-grind-course-title', text: model.title }, doc);
-      headerEl.appendChild(title);
-      const badges = createDiv({ className: 'dsh-grind-course-badges' }, doc);
-      headerEl.appendChild(badges);
-      badges.appendChild(createDiv({ className: 'dsh-grind-phase-badge', text: model.phase, attrs: { 'data-phase': model.phase } }, doc));
-      badges.appendChild(createDiv({ className: 'dsh-grind-kind-badge', text: model.kind, attrs: { 'data-kind': model.kind } }, doc));
-
-      renderAdminBar(model);
+      const active = !model.study.deletedAt && ['draft', 'learning', 'finished'].includes(model.phase);
+      const lessonId = pickQuizLesson(model);
+      const lesson = model.lessons.find((entry) => entry.id === lessonId);
+      if (active && !state.tab) {
+        const resume = state.selectedLessonId || (lesson?.quiz && !lesson.quiz.done) ||
+          (lesson?.check && !lesson.check.done) || (lesson?.quiz?.done && lesson.work);
+        state.tab = model.confirmed && resume ? 'lesson' : 'route';
+      }
+      if (state.tab === 'exam' && !model.exam && !model.gauge?.settledAt) state.tab = 'route';
+      const admin = renderHeader(model, active);
       if (model.study.deletedAt) {
         bodyEl.appendChild(createDiv({ className: 'dsh-grind-trash-banner', text: copy.erasedHint, attrs: { 'data-section': 'trashed' } }, doc));
         return;
       }
 
-      renderWaysBar(model);
-
-      const diagHost = bodyEl.appendChild(createDiv({ className: 'dsh-grind-diagnostic-host' }, doc));
-      renderDiagnosticSection({ parent: diagHost, model, ctx: viewCtx, onChanged: requestRefresh });
-
+      const preferences = renderWaysBar(model);
+      if (active) renderWorkSwitch({ parent: preferences, model, ctx: viewCtx, onChanged: requestRefresh });
+      if (!active || state.tab !== 'route') admin.append(preferences);
+      if (!model.diagnostic) {
+        renderDiagnosticSection({ parent: admin, model, ctx: viewCtx, onChanged: requestRefresh });
+      } else if (!active || state.tab === 'route') {
+        const panel = bodyEl.appendChild(createEl('details', { className: 'dsh-grind-diagnostic-host' }, doc));
+        panel.open = model.diagnostic.phase === 'diagnosing' || !!model.diagnostic.pendingProbe;
+        panel.append(createEl('summary', { text: copy.conceptMapTitle }, doc));
+        renderDiagnosticSection({ parent: panel, model, ctx: viewCtx, onChanged: requestRefresh });
+      }
 
       if (model.phase === 'asking' && (model.intakeBatch || !model.basics || model.asking)) {
         const intakeHost = bodyEl.appendChild(createDiv({ className: 'dsh-grind-intake-host' }, doc));
         renderIntakeSection({ parent: intakeHost, model, ctx: viewCtx, state: intakeState, onChanged: requestRefresh });
         if (model.roundsTold.length > 0) {
-          const toldHost = bodyEl.appendChild(createDiv({ className: 'dsh-grind-told-host' }, doc));
-          toldHost.appendChild(createDiv({ className: 'dsh-grind-section-title', text: copy.toldTitle }, doc));
-          for (const t of model.roundsTold) {
-            toldHost.appendChild(createDiv({ className: 'dsh-grind-told-item', text: `${t.question}: ${t.answer ?? copy.leftToTutor}` }, doc));
+          const toldHost = bodyEl.appendChild(createEl('details', { className: 'dsh-grind-told-host' }, doc));
+          toldHost.append(createEl('summary', { text: copy.toldTitle }, doc));
+          const told = toldHost.appendChild(createEl('dl', { className: 'dt2-told' }, doc));
+          for (const entry of model.roundsTold) {
+            const pair = told.appendChild(createDiv({ className: 'dsh-grind-told-item' }, doc));
+            pair.appendChild(createEl('dt', {}, doc)).append(createLine(doc, entry.question));
+            pair.appendChild(createEl('dd', {}, doc)).append(createLine(doc, entry.answer ?? copy.leftToTutor));
           }
         }
         return;
@@ -134,7 +211,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
         return;
       }
 
-      if (model.phase === 'picking' || (model.exam && !model.confirmed && model.phase !== 'draft')) {
+      if (model.exam && (model.phase === 'picking' || (!active && !model.confirmed))) {
         renderExamSection(model);
       }
 
@@ -143,6 +220,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
         tbHost.appendChild(createDiv({ className: 'dsh-grind-section-title', text: copy.textbooksTitle }, doc));
         tbHost.appendChild(createDiv({ className: 'dsh-grind-muted', text: copy.useBooksHint }, doc));
         const skipBtn = ctx.controls.button(tbHost, viewCtx.component, {
+          className: 'dt2-btn',
           text: copy.skipBooks,
           onClick: () => {
             runUiAction({
@@ -162,6 +240,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
         const planningHost = bodyEl.appendChild(createDiv({ className: 'dsh-grind-planning-box', attrs: { 'data-section': 'planning' } }, doc));
         planningHost.appendChild(createDiv({ className: 'dsh-grind-muted', text: model.locale === 'zh' ? '摸底已完成，导师正在按你的情况排课…' : 'Intake finished. Your tutor is planning the route…' }, doc));
         const nudgeBtn = ctx.controls.button(planningHost, viewCtx.component, {
+          className: 'dt2-btn',
           text: model.locale === 'zh' ? '请导师排课 / 再叫一次' : 'Ask tutor to plan',
           onClick: () => {
             runUiAction({
@@ -177,60 +256,44 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
         nudgeBtn.el.setAttribute('data-action', 'nudge-plan');
       }
 
-      if (model.phase === 'draft' || model.phase === 'learning' || model.phase === 'finished') {
-        renderWorkSwitch({ parent: bodyEl, model, ctx: viewCtx, onChanged: requestRefresh });
-        const routeHost = bodyEl.appendChild(createDiv({ className: 'dsh-grind-route-host' }, doc));
+      if (active && state.tab === 'route') {
         renderRouteSection({
-          parent: routeHost,
-          model,
-          ctx: viewCtx,
-          state: routeState,
+          parent: bodyEl, model, ctx: viewCtx, state: routeState, preferences,
           onChanged: requestRefresh,
-          onSelectLesson: (lessonId) => {
-            state.quizLessonId = lessonId;
-            state.selectedLessonId = lessonId;
+          onSelectLesson: (id) => {
+            state.selectedLessonId = id;
+            state.tab = 'lesson';
+            canvas.scrollTop = 0;
           },
         });
-
-        const quizTarget = pickQuizLesson(model);
-        if (quizTarget) {
-          const quizHost = bodyEl.appendChild(createDiv({ className: 'dsh-grind-quiz-host' }, doc));
-          renderQuizSection({
-            parent: quizHost,
-            model,
-            lessonId: quizTarget,
-            ctx: viewCtx,
-            state: quizState,
-            onChanged: requestRefresh,
-            onLessonChange: (nextId) => {
-              state.selectedLessonId = nextId;
-              state.quizLessonId = nextId;
-            },
-          });
-          const lesson = model.lessons.find(one => one.id === quizTarget);
-          if (lesson?.work && (lesson.quiz?.done || lesson.work.turns.length || lesson.work.skippedAt)) {
-            renderWorkSection({ parent: bodyEl, ctx: viewCtx, model, work: lesson.work, drafts: workDrafts, onChanged: requestRefresh });
-          }
+      } else if (active && state.tab === 'lesson' && lesson) {
+        state.selectedLessonId = lesson.id;
+        const lessonHead = bodyEl.appendChild(createDiv({ className: 'dsh-grind-course-lesson dt2-row' }, doc));
+        lessonHead.append(design.createIcon(doc, 'quiz'), createLine(doc, lesson.title));
+        const quizHost = bodyEl.appendChild(createDiv({ className: 'dsh-grind-quiz-host' }, doc));
+        renderQuizSection({
+          parent: quizHost, model, lessonId: lesson.id, ctx: viewCtx, state: quizState,
+          onChanged: requestRefresh, onLessonChange: (id) => { state.selectedLessonId = id; },
+        });
+        if (lesson.work && (lesson.quiz?.done || lesson.work.turns.length || lesson.work.skippedAt)) {
+          renderWorkSection({ parent: bodyEl, ctx: viewCtx, model, work: lesson.work, drafts: workDrafts, onChanged: requestRefresh });
         }
-
+      } else if (active && state.tab === 'notes') {
         renderNotesBox(model);
+      } else if (active && state.tab === 'exam' && model.exam) {
+        renderExamSection(model);
       }
-
-      if (model.gauge?.settledAt) {
-        const firstHost = bodyEl.appendChild(createDiv({ className: 'dsh-grind-settled-gauge-host' }, doc));
-        renderGaugeSection({ parent: firstHost, model, ctx: viewCtx, onChanged: requestRefresh });
+      if (model.gauge?.settledAt && (!active || state.tab === 'exam')) {
+        renderGaugeSection({ parent: bodyEl, model, ctx: viewCtx, onChanged: requestRefresh });
       }
-
     };
 
-    const renderAdminBar = (model: CoursePageModel): void => {
-      const admin = createDiv({ className: 'dsh-grind-course-admin' }, doc);
-      adminHost.appendChild(admin);
+    const renderAdminBar = (model: CoursePageModel, admin: HTMLElement): void => {
       const trash = controllerDomainCourse(viewCtx, service);
       if (model.study.deletedAt) {
         const restoreBtn = ctx.controls.button(admin, viewCtx.component, {
           text: copy.restore,
-          cta: true,
+          className: 'dt2-btn dt2-btn-accent',
           onClick: () => {
             runUiAction({
               button: restoreBtn,
@@ -244,6 +307,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
         });
         restoreBtn.el.setAttribute('data-action', 'restore-course');
         const eraseBtn = ctx.controls.button(admin, viewCtx.component, {
+          className: 'dt2-btn',
           text: copy.eraseForever,
           destructive: true,
           onClick: () => {
@@ -261,11 +325,13 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
         return;
       }
 
-      const renameRow = createDiv({ className: 'dsh-grind-admin-row' }, admin.ownerDocument);
+      const renameRow = createDiv({ className: 'dsh-grind-admin-row dt2-row' }, admin.ownerDocument);
       admin.appendChild(renameRow);
       const renameInput = ctx.controls.text(renameRow, viewCtx.component, { placeholder: copy.renamePlaceholder, ariaLabel: copy.rename });
+      renameInput.el.classList.add('dt2-input');
       renameInput.el.setAttribute('data-rename-input', '1');
       const renameBtn = ctx.controls.button(renameRow, viewCtx.component, {
+        className: 'dt2-btn',
         text: copy.rename,
         onClick: () => {
           const title = renameInput.getValue().trim();
@@ -283,6 +349,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
       renameBtn.el.setAttribute('data-action', 'rename-course');
 
       const pinBtn = ctx.controls.button(renameRow, viewCtx.component, {
+        className: 'dt2-btn',
         text: model.study.pinned ? copy.unpin : copy.pin,
         onClick: () => {
           runUiAction({
@@ -298,6 +365,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
       pinBtn.el.setAttribute('data-action', 'pin-course');
 
       const archiveBtn = ctx.controls.button(renameRow, viewCtx.component, {
+        className: 'dt2-btn',
         text: model.study.away ? copy.unarchive : copy.archive,
         onClick: () => {
           runUiAction({
@@ -313,6 +381,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
       archiveBtn.el.setAttribute('data-action', 'archive-course');
 
       const trashBtn = ctx.controls.button(renameRow, viewCtx.component, {
+        className: 'dt2-btn',
         text: copy.trash,
         destructive: true,
         onClick: () => {
@@ -329,6 +398,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
       trashBtn.el.setAttribute('data-action', 'trash-course');
 
       const cancelBtn = ctx.controls.button(renameRow, viewCtx.component, {
+        className: 'dt2-btn',
         text: copy.cancelRun,
         onClick: () => {
           runUiAction({
@@ -343,10 +413,12 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
       cancelBtn.el.setAttribute('data-action', 'cancel-course-run');
     };
 
-    const renderWaysBar = (model: CoursePageModel): void => {
+    const renderWaysBar = (model: CoursePageModel): HTMLElement => {
       const ways = waysCopy(model.locale);
-      const host = createDiv({ className: 'dsh-grind-ways-bar' }, doc);
-      adminHost.appendChild(host);
+      const preferences = createEl('details', { className: 'dt2-route-ways' }, doc);
+      const summary = preferences.appendChild(createEl('summary', { title: copy.waysTitle }, doc));
+      summary.append(design.createIcon(doc, 'tune', 16), copy.wayLabel + ' · ' + copy.learnLabel);
+      const host = preferences.appendChild(createDiv({ className: 'dsh-grind-ways-bar dt2-ways' }, doc));
       const waySelect = ctx.controls.select(host, viewCtx.component, {
         options: [
           { value: '', label: `${ways.way.label}: ${ways.leave}` },
@@ -383,34 +455,38 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
         },
       });
       learnSelect.el.setAttribute('data-learn-select', '1');
+      waySelect.el.classList.add('dt2-input');
+      learnSelect.el.classList.add('dt2-input');
+      return preferences;
     };
 
     const renderExamSection = (model: CoursePageModel): void => {
       const exam = model.exam!;
-      const host = createDiv({ className: 'dsh-grind-exam-box' }, doc);
+      const host = createDiv({ className: 'dsh-grind-exam-box dt2-piles' }, doc);
       bodyEl.appendChild(host);
       host.appendChild(createDiv({ className: 'dsh-grind-section-title', text: copy.examTitle }, doc));
       if (!state.examPicked) {
         state.examPicked = new Set(exam.pickedTopics ?? exam.topics.map((t) => t.id));
       }
+      const desk = host.appendChild(createDiv({ className: 'dt2-desk' }, doc));
       for (const topic of exam.topics) {
         const checked = state.examPicked.has(topic.id);
-        const btn = ctx.controls.button(host, viewCtx.component, {
-          text: `${checked ? '☑' : '☐'} ${topic.name} (${topic.count})`,
-          className: 'dsh-grind-exam-topic',
+        const btn = ctx.controls.button(desk, viewCtx.component, {
+          text: '',
+          className: 'dsh-grind-exam-topic dt2-choice',
           onClick: () => {
             if (state.examPicked!.has(topic.id)) state.examPicked!.delete(topic.id);
             else state.examPicked!.add(topic.id);
-            btn.el.textContent = `${state.examPicked!.has(topic.id) ? '☑' : '☐'} ${topic.name} (${topic.count})`;
             btn.el.setAttribute('aria-pressed', String(state.examPicked!.has(topic.id)));
           },
         });
+        btn.el.append(createSpan({ className: 'dt2-choice-key', text: String(topic.count) }, doc), createLine(doc, topic.name));
         btn.el.setAttribute('data-exam-topic', topic.id);
         btn.el.setAttribute('aria-pressed', String(checked));
       }
       const pickBtn = ctx.controls.button(host, viewCtx.component, {
         text: copy.pickExam,
-        cta: true,
+        className: 'dt2-btn dt2-btn-accent',
         onClick: () => {
           runUiAction({
             button: pickBtn,
@@ -429,26 +505,14 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
     };
 
     const renderNotesBox = (model: CoursePageModel): void => {
-      const host = createDiv({ className: 'dsh-grind-notes-box' }, doc);
-      bodyEl.appendChild(host);
-      const showBtn = ctx.controls.button(host, viewCtx.component, {
-        text: copy.showNotes,
-        onClick: () => {
-          state.showNotes = !state.showNotes;
-          runUiAction({
-            button: showBtn,
-            statusEl: footerStatus,
-            errorEl: footerAlert,
-            signal: ctx.signal,
-            action: async () => {
-              state.notesMarkdown = await service.getCheatSheetMarkdown(model.courseId, ctx.signal);
-            },
-            onDone: requestRefresh,
-          });
-        },
-      });
-      showBtn.el.setAttribute('data-action', 'toggle-notes');
+      const host = bodyEl.appendChild(createDiv({ className: 'dsh-grind-notes-box dt2-notes' }, doc));
+      const heading = host.appendChild(createEl('header', { className: 'dt2-notes-head' }, doc));
+      heading.append(design.createCover(doc, model.title));
+      const info = heading.appendChild(createDiv({}, doc));
+      info.appendChild(createEl('h1', {}, doc)).append(createLine(doc, model.title));
+      info.append(createSpan({ className: 'dt2-muted', text: copy.notesTitle }, doc));
       const exportBtn = ctx.controls.button(host, viewCtx.component, {
+        className: 'dt2-btn',
         text: copy.exportNotes,
         onClick: () => {
           runUiAction({
@@ -467,19 +531,22 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
         },
       });
       exportBtn.el.setAttribute('data-action', 'export-notes');
-      if (state.showNotes && state.notesMarkdown) {
-        const notesEl = host.appendChild(createDiv({ className: 'dsh-grind-notes-content' }, doc));
-        void ctx.markdown(state.notesMarkdown, notesEl, '').catch(() => {
-          notesEl.textContent = state.notesMarkdown ?? '';
+      if (state.notesMarkdown === undefined) {
+        host.append(createDiv({ className: 'dt2-muted', text: copy.loading }, doc));
+      } else {
+        const markdown = state.notesMarkdown;
+        const notesEl = host.appendChild(createDiv({ className: 'dsh-grind-notes-content dt2-notes-sheet' }, doc));
+        void ctx.markdown(markdown, notesEl, '').catch(() => {
+          notesEl.replaceChildren(createLine(doc, markdown));
         });
       }
     };
 
     const pickQuizLesson = (model: CoursePageModel): string | undefined => {
-      if (state.quizLessonId) return state.quizLessonId;
+      if (model.lessons.some((lesson) => lesson.id === state.selectedLessonId)) return state.selectedLessonId;
       const unfinished = model.lessons.find((l) => (l.quiz && !l.quiz.done) || (l.check && !l.check.done));
       if (unfinished) return unfinished.id;
-      return state.selectedLessonId ?? model.openLessonId ?? model.nextLessonId ?? model.lessons[0]?.id;
+      return model.openLessonId ?? model.nextLessonId ?? model.lessons[0]?.id;
     };
 
     const requestRefresh = async (): Promise<void> => {

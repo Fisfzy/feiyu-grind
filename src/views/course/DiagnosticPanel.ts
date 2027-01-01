@@ -1,11 +1,15 @@
 import type { CoursePageModel } from '@/core/course/CourseService';
 import type { GoalView } from '@/core/model/derive';
-import { createDiv } from '@/views/shared/dom';
+import { createLine } from '@/views/design/words';
+import { createDiv, createEl } from '@/views/shared/dom';
 
 import type { CourseViewContext } from './context';
 import { copyFor, makeAlert, makeStatus, runUiAction } from './context';
+import { choiceLabel, design, richLine } from './design';
 
 const STATUS_LABELS: Record<string, { zh: string; en: string }> = {
+  solid: { zh: '已掌握', en: 'Solid' },
+  skipped: { zh: '已跳过', en: 'Skipped' },
   unprobed: { zh: '还没测过', en: 'Unprobed' },
   shown: { zh: '讲过', en: 'Shown' },
   claimed: { zh: '自己说会', en: 'Claimed' },
@@ -54,6 +58,7 @@ export function renderDiagnosticSection(options: DiagnosticSectionOptions): HTML
 
   if (!view) {
     const startBtn = ctx.controls.button(root, ctx.component, {
+      className: 'dt2-btn',
       text: copy.startDiagnostic,
       onClick: () => {
         runUiAction({
@@ -73,6 +78,8 @@ export function renderDiagnosticSection(options: DiagnosticSectionOptions): HTML
   const mapSection = createDiv({ className: 'dsh-grind-concept-map', attrs: { 'data-section': 'concept-map' } }, doc);
   root.appendChild(mapSection);
   mapSection.appendChild(createDiv({ className: 'dsh-grind-section-title', text: copy.conceptMapTitle }, doc));
+  const conceptNames = new Map(view.concepts.map((concept) => [concept.id, concept.label]));
+  const name = (id: string): string => conceptNames.get(id) ?? id;
   const layersHost = createDiv({ className: 'dsh-grind-concept-layers' }, doc);
   mapSection.appendChild(layersHost);
   for (const [layerIndex, ids] of conceptLayers(view).entries()) {
@@ -85,10 +92,11 @@ export function renderDiagnosticSection(options: DiagnosticSectionOptions): HTML
         className: `dsh-grind-concept-node status-${c.status}${c.blockedBy?.length ? ' is-blocked' : ''}`,
         attrs: { 'data-concept-id': c.id, 'data-status': c.status },
       }, doc);
-      card.appendChild(createDiv({ className: 'dsh-grind-concept-label', text: c.label }, doc));
+      card.appendChild(richLine(doc, 'dsh-grind-concept-label', c.label));
       card.appendChild(createDiv({ className: 'dsh-grind-concept-status', text: label }, doc));
       if (c.blockedBy?.length) {
-        card.appendChild(createDiv({ className: 'dsh-grind-concept-blocked', text: c.blockedBy.join(', ') }, doc));
+        const needs = model.locale === 'zh' ? '先学' : 'Requires';
+        card.append(richLine(doc, 'dsh-grind-concept-blocked', needs + ' · ' + c.blockedBy.map(name).join(', ')));
       }
       row.appendChild(card);
     }
@@ -96,24 +104,27 @@ export function renderDiagnosticSection(options: DiagnosticSectionOptions): HTML
   const edgesHost = createDiv({ className: 'dsh-grind-concept-edges' }, doc);
   mapSection.appendChild(edgesHost);
   for (const edge of view.edges) {
-    const from = view.concepts.find((c) => c.id === edge.from)?.label ?? edge.from;
-    const to = view.concepts.find((c) => c.id === edge.to)?.label ?? edge.to;
-    edgesHost.appendChild(createDiv({ className: 'dsh-grind-concept-edge', text: `${from} → ${to}`, attrs: { 'data-concept-edge': `${edge.from}->${edge.to}` } }, doc));
+    const line = richLine(doc, 'dsh-grind-concept-edge', name(edge.from) + ' → ' + name(edge.to));
+    line.dataset.conceptEdge = edge.from + '->' + edge.to;
+    edgesHost.append(line);
   }
 
   if (view.pendingProbe) {
     const probe = view.pendingProbe;
-    const probeCard = createDiv({ className: 'dsh-grind-probe-card', attrs: { 'data-probe-id': probe.id, 'data-probe-kind': probe.kind } }, doc);
+    const probeCard = createDiv({ className: 'dsh-grind-probe-card dt2-grill-card', attrs: { 'data-probe-id': probe.id, 'data-probe-kind': probe.kind } }, doc);
     root.appendChild(probeCard);
-    probeCard.appendChild(createDiv({ className: 'dsh-grind-section-title', text: copy.probeTitle }, doc));
-    probeCard.appendChild(createDiv({ className: 'dsh-grind-probe-question', text: probe.question }, doc));
+    const heading = probeCard.appendChild(createDiv({ className: 'dt2-grill-say' }, doc));
+    const face = design.createTutorFace(doc, { size: 34 });
+    if (face) heading.append(face);
+    heading.append(createEl('strong', { text: copy.probeTitle }, doc));
+    probeCard.append(richLine(doc, 'dsh-grind-probe-question dt2-grill-q', probe.question, true));
     if (probe.kind === 'choice' && probe.options) {
-      const optHost = createDiv({ className: 'dsh-grind-probe-options' }, doc);
+      const optHost = createDiv({ className: 'dsh-grind-probe-options dt2-grill-options' }, doc);
       probeCard.appendChild(optHost);
       probe.options.forEach((optionText, optionIndex) => {
         const btn = ctx.controls.button(optHost, ctx.component, {
-          text: optionText,
-          className: 'dsh-grind-probe-option',
+          text: '',
+          className: 'dsh-grind-probe-option dt2-choice',
           onClick: () => {
             runUiAction({
               button: btn,
@@ -125,14 +136,16 @@ export function renderDiagnosticSection(options: DiagnosticSectionOptions): HTML
             });
           },
         });
+        choiceLabel(btn.el, optionIndex, optionText);
         btn.el.setAttribute('data-probe-option', String(optionIndex));
       });
     } else {
       const answerArea = ctx.controls.textarea(probeCard, ctx.component, { placeholder: copy.probeAnswerPlaceholder, ariaLabel: copy.probeAnswerPlaceholder });
+      answerArea.el.classList.add('dt2-input');
       answerArea.el.setAttribute('data-probe-input', '1');
       const submitBtn = ctx.controls.button(probeCard, ctx.component, {
         text: copy.probeSubmit,
-        cta: true,
+        className: 'dt2-btn dt2-btn-accent',
         onClick: () => {
           const text = answerArea.getValue().trim();
           if (!text) return;
@@ -149,11 +162,12 @@ export function renderDiagnosticSection(options: DiagnosticSectionOptions): HTML
       submitBtn.el.setAttribute('data-action', 'submit-probe');
     }
   } else if (view.unjudgedProbe) {
-    root.appendChild(createDiv({ className: 'dsh-grind-muted', text: model.locale === 'zh' ? '已收到你的回答，导师正在判断…' : 'Answer received; waiting for judgment…' }, doc));
+    root.appendChild(createDiv({ className: 'dsh-grind-muted', text: model.locale === 'zh' ? '已收到你的回答，导师正在判断…' : 'Your tutor is reviewing your answer…' }, doc));
   }
 
   if (view.phase === 'diagnosing') {
     const endBtn = ctx.controls.button(root, ctx.component, {
+      className: 'dt2-btn',
       text: copy.endDiagnosis,
       onClick: () => {
         runUiAction({
@@ -175,9 +189,12 @@ export function renderDiagnosticSection(options: DiagnosticSectionOptions): HTML
     hist.appendChild(createDiv({ className: 'dsh-grind-section-title', text: copy.recentProbes }, doc));
     for (const p of judged) {
       const item = createDiv({ className: 'dsh-grind-probe-history-item', attrs: { 'data-probe-id': p.id } }, doc);
-      item.appendChild(createDiv({ text: p.question, className: 'dsh-grind-muted' }, doc));
-      item.appendChild(createDiv({ text: p.answer!.text }, doc));
-      item.appendChild(createDiv({ text: `${p.judgment!.verdict}: ${p.judgment!.reason}`, className: 'dsh-grind-muted' }, doc));
+      const judgment = p.judgment!;
+      item.dataset.verdict = judgment.verdict;
+      const label = STATUS_LABELS[judgment.verdict]?.[model.locale] ?? judgment.verdict;
+      item.append(richLine(doc, 'dsh-grind-strong', p.question),
+        richLine(doc, 'dsh-grind-probe-response', p.answer!.text),
+        richLine(doc, 'dsh-grind-probe-judgment', label + ' · ' + judgment.reason));
       hist.appendChild(item);
     }
     root.appendChild(hist);
@@ -190,13 +207,16 @@ export function renderDiagnosticSection(options: DiagnosticSectionOptions): HTML
     bp.appendChild(createDiv({ className: 'dsh-grind-section-title', text: `${copy.blueprintTitle} (${copy.blueprintRev(latest.rev)})` }, doc));
     for (const mod of latest.modules) {
       const modEl = createDiv({ className: 'dsh-grind-blueprint-module', attrs: { 'data-module-id': mod.id } }, doc);
-      modEl.appendChild(createDiv({ className: 'dsh-grind-strong', text: mod.title }, doc));
+      modEl.appendChild(createEl('h3', {}, doc)).append(createLine(doc, mod.title));
       mod.lessons.forEach((lesson, lessonIndex) => {
         const row = createDiv({ className: 'dsh-grind-blueprint-lesson', attrs: { 'data-lesson-id': lesson.id } }, doc);
-        row.appendChild(createDiv({ text: `${lesson.title} · ${lesson.minutes}m` }, doc));
-        row.appendChild(createDiv({ className: 'dsh-grind-muted', text: lesson.goal }, doc));
+        row.append(createEl('b', { text: String(lessonIndex + 1) }, doc));
+        const info = row.appendChild(createDiv({}, doc));
+        info.append(richLine(doc, 'dsh-grind-strong', lesson.title), richLine(doc, 'dt2-muted', lesson.goal));
+        row.append(createEl('small', { text: copy.minutes(lesson.minutes) }, doc));
         if (lessonIndex > 0) {
           const upBtn = ctx.controls.button(row, ctx.component, {
+            className: 'dt2-btn',
             text: copy.moveUp,
             onClick: () => {
               runUiAction({
@@ -218,13 +238,13 @@ export function renderDiagnosticSection(options: DiagnosticSectionOptions): HTML
     if (warnings.length) {
       const warnBox = createDiv({ className: 'dsh-grind-blueprint-warnings' }, doc);
       warnBox.appendChild(createDiv({ className: 'dsh-grind-strong', text: copy.warnings }, doc));
-      for (const w of warnings) warnBox.appendChild(createDiv({ className: 'dsh-grind-muted', text: w.message }, doc));
+      for (const w of warnings) warnBox.appendChild(richLine(doc, 'dsh-grind-muted', w.message));
       bp.appendChild(warnBox);
     }
     if (view.goal.confirmedBlueprintRev === undefined) {
       const confirmBp = ctx.controls.button(bp, ctx.component, {
         text: copy.confirmBlueprint,
-        cta: true,
+        className: 'dt2-btn dt2-btn-accent',
         onClick: () => {
           runUiAction({
             button: confirmBp,

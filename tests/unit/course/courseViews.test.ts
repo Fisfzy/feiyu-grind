@@ -8,7 +8,7 @@ import { createI18n } from '@/views/shared/i18n';
 import { GrindView } from '@/views/shell/GrindView';
 
 import type { CourseHarness } from './testUtils';
-import { buildIllustratedQuiz, createCourseHarness } from './testUtils';
+import { buildIllustratedQuiz, buildOpenLesson, createCourseHarness } from './testUtils';
 
 let harness: CourseHarness | undefined;
 let mountedViews: GrindView[] = [];
@@ -39,7 +39,7 @@ async function mountShell(h: CourseHarness, route?: Parameters<GrindView['naviga
 }
 
 function buttonByText(root: ParentNode, text: string): HTMLButtonElement | undefined {
-  return [...root.querySelectorAll('button')].find((b) => b.textContent === text);
+  return [...root.querySelectorAll('button')].find((b) => (b.querySelector(':scope > .dt2-rich-text') ?? b).textContent === text);
 }
 
 function clickOption(root: HTMLElement, label: string): void {
@@ -49,7 +49,7 @@ function clickOption(root: HTMLElement, label: string): void {
 }
 
 const QUIZ_QUESTIONS = [
-  { question: '瞬时导数描述什么？', options: ['瞬时变化率XYZ', '平均面积'], answer: '瞬时变化率XYZ', why: '解析XYZ导数是瞬时变化率' },
+  { question: '**瞬时导数** 描述 $x$ 的什么？', options: ['瞬时变化率XYZ', '平均面积 $A$'], answer: '瞬时变化率XYZ', why: '解析XYZ 导数是 **瞬时变化率** $v$' },
   { question: 'x^2 求导结果？', options: ['2x', '2'], answer: '2x', why: '幂法则解析XYZ' },
 ];
 
@@ -88,7 +88,10 @@ describe('Native course views via GrindView shell', () => {
     const action = (name: string) => root.querySelector<HTMLButtonElement>(`[data-action="${name}"]`)!;
     const card = () => root.querySelector<HTMLElement>('.dsh-grind-quiz-card')!;
     await vi.waitFor(() => expect(card()?.querySelector('[data-question-figure="chalk"]')).toBeTruthy(), { timeout: 5000 });
-    expect(card().querySelector('.dt2-still[data-question-figure="chalk"]')).toBeTruthy();
+    expect(card().querySelector('.dt2-still[data-question-figure="chalk"]')).toBeNull();
+    expect(card().querySelector('.dt2-still .dt2-still')).toBeNull();
+    expect(card().querySelectorAll('.dt2-grill-dots > i')).toHaveLength(2);
+    expect(card().querySelector('.dt2-choice-key')?.textContent).toBe('A');
     expect(card().textContent).not.toContain('N ≈');
     expect(root.querySelector('[data-work]')).toBeNull();
     card().querySelector<HTMLButtonElement>('[role="checkbox"]')!.click();
@@ -99,14 +102,15 @@ describe('Native course views via GrindView shell', () => {
     buttonByText(card(), '竖直向下')!.click();
     action('submit-quiz').click();
     await vi.waitFor(() => expect(card().querySelector('[data-verdict="right"]')).toBeTruthy());
-    expect(card().querySelector('.dt2-verdict > div:first-child + [data-action="quiz-next"]')).toBeTruthy();
+    expect(card().querySelector('.dt2-verdict > .dt2-face + div + [data-action="quiz-next"]')).toBeTruthy();
     action('quiz-next').click();
     expect(action('quiz-skip')).toBeNull();
     action('quiz-prev').click();
     expect(card().querySelector('[data-verdict="right"]')).toBeTruthy();
     expect(action('submit-quiz')).toBeNull();
-    action('quiz-next').click();
-    const one = buttonByText(card(), '☐ 支持力')!;
+    expect(card().querySelector('.dt2-quiz-steps [data-action="quiz-forward"]')).toBeTruthy();
+    action('quiz-forward').click();
+    const one = buttonByText(card(), '支持力')!;
     one.click();
     expect(one.getAttribute('aria-checked')).toBe('true');
     action('submit-quiz').click();
@@ -115,6 +119,7 @@ describe('Native course views via GrindView shell', () => {
     expect(card().querySelectorAll('.dt2-quiz-options [role="checkbox"][data-mark="right"]')).toHaveLength(2);
     expect(card().textContent).toContain('N ≈');
     expect(root.querySelector('[data-quiz-summary="1/2"]')).toBeTruthy();
+    expect(root.querySelectorAll('.dt2-cq-result > header .dt2-cq-row i')).toHaveLength(2);
     action('explain-quiz-item').click();
     await vi.waitFor(() => expect(h.promptCalls.at(-1)?.text).toContain('直接在对话里讲解'));
     expect(h.promptCalls.at(-1)?.text).toContain('我选了「支持力」');
@@ -129,7 +134,71 @@ describe('Native course views via GrindView shell', () => {
     expect((await h.callTool(courseId, 'course_work', { lesson: 'l1', verdict: 'right', say: '完成' })).isError).toBe(true);
     expect((await h.callTool(courseId, 'course_work', { lesson: 'l1', verdict: 'stuck', line: 0, say: '先看质量。' })).isError).toBe(false);
     await vi.waitFor(() => expect(root.querySelector('[data-work-review="stuck"]')?.textContent).toContain('卡在第一步'));
-    expect(root.querySelector('.dt2-work-said > div:first-child')?.textContent).toContain('先看质量。');
+    expect(root.querySelector('.dt2-work-said > .dt2-face + div')?.textContent).toContain('先看质量。');
+    expect(root.querySelector('[data-work] [data-answered="false"]')).toBeTruthy();
+    expect(root.querySelector('[data-work-input]')).toBeNull();
+    action('work-edit').click();
+    await vi.waitFor(() => expect(root.querySelector('[data-work-input]')).toBeTruthy());
+  });
+
+  it('switches between route, lesson and notes and loads markdown only when opening notes', async () => {
+    harness = await createCourseHarness();
+    const id = await buildOpenLesson(harness);
+    const notes = vi.spyOn(harness.module.course, 'getCheatSheetMarkdown');
+    const view = await mountShell(harness, { kind: 'course', courseId: id });
+    const root = view.containerEl;
+    const tab = (name: string) => root.querySelector<HTMLButtonElement>(`.dt2-bar [data-dt2-mode="${name}"]`)!;
+    await vi.waitFor(() => expect(root.querySelector('.dt2-course .dt2-route .dt2-unit-0 .dt2-stop')).toBeTruthy());
+    expect(root.querySelector('.dsh-grind-phase-badge')?.textContent).toBe('学习中');
+    expect(root.querySelector('.dsh-grind-kind-badge')?.textContent).toBe('快速入门');
+    expect(root.querySelector<HTMLDetailsElement>('.dt2-bar details')?.open).toBe(false);
+    expect(root.querySelector('.dt2-quiz')).toBeNull();
+    expect(notes).not.toHaveBeenCalled();
+    tab('lesson').click();
+    expect(root.querySelector('.dt2-quiz')).toBeTruthy();
+    expect(root.querySelector('.dt2-route')).toBeNull();
+    tab('notes').click();
+    await vi.waitFor(() => expect(root.querySelector('.dt2-notes-sheet')).toBeTruthy());
+    expect(notes).toHaveBeenCalledTimes(1);
+    await view.refresh();
+    tab('notes').click();
+    expect(root.querySelector('.dt2-notes')).toBeNull();
+    expect(tab('lesson').getAttribute('aria-pressed')).toBe('true');
+    tab('route').click();
+    expect(root.querySelector('.dt2-route')).toBeTruthy();
+    expect(notes).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps answers hidden during corrections and shows only one copy of the written steps', async () => {
+    harness = await createCourseHarness();
+    const h = harness;
+    const courseId = await buildIllustratedQuiz(h);
+    await h.module.course.answerQuiz(courseId, 'l1', 1, [[0], 0]);
+    await h.module.course.submitWork(courseId, 'l1', ['$G = mg$', '2 × 10 = 12']);
+    const view = await mountShell(h, { kind: 'course', courseId });
+    const root = view.containerEl;
+    const action = (name: string) => root.querySelector<HTMLButtonElement>(`[data-action="${name}"]`)!;
+    await vi.waitFor(() => expect(root.querySelector('[data-work="handed"] .dt2-work-said .dt2-face')).toBeTruthy());
+    expect(root.querySelector('.dt2-written .dt2-math')).toBeTruthy();
+    expect(root.querySelector('.dt2-work .dt2-still .dt2-still')).toBeNull();
+    expect((await h.callTool(courseId, 'course_work', {
+      lesson: 'l1', verdict: 'wrong', line: 2, say: '请检查 **乘法** $2 \\times 10$。', cause: '乘法出错',
+    })).isError).toBe(false);
+    await vi.waitFor(() => expect(root.querySelector('[data-work="wrong"] .dt2-work-said .dt2-math')).toBeTruthy());
+    expect(root.querySelector('.dt2-work [data-question-figure]')?.getAttribute('data-answered')).toBe('false');
+    expect(root.querySelector('[data-work-input]')).toBeNull();
+    action('work-edit').click();
+    await vi.waitFor(() => expect(root.querySelector('[data-work-input]')).toBeTruthy());
+    expect(root.querySelector('.dt2-written')).toBeNull();
+    const input = root.querySelector<HTMLTextAreaElement>('[data-work-input]')!;
+    expect(input.value).toContain('2 × 10 = 12');
+    input.value = 'G = 20 N';
+    input.dispatchEvent(new Event('input'));
+    action('work-submit').click();
+    await vi.waitFor(() => expect(root.querySelector('[data-work="handed"]')).toBeTruthy());
+    expect((await h.callTool(courseId, 'course_work', { lesson: 'l1', verdict: 'right', say: '计算正确。' })).isError).toBe(false);
+    await vi.waitFor(() => expect(root.querySelector('.dt2-work [data-question-figure]')?.getAttribute('data-answered')).toBe('true'));
+    expect(action('work-edit')).toBeNull();
   });
 
   it('inserts symbols into homework, preserves the draft and releases the pad on refresh and unload', async () => {
@@ -238,6 +307,7 @@ describe('Native course views via GrindView shell', () => {
     const courseId = (view.navigator.current as { kind: 'course'; courseId: CourseId }).courseId;
     view.containerEl.querySelector<HTMLButtonElement>('[data-action="start-edit-route"]')!.click();
     await view.refresh();
+    expect(view.containerEl.querySelectorAll('[data-lesson-id="l1"] label > input.dt2-input[type="number"]')).toHaveLength(2);
     const titleInput = view.containerEl.querySelector<HTMLInputElement>('[data-lesson-id="l1"] input[data-field="title"]')!;
     expect(titleInput).toBeTruthy();
     titleInput.value = '导数直观入门';
@@ -270,7 +340,13 @@ describe('Native course views via GrindView shell', () => {
 
     // Double-click submit only records the single answer once.
     const option0 = quizRoot.querySelector<HTMLButtonElement>('[data-quiz-option="0"]')!;
-    option0.click();
+    expect(quizRoot.querySelector('.dt2-grill-q b')?.textContent).toBe('瞬时导数');
+    expect(quizRoot.querySelector('.dt2-grill-q .dt2-math')).toBeTruthy();
+    expect(quizRoot.querySelector('.dt2-choice .dt2-math')).toBeTruthy();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'B' }));
+    expect(quizRoot.querySelector('[data-quiz-option="1"]')?.getAttribute('aria-pressed')).toBe('true');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '1' }));
+    expect(option0.getAttribute('aria-pressed')).toBe('true');
     const submit = quizRoot.querySelector<HTMLButtonElement>('[data-action="submit-quiz"]')!;
     submit.click();
     submit.click();
@@ -279,6 +355,8 @@ describe('Native course views via GrindView shell', () => {
     await vi.waitFor(() => expect(view.containerEl.querySelector('.dsh-grind-quiz')?.textContent).toContain('正确答案'));
     expect((await h.module.store.getQuiz(courseId, 'l1', 1))!.value.answers).toHaveLength(1);
     expect(view.containerEl.querySelector('.dsh-grind-quiz')!.textContent).toContain('解析XYZ');
+    expect(view.containerEl.querySelector('.dt2-verdict .dt2-math')).toBeTruthy();
+    expect(view.containerEl.querySelector('.dt2-verdict b')?.textContent).toBe('瞬时变化率');
   });
 
   it('renders gauge blocks without answer leaks, moves heaps and settles memory check', async () => {
@@ -318,6 +396,8 @@ describe('Native course views via GrindView shell', () => {
       const settle = view.containerEl.querySelector<HTMLButtonElement>('[data-action="settle-gauge"]');
       expect(Boolean(m?.gauge?.canSettle && settle && !settle.disabled)).toBe(true);
     }, { timeout: 5000 });
+    expect(view.containerEl.querySelectorAll('.dt2-gauge-heaps > section')).toHaveLength(3);
+    view.containerEl.querySelector<HTMLButtonElement>('.dt2-strip[data-block-id="b2"] .dt2-strip-open')!.click();
     view.containerEl.querySelector<HTMLButtonElement>('.dsh-grind-gauge-result-row[data-block-id="b2"] [data-action="move-gauge"][data-to="rusty"]')!.click();
     await vi.waitFor(async () => expect((await h.module.course.getPageModel(courseId))?.gauge?.placed.find((p) => p.blockId === 'b2')?.heap).toBe('rusty'), { timeout: 5000 });
 

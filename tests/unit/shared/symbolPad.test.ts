@@ -119,22 +119,49 @@ describe('数学符号面板', () => {
     expect(seen()).toBe('12345|');
     press(sign('×'));
     expect(seen()).toBe('12345×|');
+    const times = sign('×');
     input.disabled = true;
     await Promise.resolve();
-    expect(sign('×').disabled).toBe(true);
+    expect(times.disabled).toBe(true);
+    expect(toggle().disabled).toBe(true);
+    expect(pad()).toBeNull();
     input.disabled = false;
     input.readOnly = true;
+    await Promise.resolve();
+    expect(toggle().disabled).toBe(true);
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
     write('alpha');
-    press(sign('×'));
+    press(times);
     expect(tip()).toBeNull();
     expect(key('Tab')).toBe(true);
     expect(input.value).toBe('alpha');
+  });
+
+  it('keeps the homework toggle before its tip and restores only editable pads', async () => {
+    host.className = 'dt2-work-tools';
+    write('alpha');
+    mount();
+    expect(toggle().nextElementSibling).toBe(tip());
+    press(toggle());
+    expect(toggle().nextElementSibling).toBe(tip());
+    expect(tip()!.nextElementSibling).toBe(pad());
+    input.readOnly = true;
+    await Promise.resolve();
+    expect(toggle().disabled).toBe(true);
+    expect(pad()).toBeNull();
+    expect(tip()).toBeNull();
+    input.readOnly = false;
+    await Promise.resolve();
+    expect(toggle().disabled).toBe(false);
+    expect(pad()).not.toBeNull();
+    expect(toggle().nextElementSibling).toBe(tip());
   });
 
   it('关闭时也能用 Tab 或提示按钮替换名字，选区和修饰键不触发替换', () => {
     mount();
     write('角 alpha');
     expect(tip()?.textContent).toBe('αTab');
+    expect(toggle().previousElementSibling).toBe(tip());
     for (const modifier of ['shiftKey', 'ctrlKey', 'altKey', 'metaKey']) expect(key('Tab', { [modifier]: true })).toBe(true);
     expect(key('Tab')).toBe(false);
     expect(seen()).toBe('角 α|');

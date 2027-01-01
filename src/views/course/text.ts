@@ -2,6 +2,10 @@ import type { GrindLocale } from '@/contracts/settings';
 
 export const COURSE_UI_TEXT = {
   zh: {
+    phases: { asking: '摸底中', textbooks: '选择教材', picking: '选择考点', gauging: '记忆检查', planning: '排课中', draft: '待确认', learning: '学习中', finished: '已完成' },
+    kinds: { short: '快速入门', long: '系统自学', review: '考前复习', paper: '论文精读' },
+    tabs: { route: '路线', lesson: '小测与作业', notes: '小抄', exam: '考前复习' },
+    home: '主页',
     back: '返回',
     loading: '加载中…',
     retry: '重试',
@@ -123,6 +127,10 @@ export const COURSE_UI_TEXT = {
     reviewCount: (n: number) => `共 ${n} 题`,
   },
   en: {
+    phases: { asking: 'Intake', textbooks: 'Choose materials', picking: 'Choose topics', gauging: 'Memory check', planning: 'Planning', draft: 'Draft', learning: 'In progress', finished: 'Complete' },
+    kinds: { short: 'Quick study', long: 'Self-study', review: 'Exam prep', paper: 'Paper study' },
+    tabs: { route: 'Route', lesson: 'Quiz & work', notes: 'Notes', exam: 'Exam' },
+    home: 'Home',
     back: 'Back',
     loading: 'Loading…',
     retry: 'Retry',
