@@ -337,3 +337,43 @@
   color: var(--text-normal);
   font-weight: var(--font-semibold);
 }
+
+.dsh-grind-status-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.dsh-grind-status-entry:hover {
+  color: var(--text-normal);
+}
+
+.dsh-grind-status-entry .dsh-grind-brand-icon {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.dsh-grind-nav-entry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dsh-grind-nav-entry .dsh-grind-brand-icon {
+  display: block;
+}
+
+.dsh-grind-empty-entry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--size-4-2);
+  cursor: pointer;
+}
+
+.dsh-grind-empty-entry .dsh-grind-brand-icon {
+  display: block;
+  flex: 0 0 auto;
+}

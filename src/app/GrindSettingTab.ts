@@ -4,6 +4,7 @@ import { PluginSettingTab } from 'obsidian';
 import { GrindError } from '../contracts/errors';
 import { normalizeVaultRoot } from '../contracts/paths';
 import type { GrindLocale } from '../contracts/settings';
+import { GRIND_VIEW_ICON } from '../views/shell/routes';
 import type { GrindPlugin } from './GrindPlugin';
 
 const SETTING_KEYS = new Set<string>([
@@ -147,7 +148,7 @@ export class GrindSettingTab extends PluginSettingTab {
   constructor(app: App, plugin: GrindPlugin) {
     super(app, plugin);
     this.pluginHost = plugin;
-    this.icon = 'graduation-cap';
+    this.icon = GRIND_VIEW_ICON;
   }
 
   private copy(): SettingCopy {

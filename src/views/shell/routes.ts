@@ -1,9 +1,10 @@
 import type { CourseId } from '../../contracts/ids';
 import { isCourseId, LESSON_ID_PATTERN } from '../../contracts/ids';
 import type { I18n } from '../shared/i18n';
+import { FEIYU_ICON_ID } from './icon';
 
 export const GRIND_VIEW_TYPE = 'dsh-grind-view';
-export const GRIND_VIEW_ICON = 'graduation-cap';
+export const GRIND_VIEW_ICON = FEIYU_ICON_ID;
 
 export type ShellRouteKind = 'home' | 'course' | 'whiteboard' | 'review';
 

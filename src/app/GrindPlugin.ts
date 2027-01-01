@@ -10,6 +10,7 @@ import type { PermissionConfirmHandler } from '../core/tools/base/permissions';
 import type { GrindShellRegistration } from '../views/shell/registerShell';
 import { openGrindRoute, registerGrindShell } from '../views/shell/registerShell';
 import type { ShellRoute } from '../views/shell/routes';
+import { GRIND_VIEW_ICON } from '../views/shell/routes';
 import type { RouteRenderer, ShellDataSource } from '../views/shell/types';
 import { DefaultGrindController } from './GrindController';
 import { GrindEventBus } from './GrindEvents';
@@ -137,7 +138,7 @@ export class GrindPlugin extends Plugin {
       menu.addItem((item) => {
         item
           .setTitle(this.settings.locale === 'zh' ? '用这份笔记开始学习' : 'Start learning from this note')
-          .setIcon('graduation-cap')
+          .setIcon(GRIND_VIEW_ICON)
           .onClick(() => {
             void this.controller.createCourse({
               goal: file.basename || file.name,

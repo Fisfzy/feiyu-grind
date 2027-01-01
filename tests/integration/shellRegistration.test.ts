@@ -1,5 +1,5 @@
 import { createMockApp, createPluginManifest, loadPlugin, unloadPlugin } from '@test/obsidian/app';
-import { Plugin as MockPlugin, WorkspaceLeaf as MockWorkspaceLeaf } from '@test/obsidian/mock';
+import { Plugin as MockPlugin, registeredIcons, WorkspaceLeaf as MockWorkspaceLeaf } from '@test/obsidian/mock';
 import type { Plugin as ObsidianPlugin, WorkspaceLeaf } from 'obsidian';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,7 +10,7 @@ import { asCourseId } from '@/contracts/ids';
 import { createLogger, MemoryLogSink } from '@/contracts/logger';
 import { GrindView } from '@/views/shell/GrindView';
 import { registerGrindShell } from '@/views/shell/registerShell';
-import { GRIND_VIEW_TYPE } from '@/views/shell/routes';
+import { GRIND_VIEW_ICON, GRIND_VIEW_TYPE } from '@/views/shell/routes';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -202,5 +202,56 @@ describe('registerGrindShell composition-root integration', () => {
     expect(plugin.events.listenerCount()).toBeLessThanOrEqual(baselineListeners);
     unloadPlugin(plugin);
     expect(plugin.events.listenerCount()).toBe(0);
+  });
+
+  it('registers custom Feiyu SVG icon and mounts/cleans up status bar, file explorer, and new-tab entries', async () => {
+    const fileExplorer = document.createElement('div');
+    fileExplorer.className = 'workspace-leaf-content';
+    fileExplorer.setAttribute('data-type', 'file-explorer');
+    const navBar = document.createElement('div');
+    navBar.className = 'nav-buttons-container';
+    fileExplorer.appendChild(navBar);
+
+    const emptyView = document.createElement('div');
+    emptyView.className = 'workspace-leaf-content';
+    emptyView.setAttribute('data-type', 'empty');
+    const actionList = document.createElement('div');
+    actionList.className = 'empty-state-action-list';
+    emptyView.appendChild(actionList);
+
+    document.body.append(fileExplorer, emptyView);
+    try {
+      const app = createMockApp();
+      const plugin = new GrindPlugin(app, createPluginManifest());
+      await loadPlugin(plugin);
+      const mp = mockSide(plugin);
+
+      expect(registeredIcons.has(GRIND_VIEW_ICON)).toBe(true);
+      expect(mp.statusBarItems).toHaveLength(1);
+      expect(mp.statusBarItems[0]?.querySelector('svg.dsh-grind-brand-icon')).not.toBeNull();
+      expect(navBar.querySelectorAll('[data-feiyu-grind-entry="nav"]')).toHaveLength(1);
+      expect(actionList.querySelectorAll('[data-feiyu-grind-entry="empty"]')).toHaveLength(1);
+
+      // Re-emitting layout-change must not duplicate injected buttons.
+      app.workspace.trigger('layout-change');
+      expect(navBar.querySelectorAll('[data-feiyu-grind-entry="nav"]')).toHaveLength(1);
+      expect(actionList.querySelectorAll('[data-feiyu-grind-entry="empty"]')).toHaveLength(1);
+
+      const setViewState = vi.spyOn(MockWorkspaceLeaf.prototype, 'setViewState');
+      vi.spyOn(app.workspace, 'getLeavesOfType').mockReturnValue([]);
+
+      mp.statusBarItems[0]?.dispatchEvent(new MouseEvent('click'));
+      navBar.querySelector<HTMLElement>('[data-feiyu-grind-entry="nav"]')?.click();
+      actionList.querySelector<HTMLElement>('[data-feiyu-grind-entry="empty"]')?.click();
+      await vi.waitFor(() => expect(setViewState).toHaveBeenCalledTimes(3));
+
+      unloadPlugin(plugin);
+      expect(mp.statusBarItems).toHaveLength(0);
+      expect(navBar.querySelectorAll('[data-feiyu-grind-entry="nav"]')).toHaveLength(0);
+      expect(actionList.querySelectorAll('[data-feiyu-grind-entry="empty"]')).toHaveLength(0);
+    } finally {
+      fileExplorer.remove();
+      emptyView.remove();
+    }
   });
 });

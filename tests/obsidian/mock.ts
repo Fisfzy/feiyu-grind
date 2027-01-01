@@ -793,6 +793,7 @@ export class Plugin extends Component {
   settingTabs: PluginSettingTab[] = [];
   commands: CommandInfo[] = [];
   ribbonIcons: HTMLElement[] = [];
+  statusBarItems: HTMLElement[] = [];
   registeredViews = new Map<string, unknown>();
 
   constructor(app: ObsidianApp, manifest: PluginManifest) {
@@ -847,6 +848,18 @@ export class Plugin extends Component {
     return el;
   }
 
+  addStatusBarItem(): HTMLElement {
+    const el = document.createElement('div');
+    el.className = 'status-bar-item';
+    this.statusBarItems.push(el);
+    this.register(() => {
+      el.remove();
+      const index = this.statusBarItems.indexOf(el);
+      if (index !== -1) this.statusBarItems.splice(index, 1);
+    });
+    return el;
+  }
+
   registerView(type: string, factory: unknown): void {
     this.registeredViews.set(type, factory);
     this.register(() => this.registeredViews.delete(type));
@@ -868,6 +881,20 @@ function getPluginDataStore(app: ObsidianApp): Map<string, unknown> {
 
 export function seedPluginData(app: ObsidianApp, pluginId: string, data: unknown): void {
   getPluginDataStore(app).set(pluginId, structuredClone(data));
+}
+
+export const registeredIcons = new Map<string, string>();
+
+export function addIcon(iconId: string, svgContent: string): void {
+  registeredIcons.set(iconId, svgContent);
+}
+
+export function removeIcon(iconId: string): void {
+  registeredIcons.delete(iconId);
+}
+
+export function setIcon(parent: HTMLElement, iconId: string): void {
+  parent.setAttribute('data-icon', iconId);
 }
 
 export function setRequestUrlHandler(handler: ((request: unknown) => Promise<unknown>) | null): void {
