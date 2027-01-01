@@ -10,7 +10,7 @@ import { bareTex, findSnippet, parseInk, plainMath, unitsOf } from '../../core/m
 import { modelOf, settings, stopTime } from '../../core/model/lecture/physics/registry';
 import { LOST_SAY } from '../../core/model/lecture/pointing';
 import type {
-  CircuitAction, Locale, PhysicsAction, PointAction,
+  CircuitAction, Locale, PhysicsAction, PointAction, Revise,
 } from '../../core/model/lecture/types';
 import type { Segment } from '../../core/model/lecture/types';
 import {
@@ -44,7 +44,7 @@ export interface RenderContext {
   readonly elapsedMsOf: (beat: number) => number;
   readonly durationMsOf: (beat: number) => number;
   readonly onAnswer: (segmentId: string, reply: string | null) => void;
-  readonly onWonder: (text: string, segmentId: string) => void;
+  readonly onWonder: (text: string, segmentId: string, edit?: Revise) => void;
   readonly onReplayPart: (segmentId: string) => void;
   readonly onCorrect: (segmentId: string) => void;
   readonly onRedraw: (segmentId: string, targetId: string) => void;
@@ -149,7 +149,7 @@ export function renderItem(parent: HTMLElement, item: Item, ctx: RenderContext):
         const props = {
           locale: ctx.locale, player: ctx.player, progressOf: ctx.progressOf, activeBeat: ctx.activeBeat,
           pointOverrides: ctx.pointOverrides, onPointMove: ctx.onPointMove,
-          onAsk: (text: string) => ctx.onWonder(text, segmentOfAt(item.at)),
+          onAsk: (text: string, edit?: Revise) => ctx.onWonder(text, segmentOfAt(item.at), edit),
           ...(ctx.width ? { width: ctx.width } : {}),
         };
         ctx.owner.register(item.kind === 'chalk' ? mountChalkBoard(el, { ...props, item }) : mountBoardCard(el, { ...props, item }));
@@ -163,6 +163,10 @@ export function renderItem(parent: HTMLElement, item: Item, ctx: RenderContext):
       case 'physics': renderPhysics(el, item, ctx); break;
       case 'said': renderInlineMath(el, item.action.text); break;
       case 'ask': renderAsk(el, item, ctx); break;
+    }
+    if (item.kind === 'term' || item.kind === 'brace' || item.kind === 'versus' || item.kind === 'picture'
+      || item.kind === 'page' || item.kind === 'exam' || item.kind === 'clip') {
+      renderCardMarks(el, item, ctx);
     }
   } catch {
     el.replaceChildren();
@@ -203,11 +207,6 @@ function renderWrite(el: HTMLElement, item: Extract<Item, { kind: 'write' }>, pr
     const line = el.appendChild(doc.createElement('div'));
     line.className = `dsh-grind-wb-line kind-${block.kind}`;
     if (block.marker) line.appendChild(doc.createTextNode(`${block.marker} `));
-    if (block.kind === 'code') {
-      line.textContent = plainUnits(block.units).slice(0, Math.max(0, limit - unitIndex));
-      unitIndex += block.units.length;
-      continue;
-    }
     for (const unit of block.units) {
       const index = unitIndex++;
       const span = line.appendChild(doc.createElement('span'));
@@ -222,7 +221,7 @@ function renderWrite(el: HTMLElement, item: Extract<Item, { kind: 'write' }>, pr
       } else {
         span.textContent = unit.ch;
         if (unit.bold) span.classList.add('dsh-grind-wb-bold');
-        if (unit.code) span.classList.add('dsh-grind-wb-code');
+        if (unit.code && block.kind !== 'code') span.classList.add('dsh-grind-wb-code');
       }
     }
   }
@@ -240,10 +239,11 @@ function renderDerive(el: HTMLElement, item: Extract<Item, { kind: 'derive' }>, 
   const lines = item.action.lines;
   const visible = progress >= 1 ? lines.length : Math.ceil(lines.length * progress);
   el.setAttribute('data-text', lines.map((line) => `${line.tex} ${line.why ?? ''}`).join('\n'));
-  lines.slice(0, visible).forEach((line, index) => {
+  lines.forEach((line, index) => {
     const row = el.appendChild(doc.createElement('div'));
     row.className = 'dsh-grind-wb-derive-line';
     row.setAttribute('data-u', String(index));
+    row.style.display = index < visible ? '' : 'none';
     const math = row.appendChild(doc.createElement('span'));
     renderMathInto(math, bareTex(line.tex), true);
     if (line.why) {
@@ -261,6 +261,34 @@ function renderDerive(el: HTMLElement, item: Extract<Item, { kind: 'derive' }>, 
       }
     }
   }
+}
+
+type MarkedCard = Extract<Item, { kind: 'term' | 'brace' | 'versus' | 'picture' | 'page' | 'exam' | 'clip' }>;
+
+function renderCardMarks(el: HTMLElement, item: MarkedCard, ctx: RenderContext): void {
+  const planned = 'planned' in item ? item.planned : [];
+  const marks = item.marks.map(({ action, beat }) => {
+    const note = planned.find((mark) => mark.snippet === action.snippet && mark.style === action.style)?.note;
+    return { action, beat, note: action.note ?? note };
+  });
+  if (!marks.length) return;
+  const parts = Array.from(el.querySelectorAll<HTMLElement>('[data-spot], .dsh-grind-wb-card-title, .dsh-grind-wb-caption-meta'));
+  const show = (): void => {
+    for (const mark of [...marks]) {
+      const { action, beat, note } = mark;
+      if (beat >= ctx.activeBeat && ctx.progressOf(beat) < 0.08 && ctx.elapsedMsOf(beat) !== Infinity) continue;
+      const target = action.snippet && parts.find((part) => part.textContent?.includes(action.snippet));
+      (target || el).classList.add(`dsh-grind-wb-mark-${action.style}`);
+      if (note) {
+        const label = el.appendChild(el.ownerDocument.createElement('div'));
+        label.className = 'dsh-grind-wb-note';
+        label.textContent = note;
+      }
+      marks.splice(marks.indexOf(mark), 1);
+    }
+  };
+  show();
+  if (marks.length && ctx.onFrame) ctx.owner.register(ctx.onFrame(show));
 }
 
 function renderTerm(el: HTMLElement, item: Extract<Item, { kind: 'term' }>, ctx: RenderContext): void {
@@ -416,7 +444,10 @@ function renderSchematic(el: HTMLElement, item: Extract<Item, { kind: 'schematic
   const view = ctx.view ?? ctx.player?.getView() ?? { beats: [], active: ctx.activeBeat };
   const board = mountSchematicBoard(el, {
     schematic: item.action, context: { item, view }, zh: ctx.locale === 'zh', editable: true,
-    ...(ctx.player ? { guess: ctx.player.heldAt(item.beat) } : {}),
+    ...(ctx.player ? {
+      guess: ctx.player.heldAt(item.beat),
+      onDecide: (guess: number[] | null) => ctx.player?.decide(guess),
+    } : {}),
   });
   ctx.owner.register(() => board.destroy());
 }
@@ -429,12 +460,29 @@ function renderPhysics(el: HTMLElement, item: Extract<Item, { kind: 'physics' }>
   const customLabel = 'label' in action && typeof action.label === 'string' ? action.label : undefined;
   el.setAttribute('data-label', customLabel ?? (ctx.locale === 'zh' ? spec.title : spec.en));
   el.setAttribute('data-physics-model', action.model);
+  const clockBeat = item.moves.at(-1)?.beat ?? item.beat;
+  const held = (): boolean => ctx.player?.heldAt(item.beat) ?? false;
   if (ctx.renderExperiment) {
     const body = el.appendChild(doc.createElement('div'));
+    const player = ctx.player;
     const cleanup = ctx.renderExperiment(body, {
       action,
-      elapsedMs: ctx.elapsedMsOf(item.beat),
-      durationMs: ctx.durationMsOf(item.beat),
+      moves: item.moves,
+      again: item.again ?? false,
+      get held() { return held(); },
+      get elapsedMs() { return ctx.elapsedMsOf(clockBeat); },
+      get durationMs() { return ctx.durationMsOf(clockBeat); },
+      ...(ctx.onFrame ? { onFrame: ctx.onFrame } : {}),
+      ...(player ? {
+        onPauseLesson: () => player.pause(),
+        turn: {
+          get waiting() { return held(); },
+          get live() { return player.getView().phase === 'guessing' && player.getView().active === item.beat; },
+          get guess() { return player.guessAt(item.beat); },
+          get now() { return player.getView().active === clockBeat && player.getView().phase !== 'done'; },
+          decide: (guess) => player.decide(guess),
+        },
+      } : {}),
       zh: ctx.locale === 'zh',
       owner: ctx.owner,
     });
@@ -517,8 +565,10 @@ function renderPhysics(el: HTMLElement, item: Extract<Item, { kind: 'physics' }>
 
   function updateReadout(): void {
     const duration = Math.max(0.001, currentSpec.duration(local.params));
-    const playerT = ctx.durationMsOf(item.beat) > 0 ? (ctx.elapsedMsOf(item.beat) / ctx.durationMsOf(item.beat)) * duration : duration;
-    const t = local.manualTime ?? Math.min(duration, Math.max(0, local.running ? playerT : stopTime(action, local.params, currentSpec)));
+    const end = stopTime(action, local.params, currentSpec);
+    const playerT = ctx.durationMsOf(clockBeat) > 0 ? (ctx.elapsedMsOf(clockBeat) / ctx.durationMsOf(clockBeat)) * end : end;
+    const live = local.running || clockBeat === ctx.activeBeat;
+    const t = held() ? 0 : local.manualTime ?? Math.min(end, Math.max(0, live ? playerT : end));
     if (!local.manualTime) progressBar.value = String(Math.round((t / duration) * 1000));
     const sample = currentSpec.sample(local.params, t, ctx.locale === 'zh');
     metrics.replaceChildren();
@@ -535,12 +585,10 @@ function renderPhysics(el: HTMLElement, item: Extract<Item, { kind: 'physics' }>
   }
   updateReadout();
   const unsubscribe = ctx.onFrame?.(() => {
-    if (local.running || item.beat === activeBeatHint) updateReadout();
+    if (local.running || clockBeat === ctx.activeBeat) updateReadout();
   });
   if (unsubscribe) ctx.owner.register(unsubscribe);
-  void activeBeatHint;
 }
-const activeBeatHint = -2;
 
 function renderAsk(el: HTMLElement, item: Extract<Item, { kind: 'ask' }>, ctx: RenderContext): void {
   const doc = el.ownerDocument;

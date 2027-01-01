@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   branchCircuit,
@@ -113,9 +113,21 @@ describe('illustrated quiz figures and circuit boards', () => {
     expect(host.childNodes.length).toBe(0);
   });
 
+  it('reveals without a prediction and reports a single skipped turn', () => {
+    const onDecide = vi.fn();
+    const board = mountSchematicBoard(host, { schematic: branchCircuit(), guess: true, onDecide });
+    const reveal = board.el.querySelector<HTMLButtonElement>('[data-dc-action="reveal-guess"]')!;
+    reveal.click();
+    reveal.click();
+    expect(onDecide).toHaveBeenCalledExactlyOnceWith(null);
+    expect(board.el.querySelector('[data-dc-summary]')).not.toBeNull();
+    board.destroy();
+  });
+
   it('schematic board hides readings for blind guesses, compares guess via predictDC, and keeps learner rewiring local', () => {
     const original = branchCircuit();
-    const board = mountSchematicBoard(host, { schematic: original, guess: true, zh: true });
+    const onDecide = vi.fn();
+    const board = mountSchematicBoard(host, { schematic: original, guess: true, zh: true, onDecide });
     expect(board.el.querySelector('[data-dc-guess-input]')).not.toBeNull();
     const s = solveDC(original);
     expect(s.ok).toBe(true);
@@ -124,6 +136,7 @@ describe('illustrated quiz figures and circuit boards', () => {
     input.value = String(Number(exact.toPrecision(6)));
     input.dispatchEvent(new Event('input', { bubbles: true }));
     board.el.querySelector<HTMLButtonElement>('[data-dc-action="reveal-guess"]')!.click();
+    expect(onDecide).toHaveBeenCalledExactlyOnceWith([Number(input.value)]);
     expect(board.getState().solved).toBe(true);
     expect(board.el.getAttribute('data-guess-close')).toBe('true');
     expect(board.el.querySelector('[data-dc-guess-feedback]')?.textContent).toContain('猜对了');

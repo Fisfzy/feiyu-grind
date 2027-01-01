@@ -19,13 +19,13 @@ import { modelOf, settings } from '../../core/model/lecture/physics/registry';
 import { aloudOf } from '../../core/model/lecture/said';
 import { drawingMs, speechMs } from '../../core/model/lecture/timing';
 import type {
-  Action, Circled, LectureView, Locale, Picture, SavedNotes, SharedLesson, ToldLine,
+  Circled, LectureView, Locale, Picture, Revise, SavedNotes, SharedLesson, ToldLine,
 } from '../../core/model/lecture/types';
 import { stepKey } from '../../core/model/lecture/types';
 import type { Voice } from '../../whiteboard';
 import {
   createLocalVoice,
-  defaultGuessFor, FIGURES, focusOf, foldBoard, guessIsValid, LecturePlayer, pictureOf, sampleSketch41,
+  defaultGuessFor, FIGURES, focusOf, foldBoard, guessIsValid, LecturePlayer, pictureOf,
 } from '../../whiteboard';
 import type { DesignIconName } from '../design/contracts';
 import { applyBackdrop, isGlass, setGlass, subscribeGlass } from '../design/glass';
@@ -45,6 +45,7 @@ import { renderGroup, renderInlineMath } from './render';
 import { attachSymbolPad } from './symbols';
 import { attachKeepClear } from './views/keep-clear';
 
+const WAIT_TIMEOUT_MS = 30_000;
 const REF_JOT_WIDTH = 800;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const JOT_COLOR_VALUES: Record<JotColor, string> = {
@@ -76,7 +77,7 @@ export interface WhiteboardViewOptions {
 }
 
 interface ActiveDrag {
-  kind: 'circle' | 'stroke' | 'erase' | 'move' | 'sketch';
+  kind: 'circle' | 'stroke' | 'erase' | 'move';
   startClientX: number;
   startClientY: number;
   lastClientX: number;
@@ -90,9 +91,6 @@ interface ActiveDrag {
   moving?: Jot;
   movingId?: string;
   boxEl?: HTMLDivElement;
-  sketchSvg?: SVGSVGElement;
-  sketchPoly?: SVGPolylineElement;
-  sketchAction?: Extract<Action, { type: 'plot' }>;
 }
 
 export class WhiteboardClassroomView extends Component {
@@ -162,7 +160,15 @@ export class WhiteboardClassroomView extends Component {
   private readonly picturesPending = new Set<string>();
   private guessFormOpen = false;
   private guessDraft: number[] | null = null;
-  private guessSketch: { x: number; y: number }[] = [];
+  private agentRunning = false;
+  private activeRunId: string | null = null;
+  private lastRunError: string | null = null;
+  private waitingSince: number | null = null;
+  private requestingLesson = false;
+  private sendingQuestion = false;
+  private lastRunning = false;
+  private readonly runningListeners = new Set<(running: boolean) => void>();
+  private pendingSpot: ((spot: Circled | null) => void) | null = null;
   private lastBoardSignature = '';
   private lastPanelSignature = '';
   private lastFocusKey: string | undefined;
@@ -210,38 +216,63 @@ export class WhiteboardClassroomView extends Component {
 
   private async start(): Promise<void> {
     this.buildChrome();
+    this.lastRunning = this.isRunning();
+    if (this.lastRunning) this.renderBoard();
+    this.player.setOffer(this.options.offerGuesses ?? true);
     this.unsubscribers.push(this.player.subscribe(() => this.onPlayerState()));
     this.unsubscribers.push(this.options.classroom.service.subscribe(this.sessionKey, () => {
       if (!this.disposed) this.syncFromService();
     }));
     if (this.options.events) {
-      const unsub = this.options.events.subscribe('lecture:updated', (payload) => {
+      const events = this.options.events;
+      this.unsubscribers.push(
+        events.subscribe('run:started', ({ courseId, runId }) => {
+          if (courseId !== this.options.courseId) return;
+          this.activeRunId = runId;
+          this.updateRun(true);
+        }),
+        events.subscribe('run:finished', ({ courseId, runId }) => {
+          if (courseId !== this.options.courseId || (this.activeRunId && this.activeRunId !== runId)) return;
+          this.activeRunId = null;
+          this.updateRun(false);
+        }),
+        events.subscribe('run:error', ({ courseId, runId, error }) => {
+          if (courseId !== this.options.courseId || (this.activeRunId && this.activeRunId !== runId)) return;
+          this.activeRunId = null;
+          this.updateRun(false, error.message);
+        }),
+        events.subscribe('agent:status-changed', ({ courseId, status }) => {
+          if (courseId !== this.options.courseId) return;
+          if (status === 'running') this.updateRun(true);
+          else if (status === 'idle' || status === 'closed' || status === 'crashed') this.updateRun(false);
+        }),
+      );
+      const unsub = events.subscribe('lecture:updated', (payload) => {
         if (
           payload.courseId === this.options.courseId &&
           payload.lessonId === this.options.lessonId &&
           payload.revision > this.options.classroom.service.revision(this.sessionKey)
         ) {
-          void this.options.classroom.load(this.sessionKey).then(() => this.syncFromService());
+          void this.refresh().catch((error: unknown) => this.updateRun(false, toGrindError(error).message));
         }
       });
       this.unsubscribers.push(unsub);
     }
 
+    this.registerInterval(window.setInterval(() => this.updateWaiting(), 1000));
     try {
       let view = await this.options.classroom.load(this.sessionKey);
-      if (!view) view = await this.options.classroom.openLesson(this.options.courseId, this.options.lessonId);
       if (this.disposed) return;
-      this.view = view;
-      this.jots = [...this.options.classroom.service.jots(this.sessionKey)];
-      this.player.setOffer(this.options.offerGuesses ?? true);
-      this.player.load(view.segments, view.lecture.cursor, view.lecture.raised);
-      this.player.setRate(view.lecture.rate ?? 1);
-      if (this.options.autoPlay) this.player.play();
-      this.renderAll(true);
+      if (!view) {
+        this.waitingSince = Date.now();
+        this.renderBoard();
+        view = await this.options.classroom.openLesson(this.options.courseId, this.options.lessonId);
+      }
+      if (this.disposed) return;
+      this.applyView(this.options.classroom.service.peek(this.sessionKey) ?? view, true);
     } catch (error) {
       if (this.disposed) return;
-      this.setStatus(this.t('wb.loadError', { message: toGrindError(error).message }));
-      this.renderEmptyWithRetry();
+      this.updateRun(false, this.t('wb.loadError', { message: toGrindError(error).message }));
     }
 
     this.lastTickAt = Date.now();
@@ -273,6 +304,7 @@ export class WhiteboardClassroomView extends Component {
       this.jotTimer = undefined;
     }
     if (this.statusTimer !== undefined) window.clearTimeout(this.statusTimer);
+    this.runningListeners.clear();
     this.player.dispose();
     for (const child of [this.boardScope, this.panelScope, this.guessScope]) {
       if (child) this.removeChild(child);
@@ -287,11 +319,7 @@ export class WhiteboardClassroomView extends Component {
 
   async refresh(): Promise<void> {
     const view = await this.options.classroom.load(this.sessionKey);
-    if (view && !this.disposed) {
-      this.view = view;
-      this.player.load(view.segments, view.lecture.cursor, view.lecture.raised);
-      this.syncFromService();
-    }
+    if (view && !this.disposed) this.applyView(view);
   }
 
   async flushJots(): Promise<void> {
@@ -319,8 +347,8 @@ export class WhiteboardClassroomView extends Component {
   }
 
   setPenTool(tool: JotTool): void {
+    if (this.circleMode) this.setCircleMode(false);
     this.penTool = tool;
-    this.circleMode = false;
     this.el.setAttribute('data-pen-mode', tool === 'pen' || tool === 'mark' || tool === 'eraser' || tool === 'text' ? 'true' : 'false');
     this.el.setAttribute('data-circle-mode', 'false');
     this.renderPenButtons();
@@ -330,6 +358,7 @@ export class WhiteboardClassroomView extends Component {
   setCircleMode(on: boolean): void {
     if (on && !this.penBarEl.hidden) this.setPenBarOpen(false);
     this.circleMode = on;
+    if (!on && this.pendingSpot) this.finishBoardSpot(null);
     if (on) this.penTool = 'none';
     this.el.setAttribute('data-circle-mode', on ? 'true' : 'false');
     this.el.setAttribute('data-pen-mode', on || this.penTool !== 'none' ? 'true' : 'false');
@@ -337,7 +366,19 @@ export class WhiteboardClassroomView extends Component {
     this.renderCircleBar();
   }
 
+  private finishBoardSpot(spot: Circled | null): void {
+    const pending = this.pendingSpot;
+    this.pendingSpot = null;
+    this.retellHostEl.hidden = !this.retellOpen;
+    pending?.(spot);
+  }
+
   setCircled(circled: Circled | null): void {
+    if (this.pendingSpot) {
+      this.finishBoardSpot(circled);
+      this.setCircleMode(false);
+      return;
+    }
     this.circled = circled;
     if (this.sheetEl) highlightCircled(this.sheetEl, circled);
     if (this.circleBarEl) this.renderCircleBar();
@@ -530,14 +571,7 @@ export class WhiteboardClassroomView extends Component {
     circle.dataset.dt2WbAct = 'circle';
     this.penButtons.push({ tool: 'circle', el: circle });
     this.handButton = this.iconButton(right, 'hand', this.t('wb.raiseHand'), () => {
-      if (!this.askBarEl.hidden) {
-        this.setAskOpen(false);
-        return;
-      }
-      this.setAskOpen(true);
-      this.player.interrupt();
-      void this.options.classroom.raiseHand(this.sessionKey).then(() => this.player.asked(true))
-        .catch((error: unknown) => this.setStatus(toGrindError(error).message));
+      this.setAskOpen(!!this.askBarEl.hidden);
     }, 'dsh-grind-wb-raise-hand', true);
     this.handButton.dataset.dt2WbAct = 'interrupt';
     this.handButton.setAttribute('aria-expanded', 'false');
@@ -569,6 +603,16 @@ export class WhiteboardClassroomView extends Component {
     this.paceButton = this.button(pop, this.t('wb.paceFlow'), () => {
       this.player.setPace(this.player.getView().pace === 'flow' ? 'step' : 'flow');
     }, 'dsh-grind-wb-pace');
+    const setPace = this.options.integrations?.onSetPace;
+    if (setPace) {
+      for (const pace of ['faster', 'slower'] as const) {
+        this.button(pop, this.t(`wb.${pace}`), () => {
+          this.setTuneOpen(false);
+          void setPace(this.options.courseId, this.options.lessonId, pace)
+            .catch((error: unknown) => this.setStatus(toGrindError(error).message));
+        }, `dsh-grind-wb-${pace}`);
+      }
+    }
     const rateLabel = pop.appendChild(doc.createElement('label'));
     rateLabel.className = 'dt2-wb-pop-row';
     rateLabel.textContent = this.t('wb.rate');
@@ -623,13 +667,15 @@ export class WhiteboardClassroomView extends Component {
     this.setPenTool(open ? 'pen' : 'none');
   }
 
-  private setAskOpen(open: boolean): void {
+  private setAskOpen(open: boolean, submitted = false): void {
+    if (open === !this.askBarEl.hidden) return;
     this.askBarEl.hidden = !open;
     this.handButton.setAttribute('aria-expanded', String(open));
     if (open) {
       if (!this.penBarEl.hidden) this.setPenBarOpen(false);
+      this.player.interrupt();
       this.askInput.focus();
-    }
+    } else if (!submitted) this.player.resume();
   }
 
   private updateTransport(): void {
@@ -727,6 +773,14 @@ export class WhiteboardClassroomView extends Component {
   private buildAskBar(): void {
     const doc = this.askBarEl.ownerDocument;
     this.askBarEl.replaceChildren();
+    const chips = this.row(this.askBarEl, 'dsh-grind-wb-actions dsh-grind-wb-quick-ask');
+    for (const key of ['wb.example', 'wb.repeat', 'wb.whyStep']) {
+      const text = this.t(key);
+      this.button(chips, text, () => {
+        this.askInput.value = text;
+        this.askInput.focus();
+      });
+    }
     this.button(this.askBarEl, this.t('wb.textAsk'), () => {
       this.setCircleMode(false);
       const selected = this.selectedTextInBoard();
@@ -801,6 +855,7 @@ export class WhiteboardClassroomView extends Component {
   }
 
   private sendQuestion(): void {
+    if (this.sendingQuestion) return;
     const rawText = this.askInput.value.trim();
     const selected = this.selectedTextInBoard();
     let spot = this.circled;
@@ -813,14 +868,16 @@ export class WhiteboardClassroomView extends Component {
       this.setStatus(this.t('wb.askRequired'));
       return;
     }
-    this.player.interrupt();
-    this.setStatus(this.t('wb.asking'));
+    this.sendingQuestion = true;
+    this.setStatus(this.t('wb.answering'));
     void this.options.classroom.ask(this.sessionKey, { text: rawText, ...(spot ? { circled: spot } : {}) }).then(() => {
+      if (this.disposed) return;
       this.player.asked(true);
       this.askInput.value = '';
-      this.setAskOpen(false);
+      this.setAskOpen(false, true);
       this.setCircled(null);
-    }).catch((error: unknown) => this.setStatus(toGrindError(error).message));
+    }).catch((error: unknown) => this.setStatus(toGrindError(error).message))
+      .finally(() => { this.sendingQuestion = false; });
   }
 
   private selectedTextInBoard(): string {
@@ -855,13 +912,32 @@ export class WhiteboardClassroomView extends Component {
     const service = this.options.classroom.service;
     const view = service.peek(this.sessionKey);
     if (!view) return;
+    this.applyView(view);
+  }
+
+  private applyView(view: LectureView, initial = false): void {
+    const firstLoad = !this.view;
+    const hasSegments = view.segments.some(segment => !segment.dropped);
+    const prepared = this.waitingSince !== null && hasSegments;
+    if (view.lecture.topic && view.lecture.topic !== this.view?.lecture.topic) {
+      this.options.integrations?.onTitleLoaded?.(view.lecture.topic);
+    }
     this.view = view;
+    if (hasSegments) {
+      this.waitingSince = null;
+      this.lastRunError = null;
+    } else this.waitingSince ??= Date.now();
     if (this.pendingPut.size === 0 && this.pendingDrop.size === 0) {
-      this.jots = [...service.jots(this.sessionKey)];
+      this.jots = [...this.options.classroom.service.jots(this.sessionKey)];
       this.history.clear();
     }
+    if (firstLoad || initial) this.player.setRate(view.lecture.rate ?? this.options.integrations?.getDefaultRate?.() ?? 1);
     this.player.load(view.segments, view.lecture.cursor, view.lecture.raised);
-    this.renderAll(false);
+    if ((prepared && this.options.autoPlay !== false) || (initial && this.options.autoPlay && hasSegments)) {
+      this.player.play();
+    }
+    this.updateTransport();
+    this.renderAll(initial);
   }
 
   private renderAll(forcePanels: boolean): void {
@@ -899,9 +975,11 @@ export class WhiteboardClassroomView extends Component {
       elapsedMsOf: (beat: number) => beat < 0 ? Infinity : this.player.elapsedOf(beat),
       durationMsOf: (beat: number) => beat < 0 ? 0 : (this.player.durationOf(beat) || drawingMs(state.beats[beat]?.step ?? {say: ''}, speechMs(aloudOf(state.beats[beat]?.step.say ?? ''), state.rate))),
       onAnswer: (segmentId: string, reply: string | null) => this.answerSegment(segmentId, reply),
-      onWonder: (text: string) => {
+      onWonder: (text: string, _segmentId: string, edit?: Revise) => {
         this.player.interrupt();
-        void this.options.classroom.ask(this.sessionKey, { text }).then(() => this.player.asked(true)).catch((error: unknown) => this.setStatus(toGrindError(error).message));
+        void this.options.classroom.ask(this.sessionKey, { text, ...(edit ? { edit } : {}) })
+          .then(() => this.player.asked(true))
+          .catch((error: unknown) => { this.player.resume(); this.setStatus(toGrindError(error).message); });
       },
       onReplayPart: (segmentId: string) => { this.player.replayFrom(segmentId); this.player.play(); },
       onCorrect: (segmentId: string) => {
@@ -928,17 +1006,13 @@ export class WhiteboardClassroomView extends Component {
       labStore: this.labStore,
       onFrame: (fn: () => void) => this.player.onFrame(fn),
     };
-    if (groups.length === 0) {
-      const empty = this.groupsHostEl.appendChild(this.groupsHostEl.ownerDocument.createElement('div'));
-      empty.className = 'dsh-grind-wb-note';
-      empty.setAttribute('data-role', 'board-empty');
-      empty.textContent = this.t('wb.partEmpty');
-    }
+    if (!groups.length) this.renderWaiting(scope);
     groups.forEach((group, index) => {
       const answered = group.instant === undefined ? undefined : answerDrawing(groups, index, state.beats);
       const items = answered ? [answered, ...group.items] : alongside(group.items, state.active, state.beats[state.active]);
       renderGroup(this.groupsHostEl, { ...group, items: [...items] }, bySegment.get(group.segmentId), ctx);
     });
+    this.renderLessonActions(scope);
     wrap.scrollTop = scrollTop;
     wrap.scrollLeft = scrollLeft;
     if (this.circled) highlightCircled(this.sheetEl, this.circled);
@@ -1008,6 +1082,13 @@ export class WhiteboardClassroomView extends Component {
     if (this.retellOpen && this.view) {
       if (this.options.integrations?.renderRetell) {
         this.retellHostEl.replaceChildren();
+        scope.register(() => {
+          this.sheetWrapEl.classList.remove('is-board-covered');
+          if (this.pendingSpot) {
+            this.pendingSpot = null;
+            this.setCircleMode(false);
+          }
+        });
         const cleanup = this.options.integrations.renderRetell(this.retellHostEl, {
           owner: scope,
           view: this.view,
@@ -1018,6 +1099,18 @@ export class WhiteboardClassroomView extends Component {
               if (latest) listener(latest);
             }),
           pickBoardSpot: () => this.circled,
+          subscribeRunning: (listener) => {
+            this.runningListeners.add(listener);
+            listener(this.isRunning());
+            return () => this.runningListeners.delete(listener);
+          },
+          requestBoardSpot: (listener) => {
+            this.setCircleMode(true);
+            this.pendingSpot = listener;
+            this.retellHostEl.hidden = true;
+          },
+          locateAt: (at) => this.locateAt(at),
+          onCoveredChange: (covered) => this.sheetWrapEl.classList.toggle('is-board-covered', covered),
           tell: (lines) => this.options.classroom.tell(this.sessionKey, lines),
         });
         if (typeof cleanup === 'function') scope.register(cleanup);
@@ -1178,14 +1271,15 @@ export class WhiteboardClassroomView extends Component {
   private renderGuessPanel(): void {
     if (!this.guessHostEl) return;
     const state = this.player.getView();
-    if (state.phase !== 'guessing' || state.beats[state.active]?.step.do?.type === 'chalk') {
+    const beat = state.beats[state.active];
+    const action = beat?.step.do;
+    if (state.phase !== 'guessing' || !action || ['chalk', 'plot', 'bars', 'molecule', 'ray', 'schematic'].includes(action.type)) {
       if (this.guessScope) { this.removeChild(this.guessScope); this.guessScope = null; }
       if (this.guessHostEl.childElementCount > 0) this.guessHostEl.replaceChildren();
+      this.guessHostEl.removeAttribute('data-signature');
       this.guessFormOpen = false;
       return;
     }
-    const beat = state.beats[state.active];
-    const action = beat?.step.do;
     const invite = inviteOf(action);
     if (!beat || !action || invite === undefined) return;
     const key = `${beat.key}|${this.guessFormOpen}`;
@@ -1216,21 +1310,7 @@ export class WhiteboardClassroomView extends Component {
 
     if (this.guessFormOpen) {
       const form = box.appendChild(doc.createElement('div'));
-      if (action.type === 'plot') this.buildSketchPad(form, action, scope);
-      else if (action.type === 'bars') {
-        this.guessDraft ??= action.items.map(() => 0);
-        action.items.forEach((item, i) => this.numberInput(form, scope, item.label, this.guessDraft![i] ?? 0, (value) => {
-          const next = [...this.guessDraft!];
-          next[i] = value;
-          this.guessDraft = next;
-        }));
-      } else if (action.type === 'molecule') {
-        this.guessDraft ??= [90, 90];
-        const current = [...this.guessDraft];
-        this.guessDraft = current;
-        this.numberInput(form, scope, 'a', current[0] ?? 90, (value) => { current[0] = value; this.guessDraft = [...current]; });
-        this.numberInput(form, scope, 'b', current[1] ?? 90, (value) => { current[1] = value; this.guessDraft = [...current]; });
-      } else if (action.type === 'circuit') {
+      if (action.type === 'circuit') {
         const draft = [...(this.guessDraft ?? action.ohms.map(() => 2))];
         this.guessDraft = draft;
         draft.forEach((current, i) => {
@@ -1267,39 +1347,6 @@ export class WhiteboardClassroomView extends Component {
       }, 'dsh-grind-wb-guess-submit');
     }
     this.guessHostEl.appendChild(box);
-  }
-
-  private buildSketchPad(form: HTMLElement, action: Extract<Action, { type: 'plot' }>, owner: Component): void {
-    const doc = form.ownerDocument;
-    const svg = doc.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 360 150');
-    svg.setAttribute('class', 'dsh-grind-wb-svg');
-    svg.classList.add('dsh-grind-wb-sketch');
-    svg.setAttribute('data-role', 'guess-sketch');
-    const poly = doc.createElementNS(SVG_NS, 'polyline');
-    poly.setAttribute('fill', 'none');
-    poly.setAttribute('stroke', 'var(--interactive-accent)');
-    poly.setAttribute('stroke-width', '2.5');
-    svg.appendChild(poly);
-    form.appendChild(svg);
-    owner.registerDomEvent(svg as unknown as HTMLElement, 'pointerdown', (pointer) => {
-      this.guessSketch = [];
-      const start = this.sketchDataPoint(pointer, svg, action);
-      this.guessSketch.push(start);
-      this.guessDraft = sampleSketch41(this.guessSketch, action.xMin, action.xMax);
-      poly.setAttribute('points', `${((start.x - action.xMin) / (action.xMax - action.xMin || 1)) * 360},${150 - start.y * 15}`);
-      this.drag = {
-        kind: 'sketch', startClientX: pointer.clientX, startClientY: pointer.clientY, lastClientX: pointer.clientX, lastClientY: pointer.clientY,
-        lastRefX: 0, lastRefY: 0, beforeJots: [], dropIds: new Set(), points: [], sketchSvg: svg, sketchPoly: poly, sketchAction: action,
-      };
-    });
-  }
-
-  private sketchDataPoint(ev: PointerEvent, svg: SVGSVGElement, action: Extract<Action, { type: 'plot' }>): { x: number; y: number } {
-    const rect = svg.getBoundingClientRect();
-    const px = Math.max(0, Math.min(360, ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 360));
-    const py = Math.max(0, Math.min(150, ((ev.clientY - rect.top) / Math.max(1, rect.height)) * 150));
-    return { x: action.xMin + (px / 360) * (action.xMax - action.xMin), y: (150 - py) / 15 };
   }
 
   private numberInput(parent: HTMLElement, owner: Component, labelText: string, value: number, onChange: (value: number) => void): void {
@@ -1374,15 +1421,6 @@ export class WhiteboardClassroomView extends Component {
       this.updateCircleBox(drag.boxEl, event.clientX, event.clientY);
       return;
     }
-    if (drag.kind === 'sketch') {
-      const action = drag.sketchAction, svg = drag.sketchSvg, poly = drag.sketchPoly;
-      if (action && svg && poly) {
-        this.guessSketch.push(this.sketchDataPoint(event, svg, action));
-        poly.setAttribute('points', this.guessSketch.map((p) => `${((p.x - action.xMin) / (action.xMax - action.xMin || 1)) * 360},${150 - p.y * 15}`).join(' '));
-        this.guessDraft = sampleSketch41(this.guessSketch, action.xMin, action.xMax);
-      }
-      return;
-    }
     const point = this.toReferencePoint(event.clientX, event.clientY);
     const dx = point.x - drag.lastRefX, dy = point.y - drag.lastRefY;
     drag.lastRefX = point.x;
@@ -1406,16 +1444,13 @@ export class WhiteboardClassroomView extends Component {
     const drag = this.drag;
     if (!drag) return;
     this.drag = null;
-    if (drag.kind === 'sketch') return;
     if (drag.kind === 'circle') {
       const region = this.boxRegion(drag.boxEl, drag.startClientX, drag.startClientY, drag.lastClientX, drag.lastClientY);
       drag.boxEl?.remove();
       const found = circledFromRegion(this.sheetEl, region);
+      if (found) this.setCircled(found);
       this.setCircleMode(false);
-      if (found) {
-        this.setCircled(found);
-        if (!this.retellOpen) this.setAskOpen(true);
-      }
+      if (found && !this.retellOpen) this.setAskOpen(true);
       return;
     }
     this.clearPenCanvas();
@@ -1632,12 +1667,12 @@ export class WhiteboardClassroomView extends Component {
   private onKeyDown(event: KeyboardEvent): void {
     const target = event.target as HTMLElement | null;
     if (event.key === 'Escape' && !event.defaultPrevented) {
-      if (!this.popEl.hidden) {
+      if (!this.askBarEl.hidden) this.setAskOpen(false);
+      else if (!this.popEl.hidden) {
         this.setTuneOpen(false);
         this.tuneButton.focus();
       } else if (this.circleMode) this.setCircleMode(false);
       else if (!this.penBarEl.hidden) this.setPenBarOpen(false);
-      else if (!this.askBarEl.hidden) this.setAskOpen(false);
       else if (this.notesOpen || this.retellOpen) {
         this.notesOpen = this.retellOpen = false;
         this.renderPanels(true);
@@ -1660,12 +1695,120 @@ export class WhiteboardClassroomView extends Component {
     } else if (event.key === 'ArrowRight') this.player.nextStep();
   }
 
-  private renderEmptyWithRetry(): void {
-    this.groupsHostEl.replaceChildren();
-    this.button(this.groupsHostEl, this.t('wb.retry'), () => void this.refresh(), 'dsh-grind-wb-retry');
-    const note = this.groupsHostEl.ownerDocument.createElement('div');
-    note.textContent = this.t('wb.partEmpty');
-    this.groupsHostEl.appendChild(note);
+  private isRunning(): boolean {
+    return this.agentRunning || !!this.options.integrations?.isRunning?.(this.sessionKey);
+  }
+
+  private updateRun(running: boolean, error?: string): void {
+    if (this.disposed) return;
+    this.agentRunning = running;
+    if (running) {
+      if (this.lastRunError && this.waitingSince !== null) this.waitingSince = Date.now();
+      this.lastRunError = null;
+    } else if (error) {
+      this.lastRunError = error;
+      this.setStatus(error);
+    }
+    this.updateWaiting(true);
+  }
+
+  private updateWaiting(force = false): void {
+    if (this.disposed) return;
+    const running = this.isRunning();
+    const changed = running !== this.lastRunning;
+    if (changed) {
+      this.lastRunning = running;
+      for (const listener of this.runningListeners) listener(running);
+    }
+    if (this.waitingSince === null && this.view) {
+      if ((changed || force) && this.player.getView().phase === 'part-end') this.renderBoard();
+      return;
+    }
+    const elapsed = Date.now() - (this.waitingSince ?? Date.now());
+    const counter = this.groupsHostEl.querySelector<HTMLElement>('.dt2-wb-waited');
+    if (force || changed || (counter && elapsed >= WAIT_TIMEOUT_MS && !running && !this.requestingLesson)) {
+      this.renderBoard();
+    } else if (counter) counter.textContent = this.t('wb.waited', { seconds: Math.floor(elapsed / 1000) });
+  }
+
+  private renderWaiting(owner: Component): void {
+    const { classroom, integrations, onBack } = this.options;
+    const card = this.row(this.groupsHostEl, 'dt2-wb-wait');
+    card.dataset.role = 'board-empty';
+    if (this.view?.segments.some(segment => !segment.dropped)) {
+      card.appendChild(card.ownerDocument.createElement('strong')).textContent = this.view.lecture.topic;
+      guessButton(card, owner, this.t('wb.play'), () => this.player.play(), 'dt2-btn-accent');
+      return;
+    }
+    this.waitingSince ??= Date.now();
+    const elapsed = Date.now() - this.waitingSince;
+    const running = this.isRunning();
+    const retry = !running && !this.requestingLesson && (this.lastRunError || elapsed >= WAIT_TIMEOUT_MS);
+    const face = createTutorFace(card.ownerDocument, { size: 52, mood: retry ? 'calm' : 'think' });
+    if (face) card.appendChild(face);
+    const title = card.appendChild(card.ownerDocument.createElement('strong'));
+    title.setAttribute('role', 'status');
+    if (retry) {
+      title.textContent = this.lastRunError || this.t('wb.noSegments');
+      const actions = this.row(card, 'dsh-grind-wb-actions');
+      guessButton(actions, owner, this.t('wb.retryLesson'), () => void this.requestLesson(), 'dsh-grind-wb-retry dt2-btn-accent');
+      if (onBack) guessButton(actions, owner, this.t('wb.backCourse'), onBack);
+      return;
+    }
+    title.textContent = this.t(running || this.requestingLesson ? 'wb.preparing' : 'wb.waiting');
+    this.row(card, 'dt2-wb-waited').textContent = this.t('wb.waited', { seconds: Math.floor(elapsed / 1000) });
+    const goal = classroom.metaOf?.(this.sessionKey)?.goal;
+    if (goal) this.row(card, 'dsh-grind-wb-goal').textContent = goal;
+    const points = this.options.points ?? classroom.pointsOf?.(this.sessionKey);
+    if (points?.length) {
+      const list = card.appendChild(card.ownerDocument.createElement('ul'));
+      for (const point of points) list.appendChild(card.ownerDocument.createElement('li')).textContent = point;
+    }
+    if (integrations?.onOpenSample) guessButton(card, owner, this.t('wb.sample'), integrations.onOpenSample);
+  }
+
+  private async requestLesson(): Promise<void> {
+    if (this.requestingLesson || this.isRunning()) return;
+    const { classroom, courseId, lessonId } = this.options;
+    this.requestingLesson = true;
+    this.lastRunError = null;
+    this.setStatus('');
+    if (this.waitingSince !== null) this.waitingSince = Date.now();
+    this.renderBoard();
+    try {
+      if (this.view) await classroom.continueLesson(this.sessionKey);
+      else {
+        const view = await classroom.openLesson(courseId, lessonId);
+        if (!this.disposed) this.applyView(classroom.service.peek(this.sessionKey) ?? view);
+      }
+    } catch (error) {
+      this.updateRun(false, toGrindError(error).message);
+    } finally {
+      this.requestingLesson = false;
+      if (!this.disposed) this.renderBoard();
+    }
+  }
+
+  private renderLessonActions(owner: Component): void {
+    const { phase, hasNext } = this.player.getView();
+    if (phase === 'part-end' && !hasNext && !this.isRunning() && !this.requestingLesson) {
+      guessButton(this.groupsHostEl, owner, this.t('wb.continue'), () => void this.requestLesson(), 'dsh-grind-wb-continue dt2-btn-accent');
+    }
+    if (phase !== 'done') return;
+    const { courseId, lessonId, integrations, onBack } = this.options;
+    const card = this.row(this.groupsHostEl, 'dt2-wb-endcard dsh-grind-wb-actions');
+    const add = (key: string, fn?: (course: CourseId, lesson: string) => void): void => {
+      if (fn) guessButton(card, owner, this.t(key), () => fn(courseId, lessonId));
+    };
+    add('wb.quiz', integrations?.onOpenQuiz);
+    add('wb.work', integrations?.onOpenWork);
+    guessButton(card, owner, this.t('wb.retell'), () => {
+      this.retellOpen = true;
+      this.notesOpen = false;
+      this.renderPanels(true);
+    });
+    add('wb.nextLesson', integrations?.onNextLesson);
+    if (onBack) guessButton(card, owner, this.t('wb.backRoute'), onBack);
   }
 
   private setStatus(text: string): void {
@@ -1739,12 +1882,17 @@ export function createWhiteboardRouteRenderer(options: WhiteboardRouteOptions = 
       controller: ctx.controller,
       ...(voice ? { voice } : {}),
       ...(options.pictures ? { pictures: options.pictures } : {}),
-      ...(options.integrations ? { integrations: options.integrations } : {}),
+      integrations: {
+        ...options.integrations,
+        onTitleLoaded: (title) => {
+          ctx.updateChrome({ lessonTitle: title });
+          options.integrations?.onTitleLoaded?.(title);
+        },
+      },
       ...(options.glass !== undefined ? { glass: options.glass } : {}),
       ...(options.autoPlay !== undefined ? { autoPlay: options.autoPlay } : {}),
     });
     ctx.component.addChild(view);
-    ctx.updateChrome({ lessonTitle: classroom.service.peek(view.sessionKey)?.lecture.topic ?? route.lessonId });
     return {
       dispose: () => {
         ctx.component.removeChild(view);

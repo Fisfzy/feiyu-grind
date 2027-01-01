@@ -2,6 +2,8 @@ import { Component as MockComponent } from '@test/obsidian/mock';
 import type { Component as ObsidianComponent } from 'obsidian';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { branchCircuit } from '@/circuit/fixtures';
+import type { GrindEventBus, GrindEventMap } from '@/contracts/events';
 import type { CourseId } from '@/contracts/ids';
 import type { RunId } from '@/contracts/ids';
 import { executeTeachingTool } from '@/contracts/tools';
@@ -10,11 +12,12 @@ import { LectureClassroom } from '@/core/lecture/classroom';
 import { InMemoryLecturePersistence } from '@/core/lecture/persistence';
 import { LectureService } from '@/core/lecture/service';
 import { openRetell } from '@/core/model/lecture/retell';
-import type { LessonSheet } from '@/core/model/lecture/types';
+import type { Action, LessonSheet, Revise } from '@/core/model/lecture/types';
 import { createListenTool } from '@/core/tools/lecture/listen';
 import { FeynmanRetellSession } from '@/core/voice/retellSession';
 import { circledFromRegion, circledFromText } from '@/views/board/circle';
-import type { LessonExportPort, LessonExportRequest, LessonExportResult } from '@/views/board/ports';
+import * as boardMount from '@/views/board/mount';
+import type { LessonExportPort, LessonExportRequest, LessonExportResult, WhiteboardIntegrationPorts } from '@/views/board/ports';
 import { createWhiteboardRouteRenderer,WhiteboardClassroomView } from '@/views/board/WhiteboardView';
 import { createShellControls } from '@/views/shared/controls';
 import { createI18n } from '@/views/shared/i18n';
@@ -52,6 +55,7 @@ const boards = new Set<MockComponent>();
 afterEach(() => {
   for (const owner of boards) owner.unload();
   boards.clear();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -66,7 +70,26 @@ const sheetFixture: LessonSheet = {
   careful: ['速度大不代表加速度大'],
 };
 
-async function harness(options: { exportLesson?: LessonExportPort } = {}) {
+async function harness(options: {
+  exportLesson?: LessonExportPort;
+  integrations?: WhiteboardIntegrationPorts;
+  empty?: boolean;
+  action?: Action;
+  last?: boolean;
+  autoPlay?: boolean;
+} = {}) {
+  const listeners = new EventTarget();
+  const events = {
+    subscribe(name: string, cb: (payload: unknown) => void) {
+      const listener = (event: Event): void => cb((event as CustomEvent).detail);
+      listeners.addEventListener(name, listener);
+      return () => listeners.removeEventListener(name, listener);
+    },
+  } as unknown as GrindEventBus;
+  const emit = <K extends keyof GrindEventMap>(name: K, detail: GrindEventMap[K]): void => {
+    listeners.dispatchEvent(new CustomEvent(name, { detail }));
+  };
+  const onBack = vi.fn();
   const persistence = new InMemoryLecturePersistence();
   const service = new LectureService(persistence);
   const prompts: LecturePromptRequest[] = [];
@@ -77,10 +100,10 @@ async function harness(options: { exportLesson?: LessonExportPort } = {}) {
   const lessonId = 'l1';
   const sessionKey = 'courseV--l1';
   await service.start({ sessionId: sessionKey, topic: '牛顿第二定律', locale: 'zh' });
-  await service.addSegment(sessionKey, {
+  if (!options.empty) await service.addSegment(sessionKey, {
     kind: 'lesson',
     title: '从合力到加速度',
-    steps: [
+    steps: options.action ? [{ say: '看这一行。', do: options.action }] : [
       { say: '先看合力与加速度。', do: { type: 'write', id: 'w1', text: '合力改变速度，$F = ma$' } },
       { say: '看这条曲线。', do: { type: 'plot', id: 'plot1', fn: 'x^2', xMin: 0, xMax: 4 } },
       {
@@ -88,7 +111,7 @@ async function harness(options: { exportLesson?: LessonExportPort } = {}) {
         do: { type: 'ask', question: '力越大加速度？', options: ['越大', '越小'], answer: '越大', replies: ['对，F等于ma。', '不对，二者成正比。', '答案是越大。'] },
       },
     ],
-    last: false,
+    last: options.last ?? false,
     wonder: ['为什么力和加速度成正比？'],
   });
 
@@ -106,12 +129,16 @@ async function harness(options: { exportLesson?: LessonExportPort } = {}) {
     classroom,
     i18n,
     voice,
-    integrations: options.exportLesson ? { exportLesson: options.exportLesson } : undefined,
+    events,
+    onBack,
+    points: ['合力的方向'],
+    autoPlay: options.autoPlay,
+    integrations: options.exportLesson ? { exportLesson: options.exportLesson } : options.integrations,
     glass: true,
   });
   (owner as unknown as ObsidianComponent).addChild(view);
   await view.whenReady();
-  return { view, owner, service, persistence, classroom, prompts, voice, container, sessionKey, courseId, lessonId };
+  return { emit, onBack, view, owner, service, persistence, classroom, prompts, voice, container, sessionKey, courseId, lessonId };
 }
 
 describe('WhiteboardClassroomView', () => {
@@ -297,7 +324,8 @@ describe('WhiteboardClassroomView', () => {
 
     view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-raise-hand')!.click();
     await settleAsync();
-    expect(service.requireView(sessionKey).lecture.raised).toBe(true);
+    expect(service.requireView(sessionKey).lecture.raised).toBeFalsy();
+    expect(service.requireView(sessionKey).lecture.hands ?? []).toHaveLength(0);
 
     const circled = { at: 's1:0', spots: ['u0-3'], words: '合力改变速度' };
     view.setCircled(circled);
@@ -309,9 +337,201 @@ describe('WhiteboardClassroomView', () => {
     view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-send-question')!.click();
     await settleAsync(25);
     const latestHands = service.requireView(sessionKey).lecture.hands ?? [];
+    expect(latestHands).toHaveLength(1);
     expect(latestHands.at(-1)?.asked?.words).toBe('合力改变速度');
     expect(prompts.at(-1)?.expectedTool).toBe('whiteboard_teach');
     expect(prompts.at(-1)?.text).toContain('圈住的这一步为什么成立？');
+  });
+
+  it('interrupts locally, resumes on toggle or Escape and submits a quick question only once', async () => {
+    const { view, classroom, service, sessionKey } = await harness();
+    const raise = vi.spyOn(classroom, 'raiseHand');
+    const ask = vi.spyOn(classroom, 'ask');
+    const resume = vi.spyOn(view.player, 'resume');
+    const hand = view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-raise-hand')!;
+    const question = view.el.querySelector<HTMLTextAreaElement>('[data-role="question-input"]')!;
+    view.player.play();
+    hand.click();
+    expect(view.player.getView().phase).toBe('interrupted');
+    hand.click();
+    hand.click();
+    question.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(resume).toHaveBeenCalledTimes(2);
+    expect(hand.getAttribute('aria-expanded')).toBe('false');
+    expect(raise).not.toHaveBeenCalled();
+    expect(ask).not.toHaveBeenCalled();
+    expect(service.requireView(sessionKey).lecture.hands ?? []).toHaveLength(0);
+    hand.click();
+    const chips = view.el.querySelectorAll<HTMLButtonElement>('.dsh-grind-wb-quick-ask button');
+    expect(chips).toHaveLength(3);
+    chips[0]!.click();
+    expect(document.activeElement).toBe(question);
+    expect(question.value).toBe('举个例子');
+    const send = view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-send-question')!;
+    send.click();
+    send.click();
+    expect(view.el.querySelector('[data-role="status"]')?.textContent).toBe('正在请导师解答…');
+    await settleAsync();
+    expect(ask).toHaveBeenCalledExactlyOnceWith(sessionKey, { text: '举个例子' });
+    expect(service.requireView(sessionKey).lecture.hands).toHaveLength(1);
+    expect(hand.getAttribute('aria-expanded')).toBe('false');
+    expect(resume).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a failed question editable and surfaces its error', async () => {
+    const { view, classroom } = await harness();
+    vi.spyOn(classroom, 'ask').mockRejectedValueOnce(new Error('发送失败'));
+    view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-raise-hand')!.click();
+    const input = view.el.querySelector<HTMLTextAreaElement>('[data-role="question-input"]')!;
+    input.value = '为什么？';
+    view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-send-question')!.click();
+    await settleAsync();
+    expect(input.value).toBe('为什么？');
+    expect(view.el.querySelector('[data-role="status"]')?.textContent).toContain('发送失败');
+    expect(view.el.querySelector<HTMLElement>('.dt2-wb-raise')!.hidden).toBe(false);
+  });
+
+  it('tracks preparation, filters events, retries and plays the first incoming lesson', async () => {
+    vi.useFakeTimers();
+    const onOpenSample = vi.fn(), onTitleLoaded = vi.fn();
+    const { view, service, sessionKey, courseId, classroom, emit, onBack } = await harness({
+      empty: true, integrations: { onOpenSample, onTitleLoaded, getDefaultRate: () => 1.5 },
+    });
+    const start = { courseId, runId: 'run1' as RunId, revision: 2, kind: 'teaching' as const };
+    emit('run:started', start);
+    const card = (): HTMLElement => view.el.querySelector<HTMLElement>('.dt2-wb-wait')!;
+    expect(card().querySelector('.dt2-face')).not.toBeNull();
+    expect(card().textContent).toContain('导师正在备课写板书…');
+    expect(card().textContent).toContain('合力的方向');
+    expect(onTitleLoaded).toHaveBeenCalledExactlyOnceWith('牛顿第二定律');
+    expect(view.player.getView().rate).toBe(1.5);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(card().textContent).toContain('2 秒');
+    card().querySelector('button')!.click();
+    expect(onOpenSample).toHaveBeenCalledOnce();
+    const failure = { ...start, error: { code: 'timeout' as const, message: '连接超时' } };
+    emit('run:error', { ...failure, courseId: 'other' as CourseId });
+    emit('run:error', { ...failure, runId: 'older' as RunId });
+    expect(card().textContent).not.toContain('连接超时');
+    emit('run:error', failure);
+    expect(card().textContent).toContain('连接超时');
+    const retry = vi.spyOn(classroom, 'continueLesson').mockResolvedValueOnce();
+    card().querySelectorAll('button')[1]!.click();
+    expect(onBack).toHaveBeenCalledOnce();
+    card().querySelector<HTMLButtonElement>('.dsh-grind-wb-retry')!.click();
+    expect(retry).toHaveBeenCalledExactlyOnceWith(sessionKey);
+    expect(card().textContent).not.toContain('连接超时');
+    emit('agent:status-changed', { courseId, status: 'running' });
+    await service.addSegment(sessionKey, {
+      kind: 'lesson', title: '开始', last: false, steps: [{ say: '牛顿定律', do: { type: 'write', id: 'a', text: 'F=ma' } }],
+    });
+    expect(card()).toBeNull();
+    expect(view.player.getView().phase).toBe('playing');
+    expect(onTitleLoaded).toHaveBeenCalledOnce();
+  });
+
+  it('offers retry after an idle timeout and respects disabled autoplay', async () => {
+    vi.useFakeTimers();
+    const { view, service, sessionKey } = await harness({ empty: true, autoPlay: false });
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(view.el.querySelector('.dt2-wb-wait')?.textContent).toContain('再叫一次');
+    await service.addSegment(sessionKey, {
+      kind: 'lesson', title: '开始', last: false, steps: [{ say: '定律', do: { type: 'write', id: 'a', text: 'F=ma' } }],
+    });
+    expect(view.player.getView().phase).toBe('ready');
+  });
+
+  it('uses only the inline schematic guess and advances on reveal', async () => {
+    const { view } = await harness({ action: { type: 'schematic', id: 'test', circuit: branchCircuit(), guess: '电流是多少？' } });
+    view.player.play();
+    expect(view.player.getView().phase).toBe('guessing');
+    expect(view.el.querySelector('[data-panel="guess"]')).toBeNull();
+    view.el.querySelector<HTMLButtonElement>('[data-dc-action="reveal-guess"]')!.click();
+    expect(view.player.getView().phase).not.toBe('guessing');
+  });
+
+  it('keeps the retell session connected to run changes and one-shot circle requests', async () => {
+    const running = vi.fn(), picked = vi.fn();
+    const { view, emit, courseId } = await harness({ integrations: {
+      renderRetell: (host, ctx) => {
+        const request = host.appendChild(document.createElement('button'));
+        request.dataset.role = 'request-spot';
+        ctx.owner.registerDomEvent(request, 'click', () => {
+          ctx.onCoveredChange?.(false);
+          ctx.requestBoardSpot?.(picked);
+        });
+        ctx.onCoveredChange?.(true);
+        return ctx.subscribeRunning?.(running);
+      },
+    } });
+    const toggle = view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-toggle-retell')!;
+    toggle.click();
+    expect(view.el.querySelector('.dt2-wb-board.is-board-covered')).not.toBeNull();
+    expect(running).toHaveBeenLastCalledWith(false);
+    emit('agent:status-changed', { courseId, status: 'running' });
+    expect(running).toHaveBeenLastCalledWith(true);
+    view.el.querySelector<HTMLButtonElement>('[data-role="request-spot"]')!.click();
+    expect(view.el.dataset.circleMode).toBe('true');
+    expect(view.el.querySelector('.dt2-wb-board.is-board-covered')).toBeNull();
+    const spot = { at: 's1:0', spots: ['u0-3'], words: '合力' };
+    view.setCircled(spot);
+    view.setCircled(null);
+    expect(view.el.dataset.circleMode).toBe('false');
+    expect(picked).toHaveBeenCalledExactlyOnceWith(spot);
+    toggle.click();
+    emit('agent:status-changed', { courseId, status: 'idle' });
+    expect(running).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves a chalk revision when the learner asks about their edits', async () => {
+    const mount = vi.spyOn(boardMount, 'mountChalkBoard').mockImplementation(() => () => undefined);
+    const { view, classroom, sessionKey } = await harness({ action: {
+      type: 'chalk', domain: 'incline', id: 'slope', parts: [
+        { kind: 'plane', id: 'p', angle: 30, g: 10, static: 1 },
+        { kind: 'block', id: 'b', on: 'p', m: 2, state: 'rest' },
+      ],
+    } });
+    const ask = vi.spyOn(classroom, 'ask').mockResolvedValue(view.view!);
+    view.player.play();
+    const props = mount.mock.calls.at(-1)![1];
+    const edit: Revise = { type: 'revise', target: 'slope', focus: ['p'] };
+    if ('item' in props) props.onAsk?.('看看修改', edit);
+    expect(ask).toHaveBeenCalledExactlyOnceWith(sessionKey, { text: '看看修改', edit });
+  });
+
+  it('offers continuation only between parts when no run is active', async () => {
+    const { view, emit, classroom, courseId, sessionKey } = await harness({ action: { type: 'write', id: 'a', text: '开始' } });
+    const more = vi.spyOn(classroom, 'continueLesson').mockResolvedValue();
+    view.player.setInstant(true);
+    view.player.play();
+    view.player.nextStep();
+    expect(view.player.getView().phase).toBe('part-end');
+    expect(view.el.querySelector('.dsh-grind-wb-continue')?.textContent).toBe('继续讲');
+    emit('run:started', { courseId, runId: 'r' as RunId, kind: 'teaching', revision: 1 });
+    expect(view.el.querySelector('.dsh-grind-wb-continue')).toBeNull();
+    emit('run:finished', { courseId, runId: 'r' as RunId, stopReason: 'end_turn', revision: 2 });
+    view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-continue')!.click();
+    expect(more).toHaveBeenCalledExactlyOnceWith(sessionKey);
+  });
+
+  it('offers lesson actions and pace controls with the current course and lesson', async () => {
+    const onOpenQuiz = vi.fn(), onOpenWork = vi.fn(), onNextLesson = vi.fn(), onSetPace = vi.fn(async () => undefined);
+    const { view, courseId, lessonId, onBack } = await harness({
+      action: { type: 'write', id: 'a', text: '总结' }, last: true,
+      integrations: { onOpenQuiz, onOpenWork, onNextLesson, onSetPace },
+    });
+    view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-slower')!.click();
+    expect(onSetPace).toHaveBeenCalledWith(courseId, lessonId, 'slower');
+    view.player.setInstant(true);
+    view.player.play();
+    view.player.nextStep();
+    expect(view.player.getView().phase).toBe('done');
+    const buttons = view.el.querySelectorAll<HTMLButtonElement>('.dt2-wb-endcard button');
+    expect([...buttons].map(btn => btn.textContent)).toEqual(['去做小测', '去写作业', '换我来讲', '下一节', '返回路线']);
+    buttons.forEach(btn => btn.click());
+    for (const fn of [onOpenQuiz, onOpenWork, onNextLesson]) expect(fn).toHaveBeenCalledWith(courseId, lessonId);
+    expect(onBack).toHaveBeenCalledOnce();
+    expect(view.el.querySelector('.dsh-grind-wb-toggle-retell')?.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('supports pure circle helpers from text and mocked DOM regions', () => {
@@ -458,7 +678,7 @@ describe('WhiteboardClassroomView', () => {
   });
 
   it('mounts through createWhiteboardRouteRenderer and cleans up via route dispose', async () => {
-    const { classroom } = await harness();
+    const { classroom, courseId } = await harness();
     const owner = new MockComponent();
     owner.load();
     const container = document.createElement('div');
@@ -474,7 +694,7 @@ describe('WhiteboardClassroomView', () => {
       markdown: async () => undefined,
       data: {},
       signal: new AbortController().signal,
-      route: { kind: 'whiteboard', courseId: 'courseR' as CourseId, lessonId: 'l1' },
+      route: { kind: 'whiteboard', courseId, lessonId: 'l1' },
       lastStudy: undefined,
       navigate: () => undefined,
       back: vi.fn(),
@@ -488,6 +708,7 @@ describe('WhiteboardClassroomView', () => {
     expect(ctx.back).toHaveBeenCalledOnce();
     const mounted: RouteMountResult = result && 'dispose' in result ? result : {};
     await mounted.refresh?.();
+    expect(ctx.updateChrome).toHaveBeenCalledWith({ lessonTitle: '牛顿第二定律' });
     await mounted.dispose?.();
     expect(container.querySelector('.dsh-grind-wb')).toBeNull();
     (owner as unknown as ObsidianComponent).unload();

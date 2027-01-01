@@ -19,19 +19,24 @@ export function createExperimentRenderPort(): ExperimentRenderPort {
     }
     const params = settings(spec, action);
     const end = stopTime(action, params, spec);
-    const duration = spec.duration(params);
-    const clock = action.guess
-      ? 0
-      : context.durationMs > 0
-        ? (context.elapsedMs / context.durationMs) * duration
-        : end;
+    const clock = (): number => {
+      if (context.held ?? context.turn?.waiting) return 0;
+      const elapsed = context.elapsedMs;
+      const duration = context.durationMs;
+      if (!Number.isFinite(elapsed) || duration <= 0) return end;
+      return Math.max(0, Math.min(1, elapsed / duration)) * end;
+    };
     const bench = createLabBench(container, {
       name: action.model,
       params,
       zh,
-      clock: Number.isFinite(clock) ? Math.max(0, clock) : 0,
+      clock: clock(),
+      lesson: context,
+      ...(context.onPauseLesson ? { onPauseLesson: context.onPauseLesson } : {}),
       ...(action.focus ? { focus: action.focus } : {}),
     });
+    const off = context.onFrame?.(() => bench.followLesson(clock()));
+    if (off) context.owner.register(off);
     return () => bench.destroy();
   };
 }

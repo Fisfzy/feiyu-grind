@@ -56,6 +56,51 @@ describe('native board renderers', () => {
     expect(host.querySelector('code')?.textContent).toBe('$raw$');
   });
 
+  it('mounts every derivation row and code unit before the first progressive frame', () => {
+    const owner = new MockComponent() as unknown as Component;
+    owner.load();
+    const host = document.createElement('div');
+    const segment = segmentWith([
+      { type: 'derive', id: 'd', lines: [{ tex: 'a=b' }, { tex: 'b=c' }, { tex: 'c=d' }] },
+      { type: 'write', id: 'w', text: '```\nif (x) {\n  f();\n}\n```' },
+    ]);
+    const group = foldBoard(orderBeats([segment], new Map(), new Set()))[0]!;
+    renderGroup(host, group, segment, makeContext(owner, { progressOf: () => 0.25 }));
+    const rows = host.querySelectorAll<HTMLElement>('[data-kind="derive"] [data-u]');
+    expect([...rows].map(row => row.style.display)).toEqual(['', 'none', 'none']);
+    expect(rows[2]!.querySelector('math')).not.toBeNull();
+    const units = host.querySelectorAll('.kind-code [data-u]');
+    expect(units.length).toBeGreaterThan(2);
+    expect(units[0]!.classList.contains('dsh-grind-wb-unit-hidden')).toBe(false);
+    expect(units[units.length - 1]!.classList.contains('dsh-grind-wb-unit-hidden')).toBe(true);
+    expect([...units].map(el => el.textContent).join('')).toContain('  f();');
+    owner.unload();
+  });
+
+  it('reveals card highlights and notes only when their mark lands', () => {
+    const owner = new MockComponent() as unknown as Component;
+    owner.load();
+    const host = document.createElement('div');
+    const segment = segmentWith([
+      { type: 'term', id: 'term', word: '力', def: '物体间的作用' },
+      { type: 'mark', target: 'term', snippet: '作用', style: 'highlight', note: '相互作用' },
+    ]);
+    const group = foldBoard(orderBeats([segment], new Map(), new Set()))[0]!;
+    let progress = 0;
+    const frames = new Set<() => void>();
+    renderGroup(host, group, segment, makeContext(owner, {
+      activeBeat: 1, progressOf: () => progress, elapsedMsOf: () => progress * 500,
+      onFrame: fn => { frames.add(fn); return () => frames.delete(fn); },
+    }));
+    expect(host.querySelector('.dsh-grind-wb-mark-highlight')).toBeNull();
+    progress = 0.2;
+    frames.forEach(fn => fn());
+    expect(host.querySelector('.dsh-grind-wb-mark-highlight')?.textContent).toContain('作用');
+    expect(host.querySelector('.dsh-grind-wb-note')?.textContent).toBe('相互作用');
+    owner.unload();
+    expect(frames.size).toBe(0);
+  });
+
   it('renders formulas, cards, diagrams, plots, planes, tables and timelines with native DOM and SVG', () => {
     const owner = new MockComponent() as unknown as Component;
     owner.load();

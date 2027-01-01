@@ -1,10 +1,14 @@
+import { Component as MockComponent } from '@test/obsidian/mock';
+import type { Component } from 'obsidian';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { modelOf } from '@/core/model/lecture/physics/registry';
 import { activeRootCount } from '@/labs/runtime';
+import { renderItem } from '@/views/board/render';
 import { createLabBench } from '@/views/labs/LabBench';
 import { createLabsView } from '@/views/labs/LabsView';
 import { renderExperimentPort } from '@/views/labs/renderExperiment';
+import { LecturePlayer } from '@/whiteboard/player';
 
 function pressKey(el: Element, key: string, shiftKey = false): void {
   el.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
@@ -91,6 +95,40 @@ describe('lab workbench interactions', () => {
     expect(raf).toHaveBeenCalled();
     bench.destroy();
     expect(cancel).toHaveBeenCalled();
+    expect(activeRootCount()).toBe(0);
+  });
+
+  it('follows live lecture frames after heldAt clears and detaches when the board unloads', () => {
+    const owner = new MockComponent() as unknown as Component;
+    owner.load();
+    const frames = new Set<() => void>();
+    const player = new LecturePlayer({ offline: true });
+    let held = true;
+    let elapsed = 250;
+    vi.spyOn(player, 'heldAt').mockImplementation(beat => held && beat === 2);
+    const action = { type: 'physics', id: 'x', model: 'spring', guess: 'Where will it stop?' } as const;
+    renderItem(host, { kind: 'physics', beat: 2, at: 's1:2', action, moves: [] }, {
+      owner, player, locale: 'en', activeBeat: 2,
+      t: key => key, progressOf: () => elapsed / 1000, elapsedMsOf: () => elapsed, durationMsOf: () => 1000,
+      onAnswer: vi.fn(), onWonder: vi.fn(), onReplayPart: vi.fn(), onCorrect: vi.fn(), onRedraw: vi.fn(),
+      getPicture: () => undefined, requestPicture: vi.fn(), labStore: new Map(),
+      renderExperiment: renderExperimentPort,
+      onFrame: fn => { frames.add(fn); return () => frames.delete(fn); },
+    });
+    const time = host.querySelector<HTMLInputElement>('[data-lab-time]')!;
+    expect(time.valueAsNumber).toBe(0);
+    expect(frames.size).toBe(1);
+    held = false;
+    frames.forEach(fn => fn());
+    const released = time.valueAsNumber;
+    expect(released).toBeGreaterThan(0);
+    elapsed = 500;
+    frames.forEach(fn => fn());
+    expect(time.valueAsNumber).toBeCloseTo(released * 2);
+    owner.unload();
+    player.dispose();
+    expect(frames.size).toBe(0);
+    expect(host.querySelector('.dsh-grind-lab')).toBeNull();
     expect(activeRootCount()).toBe(0);
   });
 

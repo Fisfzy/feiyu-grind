@@ -19,6 +19,7 @@ import {
   studies,
 } from '@/labs/registry';
 
+import type { ExperimentRenderContext } from '../board/ports';
 import { mountLabStyles } from './styles';
 import { renderTracePlot } from './tracePlot';
 
@@ -27,6 +28,7 @@ export interface LabBenchOptions {
   params?: Params;
   zh?: boolean;
   clock?: number;
+  lesson?: ExperimentRenderContext;
   autoplay?: boolean;
   compact?: boolean;
   focus?: string;
@@ -49,6 +51,7 @@ export interface LabBenchController {
   getState(): LabBenchSnapshot;
   setParams(patch: Params): void;
   seek(time: number): void;
+  followLesson(time: number): void;
   setPlaying(playing: boolean): void;
   startPrediction(): void;
   revealPrediction(): void;
@@ -92,6 +95,7 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
       getState: () => ({ name, params: {}, t: 0, running: false, comparing: false, predictionPhase: null, predictionValue: undefined }),
       setParams: () => {},
       seek: () => {},
+      followLesson: () => {},
       setPlaying: () => {},
       startPrediction: () => {},
       revealPrediction: () => {},
@@ -122,12 +126,22 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
   let origin: Params = originFor(p);
   let t = Math.max(0, options.clock ?? 0);
   let running = options.autoplay === true;
+  const lesson = options.lesson;
+  let held = lesson?.held ?? lesson?.turn?.waiting ?? false;
+  let following = !!lesson;
+  let advancing = false;
   let slow = false;
   let pair: Params | null = null;
 
   let showTraces = false;
+  let momentParams: Params | undefined;
+  let lastFormula: string | undefined;
 
   let prediction: PredictionState | null = options.predict ? createInitialPrediction() : null;
+  const guess = lesson?.turn?.guess?.[0];
+  if (!held && guess !== undefined && !lesson?.moves?.length && !lesson?.again && scaleOf(name, p)) {
+    prediction = { phase: 'done', value: guess };
+  }
   let handles: LabSceneHandle[] = [];
   let rafId: number | null = null;
   let lastStamp = 0;
@@ -136,6 +150,16 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
   root.className = 'dsh-grind-lab dt2-lab';
   root.setAttribute('data-model', name);
   root.setAttribute('aria-label', zh ? spec.title : spec.en);
+  if (lesson) {
+    root.inert = held;
+    const takeControl = (): void => {
+      if (!following || held) return;
+      following = advancing = false;
+      lesson.onPauseLesson?.();
+    };
+    root.addEventListener('pointerdown', takeControl, { signal, capture: true });
+    root.addEventListener('keydown', takeControl, { signal, capture: true });
+  }
 
   const header = doc.createElement('header');
   const titleWrap = doc.createElement('div');
@@ -315,7 +339,7 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
   }
 
   function localEnd(params: Params = p): number {
-    return Math.max(spec!.duration(params), options.clock !== undefined && t > 0 ? 0 : 0);
+    return Math.max(spec!.duration(params), 0);
   }
 
   function duration(): number {
@@ -498,12 +522,13 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
     if (!pair && handles[0] && pair === null && handles[0].el.getAttribute('data-setup') !== null) {
       handles[0].el.removeAttribute('data-setup');
     }
-    const activeHands = prediction && prediction.phase !== 'done' ? null : hands;
+    const activeHands = held || (prediction && prediction.phase !== 'done') ? null : hands;
+    const still = !running && !advancing;
     if (pair) {
-      handles[0]!.update({ p: pair, t: timeFor(pair, t), marker, counterpart: p, still: !running, hands: null });
-      handles[1]!.update({ p, t: timeFor(p, t), marker, counterpart: pair, still: !running, hands: activeHands });
+      handles[0]!.update({ p: pair, t: timeFor(pair, t), marker, counterpart: p, still, hands: null });
+      handles[1]!.update({ p, t: timeFor(p, t), marker, counterpart: pair, still, hands: activeHands });
     } else if (handles[0]) {
-      handles[0].update({ p, t: timeFor(p, t), marker, still: !running, hands: activeHands, counterpart: undefined });
+      handles[0].update({ p, t: timeFor(p, t), marker, still, hands: activeHands, counterpart: undefined });
     }
   }
 
@@ -550,21 +575,28 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
       chip.textContent = `${zh ? m.label : m.en} = ${reading(m)}${m.unit && !String(reading(m)).includes(m.unit) ? ` ${m.unit}` : ''}`;
       metricsRow.appendChild(chip);
     });
-    formulaBox.replaceChildren();
-    if (sample.formula) renderMathInto(formulaBox, sample.formula.includes('\\') ? `$${sample.formula}$` : sample.formula);
+    if (lastFormula !== sample.formula) {
+      lastFormula = sample.formula;
+      formulaBox.replaceChildren();
+      if (lastFormula) renderMathInto(formulaBox, lastFormula.includes('\\') ? `$${lastFormula}$` : lastFormula);
+    }
     noteBox.textContent = sample.issue ?? sample.note ?? '';
     if (sample.issue) noteBox.setAttribute('role', 'alert');
     else noteBox.removeAttribute('role');
 
-    momentsRow.replaceChildren();
-    for (const m of moments(name, p, durationFor(p))) {
-      const b = doc.createElement('button');
-      b.type = 'button';
-      b.className = 'dt2-btn dt2-btn-quiet';
-      b.setAttribute('data-lab-moment', m.key);
-      b.textContent = zh ? m.zh : m.en;
-      b.addEventListener('click', () => { stop(m.t); }, { signal });
-      momentsRow.appendChild(b);
+    // Narration changes the clock every frame, but the available stops depend only on the setup.
+    if (momentParams !== p) {
+      momentParams = p;
+      momentsRow.replaceChildren();
+      for (const m of moments(name, p, durationFor(p))) {
+        const b = doc.createElement('button');
+        b.type = 'button';
+        b.className = 'dt2-btn dt2-btn-quiet';
+        b.setAttribute('data-lab-moment', m.key);
+        b.textContent = zh ? m.zh : m.en;
+        b.addEventListener('click', () => { stop(m.t); }, { signal });
+        momentsRow.appendChild(b);
+      }
     }
 
     if (tracesBox.hidden !== !showTraces) tracesBox.hidden = !showTraces;
@@ -618,7 +650,7 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
     const am = aMetrics[focusIdx] ?? aMetrics[0];
     const bm = bMetrics[focusIdx] ?? bMetrics[0];
     if (am && bm) items.push(`A ${measured(am)} · B ${measured(bm)}`);
-    pairSummary.textContent = items.join('　');
+    pairSummary.textContent = items.join('\u3000');
   }
 
   function syncAll(): void {
@@ -782,6 +814,16 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
     },
     seek(time) {
       stop(time);
+    },
+    followLesson(time) {
+      if (disposed || !following || running || !Number.isFinite(time)) return;
+      const waiting = lesson?.held ?? lesson?.turn?.waiting ?? false;
+      const next = waiting ? 0 : Math.max(0, Math.min(time, duration()));
+      if (waiting === held && next === t) return;
+      held = root.inert = waiting;
+      advancing = !held && next > t && next < duration();
+      t = next;
+      syncAll();
     },
     setPlaying(playing) {
       running = playing;
