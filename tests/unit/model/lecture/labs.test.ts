@@ -12,10 +12,22 @@ import { modelLine } from '../../../../src/core/protocols/physics.js'
 import { lesson, topics as offline } from '../fixtures/tools/lessons/labs/cases.js'
 import { examples as physics } from '../fixtures/tools/lessons/labs/physics.js'
 import { examples } from '../fixtures/tools/lessons/labs/subjects.js'
+import { examples as bioenergetics } from './labs/bioenergetics.js'
+import { examples as biomol } from './labs/biomol.js'
+import { examples as bjtguide } from './labs/bjtguide.js'
+import { examples as dynamicsys } from './labs/dynamicsys.js'
+import { examples as mathlens } from './labs/mathlens.js'
+import { examples as mechanisms } from './labs/mechanisms.js'
+import { examples as signalguide } from './labs/signalguide.js'
+import { examples as sysarch } from './labs/sysarch.js'
 
-const topics={...physics,...examples}
+const added = { ...bioenergetics, ...biomol, ...bjtguide, ...dynamicsys, ...mathlens, ...mechanisms, ...signalguide, ...sysarch }
+const topics = { ...physics, ...examples, ...added }
 it('学科实验不能覆盖旧物理课的模型编号',()=>{
-  expect(Object.keys(offline).sort()).toEqual(Object.keys(topics).sort())
+  expect(Object.keys(offline)).toHaveLength(426)
+  expect(Object.keys(added)).toHaveLength(34)
+  expect(Object.keys(topics)).toHaveLength(460)
+  expect(Object.keys({...offline,...added}).sort()).toEqual(Object.keys(topics).sort())
   expect(Object.keys(examples).filter(key=>Object.hasOwn(physics,key))).toEqual([])
 })
 
@@ -29,7 +41,7 @@ describe('离线试讲、本地模型、导师回执', () => {
     expect(study.source).not.toContain('`')
     for (const formula of study.tex) expect(renderToString(formula, {throwOnError:true})).toContain('katex')
     for (const zh of [true,false]) {
-      const {steps} = lesson(name,zh)
+      const {steps} = lesson(name,zh,topics)
       const bad = checkSteps({steps,kind:'lesson',checkTex:()=>null,onBoard:new Map()})
       expect(bad).toEqual([])
       let action: PhysicsAction | undefined

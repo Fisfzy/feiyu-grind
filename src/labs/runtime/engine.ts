@@ -479,6 +479,11 @@ function setProp(el: Element, name: string, value: unknown, oldValue: unknown, i
   if (name === 'checked' && 'checked' in el) {
     (el as HTMLInputElement).checked = Boolean(value);
   }
+  // SVG data and ARIA values distinguish "false" from an absent attribute.
+  if (typeof value === 'boolean' && (name.startsWith('data-') || name.startsWith('aria-'))) {
+    el.setAttribute(attr, String(value));
+    return;
+  }
   if (value === undefined || value === null || value === false) {
     el.removeAttribute(attr);
     return;

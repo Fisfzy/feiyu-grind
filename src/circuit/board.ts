@@ -1,3 +1,4 @@
+import { drawnOnly } from '@/core/model/circuit/drawn';
 import type { Rewire } from '@/core/model/circuit/lesson';
 import { predictDC, rewired } from '@/core/model/circuit/lesson';
 import type { Circuit, Schematic } from '@/core/model/circuit/plan';
@@ -5,9 +6,12 @@ import { num } from '@/core/model/circuit/plan';
 import { measured, solveDC } from '@/core/model/circuit/solve';
 import { circuitStart, levelOf, solve } from '@/core/model/lecture/circuit';
 import type { CircuitAction } from '@/core/model/lecture/types';
+import { renderMathInto } from '@/labs/native/shims';
 import { ensureSvgEnvironment } from '@/labs/runtime/svg-env';
 
 import { renderDrawing } from './drawing';
+import type { CircuitContext } from './pending';
+import { derivedTrace, pendingCircuit } from './pending';
 import { html, svg } from './svg';
 import type { WorkpadController } from './workpad';
 import { createWorkpad } from './workpad';
@@ -154,6 +158,7 @@ export function mountBulbBoard(container: HTMLElement, options: BulbBoardOptions
 export interface SchematicBoardOptions {
   schematic: Schematic | Circuit;
   moves?: readonly Rewire[];
+  context?: CircuitContext;
   guess?: boolean;
   zh?: boolean;
   editable?: boolean;
@@ -174,14 +179,21 @@ export function mountSchematicBoard(container: HTMLElement, options: SchematicBo
   const baseAction: Schematic = isSchematic(options.schematic)
     ? options.schematic
     : { type: 'schematic', id: 'custom', circuit: options.schematic };
-  const folded = (options.moves ?? []).reduce<Schematic>((acc, move) => rewired(acc, move), baseAction);
+  const moves = options.moves ?? options.context?.item.moves.map(({ action }) => action) ?? [];
+  const last = moves.at(-1);
+  const before = last ? moves.slice(0, -1).reduce(rewired, baseAction) : baseAction;
+  const folded = last ? rewired(before, last) : baseAction;
   const d = folded.circuit;
-  const root = html(doc, 'div', { class: 'dt2-dc', 'data-dc-mode': options.guess ? 'predict' : 'board' });
+  const wiring = drawnOnly(d);
+  const guess = options.guess ?? Boolean(baseAction.guess && !last);
+  const blind = !guess && options.context && pendingCircuit(options.context);
+  const mode = wiring ? 'wiring' : blind ? 'question' : guess ? 'predict' : 'board';
+  const root = html(doc, 'div', { class: 'dt2-dc', 'data-dc-mode': mode });
   container.appendChild(root);
 
   let workpad: WorkpadController | null = null;
   let exploring = false;
-  let revealed = !options.guess;
+  let revealed = !guess;
   let guessText = '';
   let guessFeedbackText = '';
   let drawAbort = new AbortController();
@@ -209,13 +221,30 @@ export function mountSchematicBoard(container: HTMLElement, options: SchematicBo
     workpad?.destroy();
     workpad = null;
     root.replaceChildren();
+    if (wiring) {
+      if (folded.label) renderMathInto(root.appendChild(html(doc, 'strong')), folded.label);
+      const fresh = last?.circuit && !last.trace
+        ? d.parts.filter((p) => !before.circuit.parts.some((q) => q.id === p.id && q.kind === p.kind)).map((p) => p.id)
+        : [];
+      root.appendChild(renderDrawing(doc, {
+        circuit: d,
+        emphasis: fresh.length ? fresh : folded.trace?.split('-') ?? [],
+        along: !fresh.length,
+      }, drawAbort.signal, zh ? 'zh' : 'en'));
+      return;
+    }
+    const p = d.parts.find((q) => q.id === folded.trace);
+    if (blind && options.context) {
+      const emphasis = p?.kind === 'resistor' && derivedTrace(options.context) === p.id ? [p.id] : [];
+      root.appendChild(renderDrawing(doc, { circuit: d, emphasis }, drawAbort.signal, zh ? 'zh' : 'en'));
+      return;
+    }
     const s = solveDC(d);
     if (!s.ok) {
       root.appendChild(html(doc, 'p', { role: 'alert' }, [s.issue[zh ? 0 : 1]]));
       return;
     }
-    if (folded.label) root.appendChild(html(doc, 'strong', {}, [folded.label]));
-    const p = d.parts.find((q) => q.id === folded.trace);
+    if (folded.label && revealed) renderMathInto(root.appendChild(html(doc, 'strong')), folded.label);
     const notes = (d.nodes ?? []).filter((q) => folded.trace === 'nodes' || folded.trace === q.name);
     const pins = notes.map((q) => q.at);
     const netText = notes.length
@@ -223,23 +252,23 @@ export function mountSchematicBoard(container: HTMLElement, options: SchematicBo
       : p ? `${p.id} · ${num(s.part[p.id]!.amps, 4)} A` : (zh ? '总电流 ' : 'Supply ') + `${num(s.total)} A`;
     root.appendChild(renderDrawing(doc, {
       circuit: d,
-      result: revealed || !options.guess ? s : undefined,
-      emphasis: !options.guess && p ? [p.id] : [],
-      pins: !options.guess ? pins : [],
-      paths: !options.guess,
-      running: true,
-      ...(revealed || !options.guess ? { inspect: () => { exploring = true; draw(); } } : {}),
-      ...(revealed || !options.guess ? { select: (id: string) => {
+      result: revealed ? s : undefined,
+      emphasis: revealed && p ? [p.id] : [],
+      pins: revealed ? pins : [],
+      paths: revealed,
+      running: revealed,
+      ...(revealed && options.editable !== false ? { inspect: () => { exploring = true; draw(); } } : {}),
+      ...(revealed ? { select: (id: string) => {
         const part = d.parts.find((item) => item.id === id);
         if (part) root.setAttribute('data-selected-part', part.id);
       } } : {}),
     }, drawAbort.signal, zh ? 'zh' : 'en'));
 
-    if (options.guess && !revealed) {
+    if (!revealed) {
       const row = html(doc, 'div', { class: 'dt2-dc-row' });
       const input = html(doc, 'input', { type: 'number', step: 'any', 'data-dc-guess-input': 'true', 'aria-label': zh ? '预测读数' : 'Predicted reading' });
       input.value = guessText;
-      input.addEventListener('input', () => { guessText = input.value; });
+      input.addEventListener('input', () => { guessText = input.value; }, { signal: drawAbort.signal });
       const revealBtn = html(doc, 'button', { type: 'button', class: 'dt2-dc-btn', 'data-dc-action': 'reveal-guess' }, [zh ? '揭晓读数' : 'Reveal']);
       const feedback = html(doc, 'p', { class: 'dt2-dc-note', 'data-dc-guess-feedback': 'true', 'aria-live': 'polite' });
       revealBtn.addEventListener('click', () => {
@@ -253,7 +282,7 @@ export function mountSchematicBoard(container: HTMLElement, options: SchematicBo
         guessFeedbackText = `${result.close ? (zh ? '猜对了。' : 'Correct. ') : (zh ? '再想想。' : 'Not quite. ')}${result.text}`;
         root.setAttribute('data-guess-close', String(result.close));
         draw();
-      });
+      }, { signal: drawAbort.signal });
       row.append(input, revealBtn);
       root.append(row, feedback);
     } else {
@@ -263,9 +292,9 @@ export function mountSchematicBoard(container: HTMLElement, options: SchematicBo
         `${summary} · ${zh ? '电源供电' : 'Total'} ${num(s.total)} A · ${measured(d, s) ?? ''}`,
       ]));
     }
-    if (options.editable !== false) {
+    if (revealed && options.editable !== false) {
       const editBtn = html(doc, 'button', { type: 'button', class: 'dt2-dc-btn', 'data-dc-action': 'open-workpad' }, [zh ? '改接线' : 'Edit wiring']);
-      editBtn.addEventListener('click', () => { exploring = true; draw(); });
+      editBtn.addEventListener('click', () => { exploring = true; draw(); }, { signal: drawAbort.signal });
       root.appendChild(editBtn);
     }
   };
@@ -274,7 +303,7 @@ export function mountSchematicBoard(container: HTMLElement, options: SchematicBo
   let disposed = false;
   return {
     el: root,
-    getState: () => ({ circuit: d, solved: solveDC(d).ok, ownCircuit: workpad ? workpad.getCircuit() : null }),
+    getState: () => ({ circuit: d, solved: !wiring && solveDC(d).ok, ownCircuit: workpad ? workpad.getCircuit() : null }),
     destroy() {
       if (disposed) return;
       disposed = true;

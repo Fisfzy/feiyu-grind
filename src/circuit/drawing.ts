@@ -1,17 +1,23 @@
+import { drawnOnly, litLeads, pinsOf } from '@/core/model/circuit/drawn';
 import type { Circuit, Part } from '@/core/model/circuit/plan';
 import { between, layout, meter, num, partName, pin } from '@/core/model/circuit/plan';
 import type { Solved } from '@/core/model/circuit/solve';
+import { namesOnFigure } from '@/core/model/lecture/quantity-names';
+import { labelSpans } from '@/labs/native/label';
 import { spot } from '@/labs/native/shims';
 import { ensureSvgEnvironment } from '@/labs/runtime/svg-env';
 
 import type { Glyph, Note } from './paper';
 import { gridPoint, label, page, point, route } from './paper';
 import { attachPress, svg } from './svg';
+import { endMark, GAP, threePin, twoPin } from './symbols';
 
 export interface DrawingProps {
   circuit: Circuit;
   result?: Solved | undefined;
   emphasis?: readonly string[] | undefined;
+  /** Highlight the connecting wires in the given order. */
+  along?: boolean;
   pins?: readonly string[] | undefined;
   paths?: boolean | undefined;
   running?: boolean | undefined;
@@ -25,11 +31,11 @@ export interface DrawingProps {
 
 let drawingSeq = 1;
 
-function details(p: Part, zh: boolean, s?: Solved): string {
-  const value = label(p);
+function details(p: Part, zh: boolean, s: Solved | undefined, drawn: boolean): string {
+  const value = p.note ?? (drawn && p.kind === 'resistor' && p.value === undefined ? '' : label(p));
   const state = p.kind !== 'switch' ? '' : p.closed === undefined ? (zh ? '状态未知' : 'state hidden') : p.closed ? (zh ? '闭合' : 'closed') : (zh ? '断开' : 'open');
   const reading = s?.part[p.id];
-  const poles = p.kind === 'source' || meter(p) ? `+ ${p.a} − ${p.b}` : `${p.a}–${p.b}`;
+  const poles = p.kind === 'source' || meter(p) ? `+ ${p.a} − ${p.b}` : pinsOf(p).join('–');
   const q = [p.id, partName(p, zh), value, state, poles];
   if (reading) {
     if (p.kind !== 'voltmeter') q.push(`${num(p.kind === 'source' ? -reading.amps : reading.amps)} A`);
@@ -72,31 +78,39 @@ function symbol(doc: Document, item: Glyph, pattern: string, lit: boolean): SVGE
       plus(),
       svg(doc, 'text', { 'text-anchor': 'middle', 'font-size': 22, 'font-weight': 650, fill: 'currentColor', stroke: 'none', y: 7, transform: `rotate(${-angle})` }, [p.kind === 'ammeter' ? 'A' : 'V']),
     ];
+    default: return twoPin(doc, p.kind, angle);
   }
 }
 
-function caption(doc: Document, note: Note, paint: string, id: string): SVGGElement {
-  const { x, y, size, lines, fit } = note;
+function caption(doc: Document, note: Note, paint: string, id: string, drawn: boolean): SVGGElement {
+  const { x, y, size, sub, gap, lines, fit } = note;
+  const tall = size + gap + (lines.length - 1) * sub;
   const group = svg(doc, 'g', { 'data-dc-label': id, 'aria-hidden': 'true', fill: paint, 'text-anchor': 'middle', stroke: 'none' });
   lines.forEach((txt, i) => {
     const attrs: Record<string, string | number> = {
-      'font-size': size,
+      'font-size': i ? sub : size,
       'font-weight': i ? 520 : 650,
       x,
-      y: y + (i - (lines.length - 1) / 2) * size + size * 0.34,
+      y: y - tall / 2 + (i ? size + gap + (i - 1) * sub + sub * 0.84 : size * 0.84),
     };
     if (fit && i === lines.length - 1) {
       (attrs).textLength = fit;
       (attrs).lengthAdjust = 'spacingAndGlyphs';
     }
-    group.appendChild(svg(doc, 'text', attrs, [txt]));
+    const name = i === 0 && txt.length > 1 && /^(?:[A-Za-z]{1,5}\d{0,2}|r[πβ])$/.test(txt)
+      ? `${txt[0]}_(${txt.slice(1)})` : namesOnFigure(txt, true);
+    const spans = drawn ? labelSpans(name) : undefined;
+    group.appendChild(svg(doc, 'text', attrs, spans?.map(({ text, dy, fontSize }) =>
+      svg(doc, 'tspan', { dy, 'font-size': fontSize }, [text])) ?? [txt]));
   });
   return group;
 }
 
 /** Builds a native SVG DC circuit drawing; attach under a container with an AbortSignal for cleanup. */
 export function renderDrawing(doc: Document, props: DrawingProps, signal: AbortSignal, locale: 'zh' | 'en' = 'zh'): SVGElement | HTMLElement {
-  const { circuit: d, result: s } = props;
+  const { circuit: d } = props;
+  const drawn = drawnOnly(d);
+  const s = drawn ? undefined : props.result;
   ensureSvgEnvironment();
   const zh = locale === 'zh';
   const tag = `dc${drawingSeq++}`;
@@ -108,7 +122,9 @@ export function renderDrawing(doc: Document, props: DrawingProps, signal: AbortS
     return alert;
   }
   const paper = page(d, g, Boolean(props.connect));
-  const { items, names, captions, box, W, H } = paper;
+  const { items, names, captions, tips, heads, box, W, H } = paper;
+  const lit = props.along && props.emphasis ? litLeads(d, g.leads, props.emphasis) : new Set<number>();
+  const onWay = new Set(g.leads.flatMap((lead, i) => lit.has(i) ? [lead.a, lead.b] : []));
   const net = props.pins?.length && s ? props.pins.map((q) => s.group[q]) : [];
   const color = (q: string): string | undefined => s && net.includes(s.group[q]) ? (net.indexOf(s.group[q]) === 0 ? 'var(--dc-warm)' : 'var(--dc-teal)') : undefined;
   const lively = (amps: number): boolean => Boolean(props.paths) && Boolean(s) && Math.abs(amps) > Math.abs(s!.total) * 1e-10;
@@ -121,11 +137,12 @@ export function renderDrawing(doc: Document, props: DrawingProps, signal: AbortS
     });
   };
   const interactive = Boolean(props.select || props.inspect || props.wire || props.connect);
-  const title = zh ? '直流电路图' : 'DC circuit diagram';
+  const title = drawn ? (zh ? '电路图' : 'Circuit diagram') : (zh ? '直流电路图' : 'DC circuit diagram');
   const desc = [
-    ...d.parts.map((p) => details(p, zh, s)),
+    ...d.parts.map((p) => details(p, zh, s, drawn)),
     ...(d.wires ?? []).map((w) => (zh ? '导线 ' : 'wire ') + w),
     ...(d.nodes ?? []).map((n) => `${n.name} = ${n.at}`),
+    ...(d.ends ?? []).map((end) => `${end.name ?? (zh ? '地' : 'ground')} = ${end.at}`),
   ].join(zh ? '。' : '. ');
 
   const rootAttrs: Record<string, string | number | boolean> = {
@@ -158,11 +175,11 @@ export function renderDrawing(doc: Document, props: DrawingProps, signal: AbortS
     const name = (zh ? '导线 ' : 'wire ') + `${l.a}–${l.b}` + (s ? ` · ${num(I)} A` : '');
     const tint = color(l.a);
     const cross = g.bridges.some((j) => j.wire === l.wire);
-    const strokeStyle = tint ?? (lively(I) ? 'var(--dc-active)' : 'var(--dc-ink)');
+    const strokeStyle = tint ?? (lit.has(i) ? 'var(--dc-warm)' : lively(I) ? 'var(--dc-active)' : 'var(--dc-ink)');
     const group = svg(doc, 'g', { 'data-lead': l.wire, stroke: strokeStyle, ...spot(`lead${i}`, name, 'line') });
     if (cross) group.appendChild(svg(doc, 'path', { d: path, stroke: 'var(--dc-paper)', 'stroke-width': 10 }));
     if (tint) group.appendChild(svg(doc, 'path', { d: path, 'stroke-width': 10, opacity: 0.15 }));
-    group.appendChild(svg(doc, 'path', { d: path, 'stroke-width': tint ? 3.8 : 2.65 }));
+    group.appendChild(svg(doc, 'path', { d: path, 'stroke-width': tint ? 3.8 : lit.has(i) ? 3.2 : 2.65 }));
     const f = flow(path, I);
     if (f) group.appendChild(f);
     if (props.wire) group.appendChild(svg(doc, 'path', { d: path, stroke: 'transparent', 'stroke-width': 29 }));
@@ -175,14 +192,24 @@ export function renderDrawing(doc: Document, props: DrawingProps, signal: AbortS
     const current = s?.part[p.id]?.amps ?? 0;
     const bright = props.emphasis?.includes(p.id);
     const stroke = bright ? 'var(--dc-warm)' : lively(current) ? 'var(--dc-active)' : 'var(--dc-ink)';
+    const name = details(p, zh, s, drawn);
+    const group = svg(doc, 'g', { 'data-part': p.id, ...spot('part' + p.id, name) });
+    const cap = captions.get(p.id);
+    if (item.tri) {
+      const inner = svg(doc, 'g', { stroke, color: stroke });
+      if (bright) inner.appendChild(svg(doc, 'circle', { cx: x, cy: y, r: p.kind === 'opamp' ? 68 : 46, fill: stroke, opacity: 0.105, stroke: 'none' }));
+      inner.append(...threePin(doc, p, item.tri));
+      group.appendChild(inner);
+      if (cap) group.appendChild(caption(doc, cap, stroke, p.id, drawn));
+      main.appendChild(group);
+      continue;
+    }
     const l = length / 2;
-    const gap = p.kind === 'resistor' ? 24 : p.kind === 'source' ? 23 : p.kind === 'switch' ? 22 : 19;
+    const gap = GAP[p.kind] ?? 19;
     const path = `M${-l} 0H${-gap}M${gap} 0H${l}`;
-    const name = details(p, zh, s);
     const direct = Boolean(props.select) && p.kind === 'switch';
     const arrow = Math.sign(current);
     const t = -((gap + l) / 2) * arrow;
-    const group = svg(doc, 'g', { 'data-part': p.id, ...spot('part' + p.id, name) });
     const inner = svg(doc, 'g', { transform: `translate(${x} ${y}) rotate(${angle})`, stroke, color: stroke });
     if (bright) inner.appendChild(svg(doc, 'rect', { x: -35, y: -26, width: 70, height: 52, rx: 16, fill: 'var(--dc-warm)', opacity: 0.105, stroke: 'none' }));
     inner.appendChild(svg(doc, 'path', { d: path }));
@@ -196,8 +223,7 @@ export function renderDrawing(doc: Document, props: DrawingProps, signal: AbortS
       inner.appendChild(svg(doc, 'rect', { class: 'dt2-dc-handle', x: -Math.min(41, l - 2), y: -28, width: 2 * Math.min(41, l - 2), height: 56, rx: 9, stroke: 'transparent', fill: 'transparent' }));
     }
     group.appendChild(inner);
-    const cap = captions.get(p.id);
-    if (cap) group.appendChild(caption(doc, cap, bright ? 'var(--dc-warm)' : 'var(--dc-ink)', p.id));
+    if (cap) group.appendChild(caption(doc, cap, bright ? 'var(--dc-warm)' : 'var(--dc-ink)', p.id, drawn));
     attachPress(group, name + (direct ? (zh ? '，按下切换开关' : ', press to toggle') : ''), props.select ? () => props.select!(p.id) : undefined, signal);
     main.appendChild(group);
   }
@@ -217,13 +243,28 @@ export function renderDrawing(doc: Document, props: DrawingProps, signal: AbortS
     if (paint) group.appendChild(svg(doc, 'circle', { cx: x, cy: y, r: 10, fill: paint, opacity: 0.2 }));
     group.appendChild(paint === 'var(--dc-teal)'
       ? svg(doc, 'rect', { x: x - 5, y: y - 5, width: 10, height: 10, fill: 'var(--dc-teal)' })
-      : svg(doc, 'circle', { cx: x, cy: y, r: g.dots.includes(q) ? 5.8 : 4, fill: paint ?? 'var(--dc-ink)' }));
-    if (node) group.appendChild(caption(doc, node, paint ?? 'var(--dc-ink)', 'node' + q));
+      : svg(doc, 'circle', { cx: x, cy: y, r: g.dots.includes(q) ? 5.8 : 4, fill: paint ?? (onWay.has(q) ? 'var(--dc-warm)' : 'var(--dc-ink)') }));
+    if (node) {
+      const bright = props.emphasis?.includes(d.nodes!.find((n) => n.at === q)!.name);
+      group.appendChild(caption(doc, node, bright ? 'var(--dc-warm)' : paint ?? 'var(--dc-ink)', 'node' + q, drawn));
+    }
     attachPress(group, name + (zh ? '，查看电流从哪里来、到哪里去' : ', inspect incoming and outgoing current'), explore ? () => props.inspect!(q) : undefined, signal);
     root.appendChild(group);
   }
 
-  if (props.connect) {
+  for (const end of d.ends ?? []) {
+    const paint = end.name && props.emphasis?.includes(end.name) ? 'var(--dc-warm)' : 'var(--dc-ink)';
+    const group = svg(doc, 'g', {
+      'data-end': end.is, stroke: paint, 'stroke-width': 2.65, fill: 'none', 'stroke-linecap': 'round',
+      ...spot('end' + end.at, end.name ?? (zh ? '接地' : 'ground')),
+    });
+    group.appendChild(endMark(doc, end, point(end.at), heads.get(end.at)!));
+    const tip = tips.get(end.at);
+    if (tip) group.appendChild(caption(doc, tip, paint, 'end' + end.at, true));
+    root.appendChild(group);
+  }
+
+  if (props.connect && !drawn) {
     const connect = props.connect;
     const guide = svg(doc, 'path', { fill: 'none', stroke: 'var(--dc-active)', 'stroke-width': 4, 'stroke-dasharray': '8 6', 'stroke-linecap': 'round', 'pointer-events': 'none' });
     const pinsGroup = svg(doc, 'g', { class: 'dt2-dc-pins' }, [guide]);

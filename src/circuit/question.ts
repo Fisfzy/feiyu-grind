@@ -1,3 +1,4 @@
+import { drawnOnly } from '@/core/model/circuit/drawn';
 import type { Circuit, LabFigure } from '@/core/model/circuit/plan';
 import { copyCircuit, quizModels } from '@/core/model/circuit/plan';
 import { solveDC } from '@/core/model/circuit/solve';
@@ -135,9 +136,9 @@ export function mountQuestionFigure(container: HTMLElement, options: QuestionFig
 
   function drawCircuit(d: Circuit): void {
     clearInner();
-    if (!answered) {
+    if (!answered || drawnOnly(d)) {
       const box = html(doc, 'div', { class: 'dt2-dc', 'data-dc-mode': 'question' });
-      box.appendChild(renderDrawing(doc, { circuit: copyCircuit(d, true) }, abort.signal, zh ? 'zh' : 'en'));
+      box.appendChild(renderDrawing(doc, { circuit: copyCircuit(d, !answered) }, abort.signal, zh ? 'zh' : 'en'));
       root.appendChild(box);
       return;
     }

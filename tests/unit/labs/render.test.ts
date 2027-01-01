@@ -13,10 +13,10 @@ describe('lab scene native rendering', () => {
     HTMLCanvasElement.prototype.getContext = originalGetContext;
   });
 
-  it('registers exactly 426 labs with complete metadata and scenes', () => {
+  it('registers exactly 460 labs with complete metadata and scenes', () => {
     expect(verifyLabRegistry()).toEqual([]);
-    expect(LAB_CATALOG.length).toBe(426);
-    expect(LAB_COUNT).toBe(426);
+    expect(LAB_CATALOG.length).toBe(460);
+    expect(LAB_COUNT).toBe(460);
   });
 
   it('renders and updates every registered scene, mounts native canvas elements, and cleans up DOM', () => {

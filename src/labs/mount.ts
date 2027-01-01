@@ -28,6 +28,7 @@ export interface LabSceneMountOptions {
   zh?: boolean;
   uid?: string;
   compact?: boolean;
+  trying?: boolean;
   pairHeight?: number | undefined;
   still?: boolean;
   reference?: Params | undefined;
@@ -51,7 +52,7 @@ export interface LabSceneHandle {
 
 let mountSeq = 1;
 
-/** Mounts any of the 426 registered lab scenes as live, interactive SVG. */
+/** Mounts a registered lab scene as live, interactive SVG. */
 export function mountLabScene(container: Element, options: LabSceneMountOptions): LabSceneHandle {
   ensureSvgEnvironment();
   const Scene = getLabScene(options.name);
@@ -92,6 +93,7 @@ export function mountLabScene(container: Element, options: LabSceneMountOptions)
       zh,
       uid,
       compact: state.compact,
+      trying: state.trying ?? Boolean(state.hands),
       still: state.still,
       reference: state.reference,
       counterpart: state.counterpart,

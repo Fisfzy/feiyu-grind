@@ -82,7 +82,7 @@ describe('lab workbench interactions', () => {
 
   it('filters catalog in LabsView and serves the whiteboard renderExperiment port', () => {
     const view = createLabsView(host, { zh: true, initialModel: 'secant' });
-    expect(host.querySelector('[data-lab-count]')?.getAttribute('data-lab-count')).toBe('426');
+    expect(host.querySelector('[data-lab-count]')?.getAttribute('data-lab-count')).toBe('460');
     expect(view.select('titration')).toBe(true);
     expect(view.getBench()?.getState().name).toBe('titration');
     expect(view.select('not-a-model')).toBe(false);

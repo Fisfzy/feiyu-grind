@@ -18,16 +18,16 @@ import {
 } from '@/labs/registry';
 
 describe('lab registry integrity', () => {
-  it('contains the exact 426 experiments with 24 physical and 402 subject models', () => {
-    expect(LAB_COUNT).toBe(426);
-    expect(EXPECTED_LAB_COUNT).toBe(426);
+  it('contains the exact 460 experiments with 24 physical and 436 subject models', () => {
+    expect(LAB_COUNT).toBe(460);
+    expect(EXPECTED_LAB_COUNT).toBe(460);
     expect(PHYSICAL_COUNT).toBe(24);
-    expect(SUBJECT_COUNT).toBe(402);
+    expect(SUBJECT_COUNT).toBe(436);
     expect(Object.keys(MODELS)).toHaveLength(24);
-    expect(Object.keys(subjects)).toHaveLength(402);
-    expect(LAB_CATALOG).toHaveLength(426);
-    expect(LAB_NAMES).toHaveLength(426);
-    expect(new Set(LAB_NAMES).size).toBe(426);
+    expect(Object.keys(subjects)).toHaveLength(436);
+    expect(LAB_CATALOG).toHaveLength(460);
+    expect(LAB_NAMES).toHaveLength(460);
+    expect(new Set(LAB_NAMES).size).toBe(460);
     expect(verifyLabRegistry()).toEqual([]);
   });
 

@@ -4,6 +4,7 @@ import { extra } from '@/core/model/lecture/physics/extra';
 import { fluids } from '@/core/model/lecture/physics/fluids';
 import { mechanics } from '@/core/model/lecture/physics/mechanics';
 import {
+  boardSpec,
   checkModel,
   decimal,
   measured,
@@ -25,7 +26,7 @@ import { FluidsScene } from './scenes/physics/fluids.js';
 import { MechanicsScene } from './scenes/physics/mechanics.js';
 import { WavesScene } from './scenes/physics/waves.js';
 
-export { checkModel, decimal, measured, modelOf, MODELS, reading, settings, stopTime, studies };
+export { boardSpec, checkModel, decimal, measured, modelOf, MODELS, reading, settings, stopTime, studies };
 export { snapToScale } from './scenes/physics/drag.js';
 export { subjects } from '@/core/model/lecture/labs/catalog';
 export { playbackRate, rulerFor } from '@/core/model/lecture/physics/controls';
@@ -48,7 +49,7 @@ export interface LabDescriptor {
 export type SceneComponent = (props: Record<string, unknown>) => unknown;
 
 export const PHYSICAL_COUNT = 24;
-export const SUBJECT_COUNT = 402;
+export const SUBJECT_COUNT = 436;
 export const LAB_COUNT = PHYSICAL_COUNT + SUBJECT_COUNT;
 
 function castScene(component: unknown): SceneComponent {
@@ -101,7 +102,7 @@ const physicalEntries: LabDescriptor[] = Object.entries(MODELS).map(([name, spec
 
 export const LAB_CATALOG: readonly LabDescriptor[] = Object.freeze([...physicalEntries, ...subjectEntries]);
 export const LAB_NAMES: readonly string[] = Object.freeze(LAB_CATALOG.map((entry) => entry.name));
-export const EXPECTED_LAB_COUNT = 426;
+export const EXPECTED_LAB_COUNT = 460;
 
 const descriptors = new Map<string, LabDescriptor>(LAB_CATALOG.map((entry) => [entry.name, entry]));
 const scenesByName = new Map<string, SceneComponent>();

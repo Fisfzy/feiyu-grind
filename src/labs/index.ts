@@ -4,6 +4,7 @@ export type { Comparison,Marker } from './native/shims';
 export { Position, spot, tex, waitingForMark } from './native/shims';
 export type { LabDescriptor, LabFamily, SceneComponent } from './registry';
 export {
+  boardSpec,
   checkModel,
   decimal,
   defaultAction,
