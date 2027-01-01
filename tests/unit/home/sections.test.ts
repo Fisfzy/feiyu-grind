@@ -115,7 +115,8 @@ describe('SampleCard mini preview', () => {
     card.load();
 
     expect(card.el.className).toBe('dt2-sample');
-    expect(card.el.querySelector('.dt2-peek .dt2-wb-root')).not.toBeNull();
+    expect(card.el.querySelector('.dt2-peek > .dt2-wb-root + .dt2-peek-say')).not.toBeNull();
+    expect(card.el.querySelector('.dt2-wb-sheet')?.textContent).not.toContain('先看看导师怎么上课');
     expect(card.el.querySelector('.dt2-peek-say .dt2-face')).not.toBeNull();
     const caption = () => card.el.querySelector('.dt2-peek-say span')?.textContent;
     expect(caption()).toContain('刚学完那一阵');
@@ -141,6 +142,18 @@ describe('SampleCard mini preview', () => {
 });
 
 describe('renderStudyBar and renderTrail', () => {
+  it('keeps the segment marker in bounds when no tab is selected yet', () => {
+    const owner = new Component();
+    owner.load();
+    const header = renderStudyBar(document.body, {
+      owner, design: makeFakeDesign().kit, levels: [], title: 'Course',
+      options: [{ key: 'board', icon: 'board', label: 'Board', on: false, go: vi.fn() }],
+    });
+    expect(header.querySelector('.dt2-seg')?.getAttribute('data-at')).toBe('0');
+    expect(header.querySelector('.dt2-seg-item')?.getAttribute('aria-pressed')).toBe('false');
+    owner.unload();
+  });
+
   it('marks all three study tabs and exposes the full course name when space is tight', () => {
     const owner = new Component();
     owner.load();

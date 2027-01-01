@@ -46,6 +46,7 @@ describe('home Today and Releases', () => {
 
     view.el.querySelector<HTMLButtonElement>('[data-dt2-action="another-quote"]')?.click();
     const nextQuote = quoteOf('zh', serial('2026-12-31') + 1);
+    expect(view.el.querySelector('blockquote')).not.toBe(blockquote);
     expect(view.el.querySelector('blockquote')?.textContent).toBe(nextQuote.text);
     expect(view.el.querySelector('figcaption')?.textContent).toContain(nextQuote.from);
 

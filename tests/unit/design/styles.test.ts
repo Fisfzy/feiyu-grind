@@ -240,12 +240,15 @@ describe('home page layout', () => {
     const expected = [
       '@container dt2-shell (max-width: 1240px)', '@container dt2-shell (max-width: 700px)', '@container dt2-shell (max-width: 1000px)',
       '@container dt2-shell (max-width: 800px)', '@container dt2-shell (max-width: 640px)',
-      '@container dt2-home (max-width: 760px)', '@container dt2-home (max-width: 600px)', '@container dt2-home (max-width: 480px)', '@container dt2-course (max-width: 520px)',
+      '@container dt2-home (max-width: 760px)', '@container dt2-home (max-width: 840px)', '@container dt2-home (max-width: 600px)', '@container dt2-home (max-width: 480px)', '@container dt2-course (max-width: 520px)',
     ];
     expect(study.containers.filter((c) => c.startsWith('@container dt2-'))).toEqual(expected);
     const inside = (container: string, selector: string): ReadonlyMap<string, string> =>
       study.rules.find((rule) => rule.context.includes(container) && rule.selectors.includes(selector))?.declarations ?? new Map();
     expect(inside('@container dt2-home (max-width: 760px)', `${ROOT} .dt2-today-date`).get('font-size')).toBe('30px');
+    expect(inside('@container dt2-home (max-width: 760px)', `${ROOT} .dt2-about-open`).get('margin-bottom')).toBe('0');
+    expect(inside('@container dt2-home (max-width: 840px)', `${ROOT} .dt2-topic-steps`).get('display')).toBe('none');
+    expect(inside('@container dt2-home (max-width: 480px)', `${ROOT} .dt2-topic-gone`).get('flex-wrap')).toBe('wrap');
     expect(inside('@container dt2-home (max-width: 480px)', `${ROOT} .dt2-ideas`).get('grid-template-columns')).toBe('1fr 1fr');
     const tabs = inside('@container dt2-shell (max-width: 800px)', `${ROOT} .dt2-bar > .dt2-seg[data-of="3"]`);
     expect([tabs.get('grid-row'), tabs.get('grid-column')]).toEqual(['2', '1 / -1']);
@@ -268,12 +271,37 @@ describe('home page layout', () => {
     expect(top(study, `${ROOT} .dt2-resume > .dt2-input, ${ROOT} .dt2-topic > .dt2-input`).get('grid-column')).toBe('1 / -1');
   });
 
+  it('keeps the caption outside the shrinking board and avoids redundant layout overrides', () => {
+    const preview = top(study, `${ROOT} .dt2-peek .dt2-wb-root`);
+    expect(['min-height', 'overflow', 'display', 'flex-direction'].map((prop) => preview.get(prop))).toEqual(['0', 'hidden', 'flex', 'column']);
+    const board = top(study, `${ROOT} .dt2-peek .dt2-wb-board`);
+    expect([board.get('min-height'), board.get('flex')]).toEqual(['0', '1 1 0']);
+    expect(top(study, `${ROOT} .dt2-peek-say`).get('flex')).toBe('none');
+    expect(top(study, `${ROOT} .dt2-sample`).has('margin-top')).toBe(false);
+    expect(top(study, `${ROOT} .dt2-today-big`).get('font-variant-numeric')).toBe('tabular-nums');
+    expect(STUDY.text).not.toContain('[data-dt2-action="put-papers"]');
+    expect(STUDY.text).not.toContain('container: dt2-shell / inline-size');
+  });
+
+  it('bounds the vault list and resets folder buttons and textbook links', () => {
+    const list = top(study, `${ROOT} .dt2-obsidian-list`);
+    expect(['max-height', 'overflow-y', 'overscroll-behavior'].map((prop) => list.get(prop))).toEqual(['280px', 'auto', 'contain']);
+    const folder = top(study, `${ROOT} button.dt2-obsidian-entry`);
+    expect(['height', 'margin', 'box-shadow', 'width'].map((prop) => folder.get(prop))).toEqual(['auto', '0', 'none', '100%']);
+    expect(top(study, `${ROOT} .dt2-obsidian-entries`).get('list-style')).toBe('none');
+    expect(top(study, `${ROOT} .dt2-biblios`).get('grid-template-columns')).toContain('auto-fit');
+    expect(top(study, `${ROOT} .dt2-biblio .dt2-btn`).get('text-decoration')).toBe('none');
+    expect(top(study, `${ROOT} .dt2-about-models`).get('background')).toBe('var(--dt2-tint)');
+    expect(top(study, `${ROOT} .dt2-model-open[data-active]`).get('color')).toBe('var(--dt2-accent-ink)');
+  });
+
   it('draws a theme-aware edge around unfocused scan inputs and neutral actions', () => {
     const edge = top(study, `${ROOT} .dt2-toc-pages > .dt2-input:not(:focus), ${ROOT} .dt2-scan-ways > .dt2-btn:not(.dt2-btn-accent, .dt2-btn-quiet)`);
     expect(edge.get('box-shadow')).toBe('inset 0 0 0 1px var(--dt2-line)');
   });
 
   it('keeps the dark-theme rules of the home page', () => {
+    expect(top(study, `body.theme-dark ${ROOT} .dt2-paper-front`).get('filter')).toBe('brightness(0.9)');
     expect(rulesWithSelectors(study, `body.theme-dark ${ROOT} .dt2-snips > div`)[0]?.declarations.get('filter')).toBe('brightness(0.9)');
   });
 });

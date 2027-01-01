@@ -128,6 +128,7 @@ const en: WebCopy = {
 export const webCopy = (locale: WebLocale): WebCopy => (locale === 'zh' ? zh : en);
 
 export interface TextbookCopy {
+  readonly heading: string;
   readonly best: string;
   readonly before: string;
   readonly noAutoDownload: string;
@@ -157,6 +158,7 @@ export interface TextbookCopy {
 }
 
 const tbZh: TextbookCopy = {
+  heading: '推荐教材',
   best: '首选',
   before: '读这本前',
   noAutoDownload: '点链接会在浏览器打开官方页面；插件不会自动下载教材文件。下载好以后把文件拖入书架。',
@@ -192,6 +194,7 @@ const tbZh: TextbookCopy = {
 };
 
 const tbEn: TextbookCopy = {
+  heading: 'Recommended textbooks',
   best: 'Best fit',
   before: 'Before you start',
   noAutoDownload: 'Links open the official page in your browser. The plugin never downloads textbook files automatically; drop downloaded files into the shelf yourself.',

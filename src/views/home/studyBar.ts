@@ -104,7 +104,7 @@ export function renderStudyBar(host: HTMLElement, options: StudyBarRenderOptions
     const seg = make(doc, 'div', 'dt2-seg');
     seg.setAttribute('role', 'group');
     seg.dataset.of = String(segOptions.length);
-    seg.setAttribute('data-at', String(segOptions.findIndex(({ on }) => on)));
+    seg.setAttribute('data-at', String(Math.max(0, segOptions.findIndex(({ on }) => on))));
     seg.setAttribute('aria-label', options.groupLabel ?? copy.switchLabel);
     for (const item of segOptions) {
       const btn = make(doc, 'button', 'dt2-seg-item');

@@ -3,7 +3,7 @@ import { Component } from 'obsidian';
 import { localDay } from '../../core/model/course/types';
 import type { Locale } from '../../core/model/schema';
 import type { DesignKit } from '../design/contracts';
-import { callVoid, make, onClick, setAttr } from './dom';
+import { callVoid, make, onClick, runTask, setAttr } from './dom';
 import type { StudyCopy } from './text';
 import { studyText } from './text';
 import type { HomeDataProvider, HomeModelSummary, HomeVoiceSummary } from './types';
@@ -78,7 +78,7 @@ export class AboutBar extends Component {
     this.voiceLabel = make(doc, 'span');
     this.voiceBtn.appendChild(this.voiceLabel);
     onClick(this, this.voiceBtn, () => {
-      callVoid(() => this.provider.openVoiceSettings?.());
+      runTask(() => this.provider.openVoiceSettings?.(), () => this.refresh());
     });
 
     const aboutBtn = make(doc, 'button', 'dt2-btn dt2-btn-quiet');
@@ -111,6 +111,7 @@ export class AboutBar extends Component {
 
     const voice: HomeVoiceSummary | undefined = this.provider.getVoiceSummary?.();
     this.voiceLabel.textContent = voice?.label || this.copy.voiceAuto;
+    this.voiceBtn.title = this.voiceLabel.textContent;
     setAttr(this.voiceBtn, 'data-active', voice?.active ? '' : undefined);
   }
 
@@ -123,16 +124,13 @@ export class AboutBar extends Component {
     if (dialog.parentElement !== this.el.parentElement || dialog.previousElementSibling !== this.el) {
       this.el.after(dialog);
     }
-    dialog.setAttribute('open', '');
-    if (typeof dialog.showModal === 'function') {
-      try {
-        dialog.showModal();
-      } catch {
-        // 已经以非模态方式打开时保留 open 属性即可。
-      }
+    try {
+      if (!dialog.open) dialog.showModal();
+    } catch {
+      // Some hosts do not implement the native dialog API.
+      dialog.setAttribute('open', '');
     }
-    const cancelBtn = dialog.querySelector<HTMLButtonElement>('[data-dt2-action="remove-no"]') ?? dialog.querySelector<HTMLButtonElement>('[data-dt2-action="close-about"]');
-    cancelBtn?.focus();
+    dialog.querySelector<HTMLButtonElement>('[data-dt2-action="close-about"]')?.focus();
   }
 
   closeDialog(): void {
@@ -162,7 +160,7 @@ export class AboutBar extends Component {
     const header = make(doc, 'header');
     const h2 = make(doc, 'h2');
     h2.id = 'dt2-about-title';
-    h2.appendChild(doc.createTextNode('DSH-Grind'));
+    h2.appendChild(doc.createTextNode('Feiyu Grind'));
     if (this.version) h2.appendChild(make(doc, 'small', undefined, this.version));
     const closeBtn = make(doc, 'button', 'dt2-btn dt2-btn-quiet dt2-btn-icon');
     closeBtn.type = 'button';
@@ -194,12 +192,14 @@ export class AboutBar extends Component {
       troubleLinks,
     );
 
-    body.append(header, make(doc, 'p', 'dt2-about-models', about.models), groupSec, troubleSec, this.buildPlainSwitch(), this.buildGlassSwitch(), make(doc, 'p', 'dt2-about-credit', this.copy.artCredit));
+    const credit = make(doc, 'p', 'dt2-about-credit', about.upstream);
+    credit.append(make(doc, 'br'), this.copy.artCredit);
+    body.append(header, make(doc, 'p', 'dt2-about-models', about.models), groupSec, troubleSec, this.buildPlainSwitch(), this.buildGlassSwitch(), credit);
     dialog.appendChild(body);
 
     this.registerDomEvent(dialog, 'close', () => {
-      this.isOpen = false;
-      if (dialog.open === false) dialog.removeAttribute('open');
+      // A queued close event can arrive after the dialog has reopened.
+      if (!dialog.open) this.isOpen = false;
     });
     onClick(this, dialog, (event) => {
       if (event.target === dialog) {

@@ -40,7 +40,7 @@ export interface ComposerBookItem {
   readonly coverDataUrl?: string | undefined;
   /** How many sheets it has. */
   readonly pages?: number | undefined;
-  /** Its table of contents. Without one the whole item is learned. */
+  /** Without a table of contents, the editable range defaults to the whole item. */
   readonly toc?: readonly ComposerTocNode[] | undefined;
   /** The sheets to learn. Follows the ticks when there is a table of contents. */
   readonly selectedPages?: readonly ComposerPageSpan[] | undefined;

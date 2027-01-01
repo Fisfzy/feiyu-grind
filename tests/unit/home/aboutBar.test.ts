@@ -45,6 +45,28 @@ describe('home AboutBar and About dialog', () => {
     bar.unload();
   });
 
+  it('calls native showModal on a connected, closed dialog and falls back if it fails', () => {
+    const { bar } = mountAbout();
+    bar.openDialog();
+    const dialog = bar.openDialogElement!;
+    bar.closeDialog();
+    const attempts: boolean[] = [];
+    dialog.showModal = () => {
+      attempts.push(dialog.isConnected && !dialog.open);
+      dialog.open = true;
+    };
+    bar.openDialog();
+    bar.openDialog();
+    expect(attempts).toEqual([true]);
+    expect(dialog.open).toBe(true);
+    expect(document.activeElement).toBe(dialog.querySelector('[data-dt2-action="close-about"]'));
+    bar.closeDialog();
+    dialog.showModal = () => { throw new Error('unsupported'); };
+    bar.openDialog();
+    expect(dialog.open).toBe(true);
+    bar.unload();
+  });
+
   it.each(['zh', 'en'] as const)('explains model availability through ACP in %s', (locale) => {
     const { bar } = mountAbout({ locale });
     bar.openDialog();
@@ -64,6 +86,8 @@ describe('home AboutBar and About dialog', () => {
     expect(dialog).not.toBeNull();
     expect(dialog?.isConnected).toBe(true);
     expect(dialog?.hasAttribute('open')).toBe(true);
+    expect(dialog?.querySelector('#dt2-about-title')?.textContent).toContain('Feiyu Grind');
+    expect(dialog?.querySelector('.dt2-about-credit')?.textContent).toContain('DSH-Grind');
     expect(dialog?.querySelector('#dt2-about-title small')?.textContent).toBe('0.1.0');
 
     const qr = dialog?.querySelector<HTMLImageElement>('.dt2-about-group img');

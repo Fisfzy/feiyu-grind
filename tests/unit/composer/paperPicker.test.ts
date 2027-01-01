@@ -113,19 +113,24 @@ describe('one book on the tray', () => {
     expect(reading.querySelector('.dt2-paper-front')?.getAttribute('aria-hidden')).toBe('true');
     expect(all(reading, '.dt2-paper-front > i')).toHaveLength(3);
     expect(lines('读.pdf')).toEqual(['正在读，认一认目录…', '40%']);
-    expect(reading.querySelector('[data-dt2-progress="reading"]')).not.toBeNull();
+    expect(one(reading, '[data-dt2-progress="reading"] .dt2-paper-bar > i').style.width).toBe('40%');
     expect(reading.querySelector('.dt2-seg, .dt2-toc')).toBeNull();
     // A scan nobody has read yet says so, and has no say yet in what it is
     const unread = cardOf(el, '扫.pdf');
     expect(unread.querySelector('.dt2-paper-front')?.hasAttribute('data-busy')).toBe(false);
-    expect(lines('扫.pdf')).toEqual(['100 页', '这一份是扫描的，100 页都是图。先请模型看一遍，把字认出来。']);
+    expect(lines('扫.pdf')).toEqual(['100 页']);
+    expect(one(unread, '.dt2-scan[data-whole] > p').textContent).toBe('这一份是扫描的，100 页都是图。先在本机识别文字。');
+    expect(action(one(unread, '.dt2-scan-ways'), 'read-scan').disabled).toBe(false);
     expect(unread.querySelector('.dt2-seg, .dt2-toc')).toBeNull();
     // Being read from the pictures: a light passes over the cover
     const scanning = cardOf(el, '扫2.pdf');
     expect(scanning.querySelector('.dt2-paper-front')?.hasAttribute('data-busy')).toBe(true);
     expect(scanning.querySelector('.dt2-paper-front')?.hasAttribute('data-photo')).toBe(true);
-    expect(lines('扫2.pdf')).toEqual(['3 张照片', '50%']);
-    expect(scanning.querySelector('[data-dt2-progress="scanning"]')).not.toBeNull();
+    expect(lines('扫2.pdf')).toEqual(['3 张照片']);
+    const progress = one(scanning, '.dt2-scan [data-dt2-progress="scanning"]');
+    expect(progress.textContent).toBe('50%');
+    expect(one(progress, '.dt2-paper-bar > i').style.width).toBe('50%');
+    expect(action(scanning, 'read-scan').disabled).toBe(true);
     // Could not be read: a mark where the cover would be, and why
     for (const name of ['坏.pdf', '网课', '照片.pdf']) {
       expect(cardOf(el, name).querySelector('.dt2-paper-front [data-icon="alert"]')).not.toBeNull();
@@ -162,9 +167,9 @@ describe('one book on the tray', () => {
     expect(statusOf(el, '笔记.md')).toBe('8 段 · 选了 8 段');
     expect(statusOf(el, '网页课')).toBe('12 段 · 选了 12 段');
     expect(statusOf(el, '短笔记.md')).toBe('4 段 · 还没选要学哪里');
-    // No contents found: it says which sheets
-    expect(all(cardOf(el, '课件.pptx'), 'p.dt2-toc-pages > span').map((one) => one.textContent)).toEqual(['第 1–30 张']);
-    expect(all(cardOf(el, '网页课'), 'p.dt2-toc-pages > span').map((one) => one.textContent)).toEqual(['第 1–12 段']);
+    const range = (name: string) => all<HTMLInputElement>(cardOf(el, name), 'p.dt2-toc-pages > input.dt2-input[type="number"]').map((input) => input.valueAsNumber);
+    expect(range('课件.pptx')).toEqual([1, 30]);
+    expect(range('网页课')).toEqual([1, 12]);
     expect(cardOf(el, '网页课').querySelector('.dt2-toc')).toBeNull();
     expect(cardOf(el, '网页课').querySelector('.dt2-paper-front [data-icon="globe"]')).not.toBeNull();
     expect(cardOf(el, '课件.pptx').querySelector('.dt2-paper-front [data-icon="book"]')).not.toBeNull();
@@ -172,6 +177,43 @@ describe('one book on the tray', () => {
     expect(cardOf(el, '网页课').querySelector('.dt2-seg')).toBeNull();
     expect(all(cardOf(el, '短笔记.md'), '.dt2-seg-item').map((one) => one.dataset.dt2Role)).toEqual(['book', 'article']);
     expect(cardOf(el, '短笔记.md').querySelector('.dt2-seg')?.getAttribute('data-of')).toBe('2');
+  });
+
+  it('keeps a bounded range after scan recognition and submits the edited selection', async () => {
+    const scan = book({ id: 'scan', name: 'Notes.pdf', pages: 20, status: 'scan', toc: undefined });
+    const onRecognizeScan = vi.fn<NonNullable<ComposerActions['onRecognizeScan']>>()
+      .mockRejectedValueOnce(new Error('Try again'))
+      .mockResolvedValueOnce({ ...scan, status: 'ready' });
+    const onStart = vi.fn<ComposerActions['onStart']>(async () => undefined);
+    const { el, store } = mount({ locale: 'en', actions: { onStart, onRecognizeScan } });
+    store.addBooks([scan]);
+    action(el, 'read-scan').click();
+    expect(one(el, '.dt2-scan .dt2-paper-bar > i').style.width).toBe('5%');
+    await settle();
+    expect(one(el, '.dt2-scan > [role="alert"]').textContent).toBe('Try again');
+    action(el, 'read-scan').click();
+    await settle();
+    expect(el.querySelector('.dt2-scan')).toBeNull();
+    const from = one<HTMLInputElement>(el, '.dt2-toc-pages [data-edge="from"]');
+    const to = one<HTMLInputElement>(el, '.dt2-toc-pages [data-edge="to"]');
+    const change = (field: HTMLInputElement, value: string) => {
+      field.value = value;
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    expect([from.min, to.max]).toEqual(['1', '20']);
+    change(from, '0');
+    change(to, '21');
+    expect([from.value, to.value]).toEqual(['1', '20']);
+    change(from, '6');
+    change(to, '13');
+    change(to, '');
+    expect(to.value).toBe('13');
+    expect(statusOf(el, 'Notes.pdf')).toContain('8 chosen');
+    expect(press(from, { key: 'Enter' }).defaultPrevented).toBe(true);
+    expect(onStart).not.toHaveBeenCalled();
+    action(el, 'start-topic').click();
+    await settle();
+    expect(onStart.mock.calls[0]?.[0].books[0]?.selectedPages).toEqual([[6, 13]]);
   });
 });
 
