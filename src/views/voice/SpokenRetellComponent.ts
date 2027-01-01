@@ -16,6 +16,10 @@ export interface SpokenRetellComponentOptions {
   readonly locale?: Locale | undefined;
   readonly subscribeLecture?: ((listener: (view: LectureView) => void) => () => void) | undefined;
   readonly isAgentRunning?: (() => boolean) | undefined;
+  readonly subscribeRunning?: ((cb: (running: boolean) => void) => () => void) | undefined;
+  readonly requestBoardSpot?: ((cb: (spot: Circled | null) => void) => void) | undefined;
+  readonly locateAt?: ((at: string) => void) | undefined;
+  readonly onCoveredChange?: ((covered: boolean) => void) | undefined;
   readonly pickBoardSpot?: (() => Circled | null) | undefined;
 }
 
@@ -24,6 +28,7 @@ export class SpokenRetellComponent extends Component {
   private root: HTMLDivElement | undefined;
   private isLoaded = false;
   private writing = false;
+  private covered = false;
 
   constructor(private readonly options: SpokenRetellComponentOptions) {
     super();
@@ -51,6 +56,10 @@ export class SpokenRetellComponent extends Component {
     });
     const unsubscribe = this.options.session.subscribe(() => this.render());
     this.register(unsubscribe);
+    if (this.options.isAgentRunning) this.options.session.setRunning(this.options.isAgentRunning());
+    if (this.options.subscribeRunning) {
+      this.register(this.options.subscribeRunning((running) => this.options.session.setRunning(running)));
+    }
     if (this.options.subscribeLecture) {
       const off = this.options.subscribeLecture((view) => {
         this.options.session.updateView(view);
@@ -67,6 +76,8 @@ export class SpokenRetellComponent extends Component {
 
   override onunload(): void {
     this.isLoaded = false;
+    if (this.covered) this.options.onCoveredChange?.(false);
+    this.covered = false;
     this.options.session.dispose();
   }
 
@@ -99,9 +110,12 @@ export class SpokenRetellComponent extends Component {
       case 'draft-add': session.add(); break;
       case 'unpoint': session.unpoint(); break;
       case 'point-board': {
-        const spot = this.options.pickBoardSpot?.();
-        if (spot) session.point(spot);
-        else session.point(null);
+        if (this.options.requestBoardSpot) {
+          if (state.covered) session.peek();
+          this.options.requestBoardSpot((spot) => {
+            if (this.isLoaded && session.state.on && session.state.stage === 'tell') session.point(spot);
+          });
+        } else session.point(this.options.pickBoardSpot?.() ?? null);
         break;
       }
       case 'peek': session.peek(); break;
@@ -122,7 +136,10 @@ export class SpokenRetellComponent extends Component {
       case 'gap-hear': {
         const id = button.getAttribute('data-id');
         const gap = state.gaps.find((g) => g.id === id);
-        if (gap) session.hear(gap);
+        if (gap) {
+          if (gap.shown && state.hearing?.id !== gap.id) this.options.locateAt?.(gap.shown.at);
+          session.hear(gap);
+        }
         break;
       }
       default:
@@ -136,6 +153,11 @@ export class SpokenRetellComponent extends Component {
     if (!root || this.writing) return;
     const doc = root.ownerDocument;
     const s = this.options.session.state;
+    const covered = s.on && s.stage === 'tell' && s.covered;
+    if (this.covered !== covered) {
+      this.covered = covered;
+      this.options.onCoveredChange?.(covered);
+    }
     const c = this.copy;
     root.replaceChildren();
     const heading = root.appendChild(createEl('h4', { text: c.retell }, doc));

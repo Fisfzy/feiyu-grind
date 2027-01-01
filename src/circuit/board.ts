@@ -160,6 +160,7 @@ export interface SchematicBoardOptions {
   moves?: readonly Rewire[];
   context?: CircuitContext;
   guess?: boolean;
+  onDecide?: (guess: number[] | null) => void;
   zh?: boolean;
   editable?: boolean;
 }
@@ -194,7 +195,6 @@ export function mountSchematicBoard(container: HTMLElement, options: SchematicBo
   let workpad: WorkpadController | null = null;
   let exploring = false;
   let revealed = !guess;
-  let guessText = '';
   let guessFeedbackText = '';
   let drawAbort = new AbortController();
 
@@ -265,15 +265,20 @@ export function mountSchematicBoard(container: HTMLElement, options: SchematicBo
     }, drawAbort.signal, zh ? 'zh' : 'en'));
 
     if (!revealed) {
-      const row = html(doc, 'div', { class: 'dt2-dc-row' });
+      const row = html(doc, 'form', { class: 'dt2-dc-row' });
       const input = html(doc, 'input', { type: 'number', step: 'any', 'data-dc-guess-input': 'true', 'aria-label': zh ? '预测读数' : 'Predicted reading' });
-      input.value = guessText;
-      input.addEventListener('input', () => { guessText = input.value; }, { signal: drawAbort.signal });
-      const revealBtn = html(doc, 'button', { type: 'button', class: 'dt2-dc-btn', 'data-dc-action': 'reveal-guess' }, [zh ? '揭晓读数' : 'Reveal']);
+      const revealBtn = html(doc, 'button', { type: 'submit', class: 'dt2-dc-btn', 'data-dc-action': 'reveal-guess' }, [zh ? '揭晓读数' : 'Reveal']);
       const feedback = html(doc, 'p', { class: 'dt2-dc-note', 'data-dc-guess-feedback': 'true', 'aria-live': 'polite' });
-      revealBtn.addEventListener('click', () => {
-        const n = Number(guessText);
-        if (!guessText.trim() || !Number.isFinite(n)) {
+      row.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (!input.value.trim()) {
+          revealed = true;
+          draw();
+          options.onDecide?.(null);
+          return;
+        }
+        const n = input.valueAsNumber;
+        if (!Number.isFinite(n)) {
           feedback.textContent = zh ? '请先输入一个数值。' : 'Enter a number first.';
           return;
         }
@@ -282,6 +287,7 @@ export function mountSchematicBoard(container: HTMLElement, options: SchematicBo
         guessFeedbackText = `${result.close ? (zh ? '猜对了。' : 'Correct. ') : (zh ? '再想想。' : 'Not quite. ')}${result.text}`;
         root.setAttribute('data-guess-close', String(result.close));
         draw();
+        options.onDecide?.([n]);
       }, { signal: drawAbort.signal });
       row.append(input, revealBtn);
       root.append(row, feedback);

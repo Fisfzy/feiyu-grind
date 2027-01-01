@@ -13,11 +13,19 @@ import type {
   SharedLesson,
   ToldLine,
 } from '../../core/model/lecture/types';
+import type { Item } from '../../whiteboard/fold';
+import type { Turn } from './views/guess';
 
 export interface ExperimentRenderContext {
   readonly action: PhysicsAction;
   readonly elapsedMs: number;
   readonly durationMs: number;
+  readonly held?: boolean;
+  readonly moves?: Extract<Item, { kind: 'physics' }>['moves'];
+  readonly again?: boolean;
+  readonly turn?: Turn;
+  readonly onFrame?: (fn: () => void) => () => void;
+  readonly onPauseLesson?: () => void;
   readonly zh: boolean;
   readonly owner: Component;
 }
@@ -38,6 +46,10 @@ export interface RetellRenderContext {
   readonly locale: Locale;
   readonly subscribeLecture: (listener: (view: LectureView) => void) => () => void;
   readonly pickBoardSpot: () => Circled | null;
+  readonly subscribeRunning?: (cb: (running: boolean) => void) => () => void;
+  readonly requestBoardSpot?: (cb: (spot: Circled | null) => void) => void;
+  readonly locateAt?: (at: string) => void;
+  readonly onCoveredChange?: (covered: boolean) => void;
   readonly tell: (lines: readonly ToldLine[]) => Promise<unknown>;
 }
 
@@ -68,6 +80,14 @@ export interface LessonExportResult {
 export type LessonExportPort = (request: LessonExportRequest) => Promise<LessonExportResult> | LessonExportResult;
 
 export interface WhiteboardIntegrationPorts {
+  readonly onOpenQuiz?: (courseId: CourseId, lessonId: string) => void;
+  readonly onOpenWork?: (courseId: CourseId, lessonId: string) => void;
+  readonly onNextLesson?: (courseId: CourseId, lessonId: string) => void;
+  readonly onSetPace?: (courseId: CourseId, lessonId: string, pace: 'faster' | 'slower') => Promise<void>;
+  readonly getDefaultRate?: () => number;
+  readonly isRunning?: (sessionKey: string) => boolean;
+  readonly onOpenSample?: () => void;
+  readonly onTitleLoaded?: (title: string) => void;
   readonly renderExperiment?: ExperimentRenderPort;
   readonly renderDocument?: DocumentRenderPort;
   readonly renderRetell?: RetellRenderPort;
