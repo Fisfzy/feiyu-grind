@@ -20,7 +20,10 @@ export function registerLectureTools(
 ): () => void {
   const teach = createTeachTool(options);
   const listen = createListenTool(options);
-  const pictures = createPictureTool(options.pictures, options.isTeaching);
+  const pictures = createPictureTool(
+    options.pictures, options.isTeaching, options.canSeeImages,
+    (context) => options.sessionKeyFor?.(context, undefined, 'lesson') ?? options.classroom.activeLessonKey(context.courseId),
+  );
   const visible = (context: TeachingToolVisibilityContext): boolean =>
     options.isTeaching?.({
       courseId: context.courseId,

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { LectureClassroom } from '@/core/lecture/classroom';
 import { InMemoryLecturePersistence } from '@/core/lecture/persistence';
 import { discardable, LectureService } from '@/core/lecture/service';
+import { progressOf } from '@/core/model/lecture/guide';
 import type { Step } from '@/core/model/lecture/types';
 
 const lessonSteps = (n = 3): Step[] => Array.from({ length: n }, (_, i) => ({ say: `第 ${i + 1} 句。`, do: { type: 'write', id: `note${i}`, text: `内容 **${i + 1}**` } }));
@@ -12,6 +13,32 @@ function partInput(seqTitle: string, steps = lessonSteps(), last = false) {
 }
 
 describe('LectureService', () => {
+  it.each([
+    { more: false, later: false, closes: true },
+    { more: true, later: false, closes: false },
+    { more: false, later: true, closes: false },
+  ])('persists a closing answer on the question only when final (more=$more, later=$later)', async ({ more, later, closes }) => {
+    const persistence = new InMemoryLecturePersistence();
+    const service = new LectureService(persistence);
+    const key = 'course--l1';
+    await service.start({ sessionId: key, topic: '力', locale: 'zh' });
+    await service.addSegment(key, partInput('问', [{ say: '你来说', do: { type: 'ask', question: '为什么？' } }]));
+    if (later) await service.addSegment(key, partInput('下一段'));
+    await service.setCursor(key, { segmentId: 's1', step: 0 });
+    await service.setReply(key, 's1', '因为匀速');
+    const sheet = { words: [{ word: '合力', def: '力的向量和' }], learned: ['合力为零'] };
+    await service.addSegment(key, {
+      kind: 'answer', title: '回答', steps: [{ say: '是的。' }], last: true, more, sheet, missed: [1],
+    });
+    const view = await new LectureService(persistence).getView(key);
+    expect(progressOf(view).complete).toBe(closes);
+    expect(Boolean(view.lecture.finishedAt)).toBe(closes);
+    expect(view.segments.filter((s) => s.last).map((s) => s.id)).toEqual(closes ? ['s1'] : []);
+    expect(view.segments[0]?.sheet).toEqual(closes ? sheet : undefined);
+    expect(view.segments[0]?.missed).toEqual([1]);
+    expect(view.segments.at(-1)?.sheet).toBeUndefined();
+  });
+
   it('starts, persists and reloads a lecture with validation and conflict protection', async () => {
     const persistence = new InMemoryLecturePersistence();
     const service = new LectureService(persistence);

@@ -12,6 +12,7 @@ export interface LectureToolsOptions {
   readonly classroom: LectureClassroom;
   readonly pictures?: PictureLibrary | undefined;
   readonly events?: GrindEventBus | undefined;
+  readonly canSeeImages?: ((context: TeachingToolContext) => boolean | Promise<boolean>) | undefined;
   readonly isTeaching?: ((context: TeachingToolContext) => boolean) | undefined;
   readonly sessionKeyFor?: ((context: TeachingToolContext, lesson: string | undefined, kind: 'lesson' | 'answer' | 'listen') => string) | undefined;
   readonly nextHint?: ((sessionKey: string) => string | undefined) | undefined;

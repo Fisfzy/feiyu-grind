@@ -10,6 +10,13 @@ import type {
   ToolContentBlock,
 } from '@/contracts/tools';
 import { executeTeachingTool, executeToolToMcp, toMcpCallToolResult, unwrapToolInput } from '@/contracts/tools';
+import { TeachInputSchema, teachParameters } from '@/core/lecture/teach-form';
+import { BoardCircuitSchema, CircuitSchema } from '@/core/model/circuit/schema';
+import { domains } from '@/core/model/lecture/chalk/names';
+import { checkSteps } from '@/core/model/lecture/check';
+import { ActionSchema, TeachArgsSchema } from '@/core/model/lecture/schema';
+import { lectureProtocolText } from '@/core/protocols/prompt';
+import { zodToMcpInputSchema } from '@/mcp/MCPToolSchemas';
 
 interface WrittenItem {
   readonly topic: string;
@@ -256,5 +263,62 @@ describe('book_read implicit content-block conversion without render or ok/next'
     const fallback = await executeToolToMcp(unusualImageTool, { from: 1 }, ctx);
     expect(fallback.content[0]).toBeDefined();
     expect(JSON.stringify(fallback)).toContain('file:///tmp/p1.png');
+  });
+});
+
+
+describe('whiteboard_teach wire format', () => {
+  it('projects all live domains, semantic positions, repair tickets and a runnable example into MCP', () => {
+    const descriptor = zodToMcpInputSchema(TeachInputSchema);
+    const form = teachParameters();
+    expect(descriptor.properties).toEqual(form.properties);
+    expect(form.properties.repair?.type).toBe('string');
+    expect(form.required).not.toContain('repair');
+    const actions = form.properties.steps!.items!.properties!.do!.oneOf!;
+    const action = (name: string) => actions.find((a) => a.properties?.type?.const === name)!.properties!;
+    expect(domains).toHaveLength(21);
+    expect(action('chalk').domain!.enum).toEqual(domains);
+    expect(action('revise').at!.oneOf).toContainEqual({ type: 'string' });
+    expect(action('revise').set!.description).toContain('Flat fields');
+    expect(action('area').under!.type).toBe('string');
+    expect(action('scene').parts!.items!.properties!.is!.enum).toEqual(expect.arrayContaining(['ware', 'pipe']));
+    expect(action('schematic').circuit).toEqual(action('rewire').circuit);
+    const manual = lectureProtocolText('en');
+    for (const domain of domains) expect(manual).toContain(`### ${domain}\n`);
+    const examples = form.properties.steps!.examples;
+    if (!Array.isArray(examples)) throw new Error('Missing teach example');
+    const { steps } = TeachArgsSchema.parse({ kind: 'lesson', title: 'Connections', steps: examples[0] });
+    expect(steps.map((step) => step.do?.type)).toEqual(['chalk', 'revise', 'revise', 'ask']);
+    expect(checkSteps({ kind: 'lesson', steps, onBoard: new Map(), checkTex: () => null })).toEqual([]);
+  });
+
+  it('checks the wider analog circuit on both schematic and rewire, and keeps quiz circuits strict', () => {
+    const circuit = {
+      parts: [{ id: 'Q1', kind: 'npn', a: 'G2', b: 'H1', c: 'H3' }],
+      ends: [{ at: 'H3', is: 'ground' }],
+    };
+    expect(BoardCircuitSchema.safeParse(circuit).success).toBe(true);
+    expect(CircuitSchema.safeParse(circuit).success).toBe(false);
+    for (const action of [{ type: 'schematic', id: 'amp' }, { type: 'rewire', target: 'amp' }]) {
+      expect(ActionSchema.safeParse({ ...action, circuit }).success).toBe(true);
+      expect(ActionSchema.safeParse({ ...action, circuit: { parts: [{ ...circuit.parts[0], a: 'I9' }] } }).success).toBe(false);
+    }
+  });
+
+  it('validates ware, pipe, area.under and flat local changes', () => {
+    const ware = { id: 'a', is: 'ware', ware: 'flask', x: 20, y: 40, fill: 0.5, liquid: 'clear' };
+    const pipe = { id: 'p', is: 'pipe', from: 'a-mouth', to: 'b-liquid' };
+    const scene = { type: 'scene', id: 'setup', parts: [ware, { ...ware, id: 'b', x: 70 }, pipe] };
+    expect(ActionSchema.safeParse(scene).success).toBe(true);
+    expect(ActionSchema.safeParse({ ...scene, parts: [{ ...ware, fill: 1.5 }] }).success).toBe(false);
+    const area = { type: 'area', target: 'curve', from: 0, to: 1, under: 'x^2' };
+    expect(ActionSchema.safeParse(area).success).toBe(true);
+    expect(ActionSchema.safeParse({ ...area, under: '' }).success).toBe(false);
+    const chalk = { type: 'chalk', id: 'g', domain: 'graph', parts: [{ kind: 'vertex', id: 'A' }] };
+    expect(ActionSchema.safeParse(chalk).success).toBe(true);
+    expect(ActionSchema.safeParse({ ...chalk, domain: 'custom' }).success).toBe(false);
+    const edit = { type: 'revise', target: 'g', set: [{ id: 'A', label: 'B' }] };
+    expect(ActionSchema.safeParse(edit).success).toBe(true);
+    expect(ActionSchema.safeParse({ ...edit, set: [{ id: 'A', change: { label: 'B' } }] }).success).toBe(false);
   });
 });
