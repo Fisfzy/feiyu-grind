@@ -4,6 +4,7 @@ import type { CoursePageModel } from '@/core/course/CourseService';
 import type { IntakeBatchView, IntakeQuestionView } from '@/core/course/intake';
 import { basicBatchOf } from '@/core/course/intake';
 import { skipped, unasked } from '@/core/model/course/level';
+import { saysSprint } from '@/core/model/course/sprint';
 import { createLine } from '@/views/design/words';
 import { createDiv, createEl } from '@/views/shared/dom';
 
@@ -14,11 +15,10 @@ import { choiceLabel, grillCard, progressDots } from './design';
 export interface IntakeDraftState {
   batchId: string | undefined;
   given: (string | null)[];
-  sprint: boolean;
 }
 
 export function createIntakeDraftState(): IntakeDraftState {
-  return { batchId: undefined, given: [], sprint: false };
+  return { batchId: undefined, given: [] };
 }
 
 export interface IntakeSectionOptions {
@@ -39,9 +39,6 @@ export function renderIntakeSection(options: IntakeSectionOptions): HTMLElement 
   parent.appendChild(root);
 
   let batch: IntakeBatchView | null = model.intakeBatch;
-  if (batch && batch.id === 'basics' && state.sprint && model.kind === 'review') {
-    batch = basicBatchOf({ kind: model.kind, locale: model.locale }, true);
-  }
   if (!batch) {
     root.appendChild(createDiv({ className: 'dsh-grind-empty-note', text: copy.loading }, doc));
     return root;
@@ -49,6 +46,10 @@ export function renderIntakeSection(options: IntakeSectionOptions): HTMLElement 
   if (state.batchId !== batch.id) {
     state.batchId = batch.id;
     state.given = [];
+  }
+  if (batch.id === 'basics') {
+    const sprint = model.kind === 'review' && saysSprint(state.given[0], model.locale);
+    batch = basicBatchOf(model, sprint);
   }
   const questions = batch.questions;
   const at = Math.min(state.given.length, questions.length - 1);
@@ -89,8 +90,7 @@ export function renderIntakeSection(options: IntakeSectionOptions): HTMLElement 
       action: async () => {
         try {
           const answers = nextGiven.slice(0, questions.length);
-          if (currentBatchId === 'basics') await ctx.service.answerBasics(model.courseId, answers, {}, ctx.signal);
-          else await ctx.controller.answerIntake(model.courseId, currentBatchId, answers, ctx.signal);
+          await ctx.controller.answerIntake(model.courseId, currentBatchId, answers, ctx.signal);
           state.given = [];
         } finally {
           for (const button of buttons) button.disabled = false;

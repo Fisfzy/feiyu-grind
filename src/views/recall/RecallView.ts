@@ -12,6 +12,23 @@ import { createLine } from '@/views/design/words';
 import { createDiv, createEl, createSpan } from '@/views/shared/dom';
 import type { RouteRenderer } from '@/views/shell/types';
 
+const ROUND_SIZE = 10;
+
+function optionOrder(card: RecallCard): number[] {
+  const order = card.options.map((_, index) => index);
+  if (!card.fixed) {
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j]!, order[i]!];
+    }
+  }
+  return order;
+}
+
+function mapChoice(choice: Picked, to: (index: number) => number): Picked {
+  return typeof choice === 'number' ? to(choice) : choice.map(to).sort((a, b) => a - b);
+}
+
 export interface RecallPageRendererOptions {
   readonly recall: RecallService;
 }
@@ -63,22 +80,21 @@ export function createRecallPageRouteRenderer({ recall }: RecallPageRendererOpti
     let submitting = false;
     let index = 0;
     const replies: Partial<RecallReply>[] = [];
+    let round: RecallCard[] = [];
+    const missed: RecallCard[] = [];
+    let practice = false;
+    let order: number[] = [];
+    let feedback: Partial<RecallReply> | undefined;
 
     const answer = async (card: RecallCard, choice: Picked | null): Promise<Partial<RecallReply>> => {
-      if (typeof choice === 'number') {
-        try {
-          const result = await ctx.controller.answerRecall(card.id, choice, ctx.signal);
-          return recall.lastReply(card.id) ?? {
-            ...(result.correct !== undefined && { correct: result.correct }),
-            ...(result.due !== undefined && { due: result.due }),
-          };
-        } catch (error) {
-          if (toGrindError(error).code !== 'service_unavailable') throw error;
-        }
-      }
-      const reply = await recall.answer(card.id, choice, undefined, ctx.signal);
-      if (!reply) throw new Error(zh ? '这张卡今天已经答过了' : 'Already answered today');
-      return reply;
+      const cardId = practice ? recall.practiceId(card.id) : card.id;
+      const original = choice === null ? null : mapChoice(choice, i => order[i]!);
+      const result = await ctx.controller.answerRecall(cardId, original, ctx.signal);
+      const reply = recall.lastReply(cardId);
+      return reply ? { ...reply, right: mapChoice(reply.right, i => order.indexOf(i)) } : {
+        ...(result.correct !== undefined && { correct: result.correct }),
+        ...(result.due !== undefined && { due: result.due }),
+      };
     };
 
     const renderSummary = (model: RecallViewModel, owner: Component): void => {
@@ -108,40 +124,50 @@ export function createRecallPageRouteRenderer({ recall }: RecallPageRendererOpti
       ctx.controls.button(actions, owner, {
         text: zh ? '返回主页' : 'Back home', className: 'dt2-btn dt2-btn-accent dt2-btn-lg', onClick: home,
       }).el.dataset.action = 'recall-back-home';
+      const more = model.cards.length > ROUND_SIZE;
       ctx.controls.button(actions, owner, {
-        text: zh ? '重新加载今日回顾' : 'Reload review', className: 'dt2-btn dt2-btn-quiet', onClick: () => void load(),
-      }).el.dataset.action = 'reload-recall';
+        text: more ? (zh ? '再来一轮' : 'Another round') : (zh ? '重新加载今日回顾' : 'Reload review'), className: 'dt2-btn dt2-btn-quiet', onClick: () => void load(),
+      }).el.dataset.action = more ? 'next-recall-round' : 'reload-recall';
     };
 
     const render = (model: RecallViewModel): void => {
       if (scope) ctx.component.removeChild(scope);
       const owner = scope = ctx.component.addChild(new Component());
       canvas.replaceChildren();
-      const card = model.cards[index];
+      const card = round[index];
       if (!card) {
         renderSummary(model, owner);
         return;
       }
+      if (!order.length) order = optionOrder(card);
       const host = canvas.appendChild(createDiv({ className: 'dt2-cq' }, doc));
+      if (practice) host.append(createDiv({
+        className: 'dt2-muted', attrs: { 'data-recall-practice': 'true' },
+        text: zh ? '错题再试一次，不改变复习时间。' : 'Try missed cards once more. Your schedule stays the same.',
+      }, doc));
       const deck = host.appendChild(createDiv({
-        className: 'dt2-deck', attrs: { 'data-left': String(Math.min(2, model.cards.length - index - 1)) },
+        className: 'dt2-deck', attrs: { 'data-left': String(Math.min(2, round.length - index - 1)) },
       }, doc));
       const from = createSpan({ className: 'dt2-recall-from' }, doc);
       from.append(design.createCover(doc, card.topic), createLine(doc, [card.topic, card.lesson].filter(Boolean).join(' · ')));
-      const reply = replies[index];
+      const reply = feedback;
       const box = renderQuestionCard({
         parent: deck, ctx: { ...ctx, component: owner }, locale, kind: 'recall', from, index,
-        item: { ...card, ...reply, options: [...card.options], chosen: selected },
-        total: model.cards.length, answered: !!reply, selected,
+        item: { ...card, ...reply, options: order.map(i => card.options[i]!), chosen: selected },
+        total: round.length, answered: !!reply, selected,
         onSelect: (choice) => { selected = choice; },
         onSubmit: async (choice) => {
-          if (submitting || replies[index]) return;
+          if (submitting || feedback) return;
           submitting = true;
           const ticket = ++epoch;
           try {
             const result = await answer(card, choice);
             if (disposed || ctx.signal.aborted || ticket !== epoch) return;
-            replies.push(result);
+            feedback = result;
+            if (!practice) {
+              replies.push(result);
+              if (result.correct === false) missed.push(card);
+            }
             render(model);
           } finally {
             submitting = false;
@@ -149,7 +175,14 @@ export function createRecallPageRouteRenderer({ recall }: RecallPageRendererOpti
         },
         onNext: () => {
           index++;
+          if (index === round.length && !practice && missed.length) {
+            practice = true;
+            round = missed;
+            index = 0;
+          }
           selected = undefined;
+          feedback = undefined;
+          order = [];
           render(model);
         },
         afterVerdict: (feedback) => {
@@ -163,7 +196,9 @@ export function createRecallPageRouteRenderer({ recall }: RecallPageRendererOpti
           if (isCourseId(courseId)) {
             const lesson = ctx.controls.button(due, owner, {
               className: 'dt2-btn-link', text: zh ? '回到这节课' : 'Back to lesson',
-              onClick: () => ctx.navigate({ kind: 'whiteboard', courseId, lessonId: card.lessonId }),
+              onClick: () => ctx.navigate({
+                kind: recall.isTestLesson(card) ? 'course' : 'whiteboard', courseId, lessonId: card.lessonId,
+              }),
             });
             lesson.el.dataset.dt2Action = 'recall-lesson';
             lesson.el.dataset.action = 'recall-lesson';
@@ -177,9 +212,15 @@ export function createRecallPageRouteRenderer({ recall }: RecallPageRendererOpti
       if (submitting || disposed || ctx.signal.aborted) return;
       const ticket = ++epoch;
       try {
-        const model = await recall.view(undefined, ctx.signal);
+        const requested = ctx.route.kind === 'review' ? ctx.route.cardId : undefined;
+        const model = await recall.view(undefined, ctx.signal, requested);
         if (disposed || ctx.signal.aborted || ticket !== epoch) return;
         index = 0;
+        round = model.cards.slice(0, ROUND_SIZE);
+        practice = false;
+        missed.length = 0;
+        feedback = undefined;
+        order = [];
         replies.length = 0;
         selected = undefined;
         render(model);

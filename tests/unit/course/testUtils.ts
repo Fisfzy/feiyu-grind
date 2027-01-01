@@ -3,10 +3,10 @@ import type { App } from 'obsidian';
 
 import { DefaultGrindController } from '@/app/GrindController';
 import { GrindEventBus } from '@/app/GrindEvents';
-import type { CourseId } from '@/contracts/ids';
+import type { CourseId, RunId } from '@/contracts/ids';
 import { asAcpSessionId, asRunId } from '@/contracts/ids';
 import { createLogger } from '@/contracts/logger';
-import type { CourseLearningModule } from '@/core/course';
+import type { CourseLearningModule, CourseServiceHooks } from '@/core/course';
 import { createCourseLearningModule } from '@/core/course';
 import type { CoursePromptBridge } from '@/core/course/prompt';
 import { TeachingToolRegistry } from '@/core/tools/base/TeachingToolRegistry';
@@ -16,6 +16,7 @@ export interface PromptRecord {
   readonly courseId: string;
   readonly text: string;
   readonly kind?: string;
+  readonly runId?: RunId;
 }
 
 export interface CourseHarness {
@@ -37,6 +38,7 @@ export interface CourseHarness {
 export async function createCourseHarness(
   options: {
     readonly app?: App;
+    readonly hooks?: CourseServiceHooks;
     readonly root?: string;
     readonly onPrompt?: (courseId: string, text: string, harness: CourseHarness, signal?: AbortSignal) => Promise<void> | void;
   } = {},
@@ -60,8 +62,8 @@ export async function createCourseHarness(
   };
 
   const harnessBox: { current?: CourseHarness } = {};
-  const bridge = (async (courseId: CourseId, text: string, call?: { kind?: string; signal?: AbortSignal }) => {
-    promptCalls.push({ courseId, text, ...(call?.kind ? { kind: call.kind } : {}) });
+  const bridge = (async (courseId: CourseId, text: string, call?: { kind?: string; signal?: AbortSignal; runId?: RunId }) => {
+    promptCalls.push({ courseId, text, ...(call?.runId ? { runId: call.runId } : {}), ...(call?.kind ? { kind: call.kind } : {}) });
     if (options.onPrompt && harnessBox.current) await options.onPrompt(courseId, text, harnessBox.current, call?.signal);
     return { prompted: true, acpSessionId: asAcpSessionId('acp-native-session-1') };
   }) as CoursePromptBridge & { cancel(courseId: CourseId): Promise<void> };
@@ -70,6 +72,7 @@ export async function createCourseHarness(
   };
 
   const module = createCourseLearningModule(app, {
+    ...options.hooks,
     ...(options.root !== undefined ? { root: options.root } : {}),
     events,
     logger,

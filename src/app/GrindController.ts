@@ -2,6 +2,7 @@ import type { ZodType } from 'zod';
 import { z } from 'zod';
 
 import type {
+  AnswerChoice,
   ControllerOperationResult,
   CourseCallContext,
   CreateCourseInput,
@@ -21,6 +22,9 @@ import type { GrindEventBus, RunKind } from '../contracts/events';
 import type { CourseId, RunId } from '../contracts/ids';
 import { courseLessonKey, createCourseId, createRunId, LESSON_ID_PATTERN } from '../contracts/ids';
 import type { Logger } from '../contracts/logger';
+
+const OptionIndex = z.number().int().nonnegative();
+const AnswerChoiceSchema = z.union([OptionIndex, z.array(OptionIndex).min(1).max(5), z.null()]);
 
 interface ActiveRun {
   readonly runId: RunId;
@@ -69,7 +73,8 @@ export class DefaultGrindController implements IGrindController, GrindDomainRegi
     signal?: AbortSignal,
   ): Promise<ControllerOperationResult> {
     assertNonEmpty(roundId, 'roundId');
-    parseSchema(z.array(z.union([z.string(), z.null()])).min(1).max(5), answers);
+    // Review basics include both preference axes. Tutor rounds follow AskArgsSchema.
+    parseSchema(z.array(z.union([z.string(), z.null()])).min(1).max(roundId === 'basics' ? 6 : 5), answers);
     return this.enqueueCourse(courseId, () =>
       this.runWithRun('intake', courseId, signal, async (call) => {
         const port = requirePort(this.options.getPorts().answerIntake);
@@ -166,12 +171,12 @@ export class DefaultGrindController implements IGrindController, GrindDomainRegi
     courseId: CourseId,
     lessonId: string,
     quizNo: number,
-    answers: readonly (number | null)[],
+    answers: readonly AnswerChoice[],
     signal?: AbortSignal,
   ): Promise<ControllerOperationResult> {
     assertLessonId(lessonId);
     parseSchema(z.number().int().positive(), quizNo);
-    parseSchema(z.array(z.union([z.number().int().nonnegative(), z.null()])).min(1).max(12), answers);
+    parseSchema(z.array(AnswerChoiceSchema).min(1).max(12), answers);
     return this.enqueueCourse(courseId, () =>
       this.runWithRun('quiz', courseId, signal, async (call) => {
         const port = requirePort(this.options.getPorts().answerQuiz);
@@ -183,9 +188,9 @@ export class DefaultGrindController implements IGrindController, GrindDomainRegi
     );
   }
 
-  async answerRecall(cardId: string, choice: number, signal?: AbortSignal): Promise<RecallAnswerResult> {
+  async answerRecall(cardId: string, choice: AnswerChoice, signal?: AbortSignal): Promise<RecallAnswerResult> {
     assertNonEmpty(cardId, 'cardId');
-    parseSchema(z.number().int().nonnegative(), choice);
+    parseSchema(AnswerChoiceSchema, choice);
     this.assertActive();
     const port = requirePort(this.options.getPorts().answerRecall);
     const controller = new AbortController();
@@ -324,21 +329,25 @@ export class DefaultGrindController implements IGrindController, GrindDomainRegi
     const unlink = linkAbort(externalSignal, controller);
     const call: CourseCallContext = { courseId, runId, signal: controller.signal };
     const revision = this.revisions.get(courseId) ?? 1;
+    let errorReported = false;
+    const unsubscribe = this.options.events.subscribe('run:error', (event) => {
+      if (event.courseId === courseId && event.runId === runId) errorReported = true;
+    });
     this.activeRuns.set(courseId, { runId, controller });
     this.options.events.emit('run:started', { courseId, runId, revision, kind });
     try {
       throwIfAborted(controller.signal);
       const result = await raceWithAbort(Promise.resolve().then(() => action(call)), controller.signal);
       throwIfAborted(controller.signal);
-      this.options.events.emit('run:finished', { courseId, runId, stopReason: 'end_turn', revision });
+      if (!errorReported) this.options.events.emit('run:finished', { courseId, runId, stopReason: 'end_turn', revision: this.revisions.get(courseId) ?? revision });
       return result;
     } catch (error) {
       const normalized = controller.signal.aborted
         ? new GrindError('cancelled', '运行已取消', { cause: error })
         : toGrindError(error);
       if (normalized.code === 'cancelled') {
-        this.options.events.emit('run:finished', { courseId, runId, stopReason: 'cancelled', revision });
-      } else {
+        this.options.events.emit('run:finished', { courseId, runId, stopReason: 'cancelled', revision: this.revisions.get(courseId) ?? revision });
+      } else if (!errorReported) {
         this.options.events.emit('run:error', {
           courseId,
           runId,
@@ -348,6 +357,7 @@ export class DefaultGrindController implements IGrindController, GrindDomainRegi
       }
       throw normalized;
     } finally {
+      unsubscribe();
       unlink();
       if (this.activeRuns.get(courseId)?.runId === runId) this.activeRuns.delete(courseId);
     }

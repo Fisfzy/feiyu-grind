@@ -1,6 +1,7 @@
 import { Component } from 'obsidian';
 
 import { toGrindError } from '@/contracts/errors';
+import type { CourseId } from '@/contracts/ids';
 import type { CoursePageModel, CourseService } from '@/core/course/CourseService';
 import { waysCopy } from '@/core/course/intake';
 import type { DesignIconName } from '@/views/design';
@@ -16,10 +17,15 @@ import { renderGaugeSection } from './GaugeView';
 import { createIntakeDraftState, renderIntakeSection } from './IntakeView';
 import { createQuizSectionState, renderQuizSection } from './QuizView';
 import { createRouteSectionState, renderRouteSection } from './RouteView';
+import { createTutorChat } from './TutorChat';
 import { renderWorkSection, renderWorkSwitch } from './WorkView';
 
 export interface CoursePageRendererOptions {
   readonly service: CoursePageContextService;
+  readonly openShare?: (ctx: { courseId: CourseId; lessonId?: string; courseTitle?: string }) => void;
+  readonly getAgentText?: (courseId: CourseId) => string;
+  readonly getToolTitles?: (courseId: CourseId) => readonly string[];
+  readonly onPickBooks?: (courseId: CourseId, topic: string) => void;
 }
 
 type CoursePageContextService = CourseService;
@@ -62,6 +68,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
     }, doc));
     ctx.component.register(design.applyBackdrop(root));
     const canvas = root.appendChild(createDiv({ className: 'dt2-course dsh-grind-course-body' }, doc));
+    const chat = createTutorChat(canvas, baseViewCtx, courseId, options);
     const bodyEl = canvas.appendChild(createDiv({ className: 'dsh-grind-course-content' }, doc));
     const footerStatus = makeStatus(canvas, doc);
     const footerAlert = makeAlert(canvas, doc);
@@ -128,6 +135,18 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
         createSpan({ className: 'dsh-grind-phase-badge', text: copy.phases[model.phase], attrs: { 'data-phase': model.phase } }, doc),
         createSpan({ className: 'dsh-grind-kind-badge', text: copy.kinds[model.kind], attrs: { 'data-kind': model.kind } }, doc),
       );
+      if (!model.study.deletedAt) {
+        chat.toolbar(right, viewCtx.component);
+        if (options.openShare) {
+          ctx.controls.button(right, viewCtx.component, {
+            className: 'dt2-btn dt2-btn-quiet', text: model.locale === 'zh' ? '分享 / 导出' : 'Share / Export',
+            onClick: () => {
+              const lessonId = state.tab === 'lesson' ? pickQuizLesson(model) : undefined;
+              options.openShare?.({ courseId, courseTitle: model.title, ...(lessonId ? { lessonId } : {}) });
+            },
+          }).el.dataset.action = 'share-course';
+        }
+      }
       const summary = createEl('summary', {
         className: 'dt2-btn dt2-btn-icon dt2-btn-quiet', title: copy.adminTitle, attrs: { 'aria-label': copy.adminTitle },
       }, doc);
@@ -154,6 +173,39 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
       return admin;
     };
 
+    const renderWaiting = (model: CoursePageModel): void => {
+      const zh = model.locale === 'zh';
+      const waiting = model.phase === 'planning' ? (zh ? '正在准备课程路线…' : 'Preparing your route…')
+        : model.phase === 'picking' ? (zh ? '正在按考点整理试卷…' : 'Grouping exam questions…')
+          : zh ? '已收到你的回答，正在准备下一轮问题…' : 'Answers received. Preparing the next questions…';
+      const host = bodyEl.appendChild(createDiv({
+        className: 'dsh-grind-planning-box dt2-work',
+        attrs: { 'data-tutor-waiting': model.phase, 'data-section': model.phase, 'data-waiting': waiting,
+          'data-busy': zh ? '导师正在处理…' : 'Your tutor is working…' },
+      }, doc));
+      makeStatus(host, doc);
+      const retry = ctx.controls.button(host, viewCtx.component, {
+        className: 'dt2-btn', text: zh ? '再叫一次' : 'Try again',
+        onClick: () => runUiAction({
+          button: retry, errorEl: footerAlert, signal: ctx.signal,
+          action: () => service.nudge(courseId, ctx.signal), onDone: requestRefresh,
+        }),
+      });
+      retry.el.dataset.action = model.phase === 'planning' ? 'nudge-plan' : 'nudge-' + model.phase;
+      retry.el.dataset.retry = '1';
+      if (model.phase === 'asking' && !model.exam) {
+        const skip = ctx.controls.button(host, viewCtx.component, {
+          className: 'dt2-btn dt2-btn-quiet', text: copy.skipIntake,
+          onClick: () => runUiAction({
+            button: skip, errorEl: footerAlert, signal: ctx.signal,
+            action: () => service.skipIntake(courseId, undefined, [], ctx.signal), onDone: requestRefresh,
+          }),
+        });
+        skip.el.dataset.action = 'skip-intake';
+      }
+      chat.update();
+    };
+
     const render = (model: CoursePageModel): void => {
       currentModel = model;
       routeState.selectedLessonId = state.selectedLessonId ?? model.openLessonId;
@@ -177,16 +229,33 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
         return;
       }
 
+      if (model.fromOther) {
+        const zh = model.locale === 'zh';
+        const card = bodyEl.appendChild(createEl('section', { className: 'dsh-grind-reception dt2-work', attrs: { 'data-section': 'from-other' } }, doc));
+        card.append(createEl('h2', { text: zh ? '收到分享的课程' : 'Shared course' }, doc));
+        const missing = model.fromOther.lacks.map(book => book.name);
+        if (missing.length) card.append(createEl('p', {
+          text: zh ? '缺少教材或试卷：' + missing.join('、') : 'Missing books or papers: ' + missing.join(', '),
+        }, doc));
+        card.append(createEl('p', { text: zh ? '告诉导师你的基础和目标，让导师按你的水平调整路线。' : 'Tell the tutor your level and goals to adapt the route.' }, doc));
+      }
+
       const preferences = renderWaysBar(model);
       if (active) renderWorkSwitch({ parent: preferences, model, ctx: viewCtx, onChanged: requestRefresh });
       if (!active || state.tab !== 'route') admin.append(preferences);
       if (!model.diagnostic) {
-        renderDiagnosticSection({ parent: admin, model, ctx: viewCtx, onChanged: requestRefresh });
+        renderDiagnosticSection({ parent: admin, model, ctx: viewCtx, onChanged: requestRefresh, onOpenChat: chat.open });
       } else if (!active || state.tab === 'route') {
         const panel = bodyEl.appendChild(createEl('details', { className: 'dsh-grind-diagnostic-host' }, doc));
         panel.open = model.diagnostic.phase === 'diagnosing' || !!model.diagnostic.pendingProbe;
         panel.append(createEl('summary', { text: copy.conceptMapTitle }, doc));
-        renderDiagnosticSection({ parent: panel, model, ctx: viewCtx, onChanged: requestRefresh });
+        renderDiagnosticSection({ parent: panel, model, ctx: viewCtx, onChanged: requestRefresh, onOpenChat: chat.open });
+      }
+
+      if ((model.phase === 'asking' && model.basics && !model.asking) ||
+          (model.phase === 'picking' && !model.exam?.topics.length) || model.phase === 'planning') {
+        renderWaiting(model);
+        return;
       }
 
       if (model.phase === 'asking' && (model.intakeBatch || !model.basics || model.asking)) {
@@ -208,6 +277,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
       if (model.phase === 'gauging') {
         const gaugeHost = bodyEl.appendChild(createDiv({ className: 'dsh-grind-gauge-host' }, doc));
         renderGaugeSection({ parent: gaugeHost, model, ctx: viewCtx, onChanged: requestRefresh });
+        chat.update();
         return;
       }
 
@@ -219,6 +289,12 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
         const tbHost = bodyEl.appendChild(createDiv({ className: 'dsh-grind-textbooks-box' }, doc));
         tbHost.appendChild(createDiv({ className: 'dsh-grind-section-title', text: copy.textbooksTitle }, doc));
         tbHost.appendChild(createDiv({ className: 'dsh-grind-muted', text: copy.useBooksHint }, doc));
+        if (options.onPickBooks) {
+          ctx.controls.button(tbHost, viewCtx.component, {
+            className: 'dt2-btn dt2-btn-accent', text: model.locale === 'zh' ? '选择教材/资料' : 'Choose books or materials',
+            onClick: () => options.onPickBooks?.(courseId, model.topic),
+          }).el.dataset.action = 'pick-textbooks';
+        }
         const skipBtn = ctx.controls.button(tbHost, viewCtx.component, {
           className: 'dt2-btn',
           text: copy.skipBooks,
@@ -234,26 +310,6 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
           },
         });
         skipBtn.el.setAttribute('data-action', 'skip-textbooks');
-      }
-
-      if (model.phase === 'planning') {
-        const planningHost = bodyEl.appendChild(createDiv({ className: 'dsh-grind-planning-box', attrs: { 'data-section': 'planning' } }, doc));
-        planningHost.appendChild(createDiv({ className: 'dsh-grind-muted', text: model.locale === 'zh' ? '摸底已完成，导师正在按你的情况排课…' : 'Intake finished. Your tutor is planning the route…' }, doc));
-        const nudgeBtn = ctx.controls.button(planningHost, viewCtx.component, {
-          className: 'dt2-btn',
-          text: model.locale === 'zh' ? '请导师排课 / 再叫一次' : 'Ask tutor to plan',
-          onClick: () => {
-            runUiAction({
-              button: nudgeBtn,
-              statusEl: footerStatus,
-              errorEl: footerAlert,
-              signal: ctx.signal,
-              action: () => ctx.controller.ask(model.courseId, model.locale === 'zh' ? '我都答完了，请按我的回答排课。' : 'I have answered everything. Please plan the course.', ctx.signal),
-              onDone: requestRefresh,
-            });
-          },
-        });
-        nudgeBtn.el.setAttribute('data-action', 'nudge-plan');
       }
 
       if (active && state.tab === 'route') {
@@ -273,7 +329,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
         const quizHost = bodyEl.appendChild(createDiv({ className: 'dsh-grind-quiz-host' }, doc));
         renderQuizSection({
           parent: quizHost, model, lessonId: lesson.id, ctx: viewCtx, state: quizState,
-          onChanged: requestRefresh, onLessonChange: (id) => { state.selectedLessonId = id; },
+          onChanged: requestRefresh, onOpenChat: chat.open, onLessonChange: (id) => { state.selectedLessonId = id; },
         });
         if (lesson.work && (lesson.quiz?.done || lesson.work.turns.length || lesson.work.skippedAt)) {
           renderWorkSection({ parent: bodyEl, ctx: viewCtx, model, work: lesson.work, drafts: workDrafts, onChanged: requestRefresh });
@@ -431,7 +487,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
             statusEl: footerStatus,
             errorEl: footerAlert,
             signal: ctx.signal,
-            action: () => service.setWay(model.courseId, { way: value || undefined }, ctx.signal),
+            action: () => service.setWay(model.courseId, { way: value || null }, ctx.signal),
             onDone: requestRefresh,
           });
         },
@@ -449,7 +505,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
             statusEl: footerStatus,
             errorEl: footerAlert,
             signal: ctx.signal,
-            action: () => service.setWay(model.courseId, { learn: value || undefined }, ctx.signal),
+            action: () => service.setWay(model.courseId, { learn: value || null }, ctx.signal),
             onDone: requestRefresh,
           });
         },

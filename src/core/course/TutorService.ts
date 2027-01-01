@@ -1,4 +1,5 @@
 import { GrindError } from '@/contracts/errors';
+import type { GrindEventBus } from '@/contracts/events';
 import type { CourseId } from '@/contracts/ids';
 import type { RepositorySnapshot } from '@/contracts/repositories';
 import type { GoalView } from '@/core/model/derive';
@@ -42,6 +43,7 @@ interface KeyedRepo<T> {
 }
 
 export interface TutorServiceRepos {
+  readonly events?: GrindEventBus;
   readonly goals: KeyedRepo<Goal>;
   readonly sessionLinks: KeyedRepo<SessionLink>;
   readonly conceptMaps: {
@@ -67,6 +69,7 @@ export type { CreateBlueprintInput,EditBlueprintInput };
 
 export class TutorService {
   private chain: Promise<unknown> = Promise.resolve();
+  private readonly sessions = new Map<string, string>();
   private readonly linkedIds = new Set<string>();
   private readonly silentTurnCounts = new Map<string, number>();
   private readyPromise: Promise<void> | undefined;
@@ -76,9 +79,19 @@ export class TutorService {
   ready(): Promise<void> {
     this.readyPromise ??= (async () => {
       const links = await this.repos.sessionLinks.list();
-      for (const link of links) this.linkedIds.add(link.sessionId);
+      for (const link of links) this.remember(link);
     })();
     return this.readyPromise;
+  }
+
+  private remember(link: SessionLink): void {
+    this.sessions.set(link.goalId, link.sessionId);
+    this.linkedIds.add(link.sessionId);
+  }
+
+  private updated(goalId: string, { revision }: { revision: number }): void {
+    const courseId = this.sessions.get(goalId) as CourseId | undefined;
+    if (courseId) this.repos.events?.emit('course:updated', { courseId, revision, source: 'local' });
   }
 
   isLinked(sessionId: string): boolean {
@@ -100,7 +113,7 @@ export class TutorService {
 
   async getSessionLink(sessionId: string): Promise<SessionLink | undefined> {
     const link = (await this.repos.sessionLinks.load(sessionId))?.value;
-    if (link) this.linkedIds.add(sessionId);
+    if (link) this.remember(link);
     return link;
   }
 
@@ -183,8 +196,9 @@ export class TutorService {
       const link = SessionLinkSchema.parse({ v: 1, sessionId: input.sessionId, goalId, linkedAt: now });
       await this.repos.goals.save(goalId, goal, null);
       await this.repos.conceptMaps.save(goalId, emptyMap, null);
-      await this.repos.sessionLinks.save(input.sessionId, link, null);
-      this.linkedIds.add(input.sessionId);
+      const saved = await this.repos.sessionLinks.save(input.sessionId, link, null);
+      this.remember(link);
+      this.updated(goalId, saved);
       return (await this.goalView(goalId))!;
     });
   }
@@ -224,7 +238,7 @@ export class TutorService {
         recorded.push(field);
       }
       if (recorded.length === 0) throw new GrindError('validation', 'provide at least one non-empty intake field');
-      await this.repos.goals.save(goalId, GoalSchema.parse({ ...goal, intake: nextIntake }), (await this.repos.goals.load(goalId))?.revision ?? null);
+      this.updated(goalId, await this.repos.goals.save(goalId, GoalSchema.parse({ ...goal, intake: nextIntake }), (await this.repos.goals.load(goalId))?.revision ?? null));
       return { view: (await this.goalView(goalId))!, recorded };
     });
   }
@@ -239,7 +253,7 @@ export class TutorService {
       if (ops.length === 0) throw new GrindError('validation', 'ops must contain at least one operation');
       const blueprints = ops.some((op) => op.op === 'archive') ? await this.listBlueprints(goalId) : [];
       const nextMap = applyMapOperations(current, ops, now, blueprints.at(-1));
-      await this.repos.conceptMaps.save(goalId, nextMap, snap?.revision ?? null);
+      this.updated(goalId, await this.repos.conceptMaps.save(goalId, nextMap, snap?.revision ?? null));
       return { map: nextMap, view: (await this.goalView(goalId))! };
     });
   }
@@ -262,7 +276,7 @@ export class TutorService {
         intent: input.intent.trim(),
         askedAt: new Date().toISOString(),
       });
-      await this.repos.probes.save(probe.id, probe, null);
+      this.updated(goalId, await this.repos.probes.save(probe.id, probe, null));
       return { probe, view: (await this.goalView(goalId))! };
     });
   }
@@ -275,7 +289,7 @@ export class TutorService {
       if (probe.answer !== undefined) throw new GrindError('conflict', `probe "${probeId}" already has a recorded answer`);
       if ((await this.goalView(goalId))?.phase !== 'diagnosing') throw new GrindError('conflict', 'cannot answer outside diagnosis');
       const updated = ProbeSchema.parse({ ...probe, answer });
-      await this.repos.probes.save(probeId, updated, snap.revision);
+      this.updated(goalId, await this.repos.probes.save(probeId, updated, snap.revision));
       this.resetTutorSilent(probe.sessionId);
       return { probe: updated, view: (await this.goalView(goalId))! };
     });
@@ -295,7 +309,7 @@ export class TutorService {
       if (!probe || probe.goalId !== goalId) throw new GrindError('not_found', `probe "${input.probeId}" not found for goal "${goalId}"`);
       const judgment = prepareJudgment(probe, input, new Date().toISOString());
       const updated = ProbeSchema.parse({ ...probe, judgment });
-      await this.repos.probes.save(probe.id, updated, snap.revision);
+      this.updated(goalId, await this.repos.probes.save(probe.id, updated, snap.revision));
       return {
         probe: updated,
         storedVerdict: judgment.verdict,
@@ -311,7 +325,7 @@ export class TutorService {
       const view = await this.goalView(goalId);
       if (!view) throw new GrindError('not_found', `goal "${goalId}" not found`);
       const next = prepareDiagnosisEnd(view);
-      await this.repos.goals.save(goalId, next, (await this.repos.goals.load(goalId))?.revision ?? null);
+      this.updated(goalId, await this.repos.goals.save(goalId, next, (await this.repos.goals.load(goalId))?.revision ?? null));
       return (await this.goalView(goalId))!;
     });
   }
@@ -329,7 +343,7 @@ export class TutorService {
       const view = await this.goalView(goalId);
       if (!view) throw new GrindError('not_found', `goal "${goalId}" not found`);
       const record = prepareBlueprint(view, input, new Date().toISOString());
-      await this.repos.blueprints.save(record.goalId, record.rev, record, null);
+      this.updated(goalId, await this.repos.blueprints.save(record.goalId, record.rev, record, null));
       return (await this.goalView(goalId))!;
     });
   }
@@ -340,7 +354,7 @@ export class TutorService {
       if (!view) throw new GrindError('not_found', `goal "${goalId}" not found`);
       checkBlueprintRevision(view, rev, false);
       const next = GoalSchema.parse({ ...view.goal, confirmedBlueprintRev: rev });
-      await this.repos.goals.save(goalId, next, (await this.repos.goals.load(goalId))?.revision ?? null);
+      this.updated(goalId, await this.repos.goals.save(goalId, next, (await this.repos.goals.load(goalId))?.revision ?? null));
       return (await this.goalView(goalId))!;
     });
   }
@@ -366,6 +380,7 @@ export class TutorService {
         if (goalSnap) await this.repos.goals.delete(goalId, goalSnap.revision);
       }
       if (linkSnap) await this.repos.sessionLinks.delete(sessionId, linkSnap.revision);
+      if (goalId) this.sessions.delete(goalId);
       this.linkedIds.delete(sessionId);
       this.silentTurnCounts.delete(sessionId);
     });

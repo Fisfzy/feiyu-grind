@@ -1,3 +1,5 @@
+import { Component } from 'obsidian';
+
 import type { CoursePageModel, CourseService } from '@/core/course/CourseService';
 import { createLine } from '@/views/design/words';
 import { createDiv, createEl, createSpan } from '@/views/shared/dom';
@@ -18,11 +20,13 @@ export interface GaugeSectionOptions {
   readonly parent: HTMLElement;
   readonly model: CoursePageModel;
   readonly ctx: CourseViewContext;
+  readonly previousId?: string;
   readonly onChanged: () => Promise<void> | void;
 }
 
 export function renderGaugeSection(options: GaugeSectionOptions): HTMLElement {
-  const { parent, model, ctx, onChanged } = options;
+  const { parent, model, onChanged } = options;
+  const ctx = { ...options.ctx, component: options.ctx.component.addChild(new Component()) };
   const copy = copyFor(ctx, model.locale);
   const doc = parent.ownerDocument;
   const root = createDiv({ className: 'dsh-grind-gauge', attrs: { 'data-gauge-settled': model.gauge?.settledAt ? 'true' : 'false' } }, doc);
@@ -45,18 +49,35 @@ export function renderGaugeSection(options: GaugeSectionOptions): HTMLElement {
     actionButton(host, 'skip-gauge', copy.skipGauge, () => ctl.skipGauge(courseId, signal));
   };
 
-  const next = gauge?.blocks.find((block) => block.id === gauge.nextBlockId);
+  const next = gauge?.blocks.find((block) => block.id === (options.previousId ?? gauge.nextBlockId));
   if (!gauge?.blocks.length || (next && !gauge.answersShown)) {
     const grill = root.appendChild(createDiv({}, doc));
     const card = grillCard(grill, copy.gaugeTitle, copy.gaugeHint);
     if (!gauge || !next) {
-      card.append(createDiv({ className: 'dt2-muted', text: copy.loading }, doc));
+      const waiting = model.locale === 'zh' ? '导师正在准备摸底题…' : 'Preparing the memory check…';
+      card.dataset.tutorWaiting = 'gauging';
+      card.dataset.waiting = waiting;
+      card.dataset.busy = waiting;
+      card.append(statusEl);
+      statusEl.textContent = ctx.service.getLastPromptError(courseId)?.message ?? waiting;
+      const retry = actionButton(card, 'nudge-gauge', model.locale === 'zh' ? '再叫一次' : 'Try again', () => ctx.service.nudge(courseId, signal));
+      retry.el.dataset.retry = '1';
     } else {
       card.classList.add('dsh-grind-gauge-card');
       card.dataset.blockId = next.id;
       const at = gauge.blocks.indexOf(next);
       const top = card.appendChild(createDiv({ className: 'dt2-grill-top' }, doc));
       top.append(progressDots(doc, at, gauge.blocks.length), createSpan({ text: copy.counter(at + 1, gauge.blocks.length) }, doc));
+      if (at > 0) {
+        const previousId = gauge.blocks[at - 1]!.id;
+        controls.button(top, component, {
+          text: copy.prevQuestion, className: 'dt2-btn dt2-btn-quiet',
+          onClick: () => {
+            options.ctx.component.removeChild(component);
+            root.replaceWith(renderGaugeSection({ ...options, previousId }));
+          },
+        }).el.dataset.action = 'gauge-previous';
+      }
       const question = card.appendChild(createEl('h2', { className: 'dsh-grind-gauge-question dt2-grill-q' }, doc));
       question.appendChild(createEl('em', { className: 'dsh-grind-gauge-name' }, doc)).append(createLine(doc, next.name));
       question.append(createLine(doc, next.question, true));
@@ -103,7 +124,6 @@ export function renderGaugeSection(options: GaugeSectionOptions): HTMLElement {
   if (!gauge.answersShown) title.append(createEl('p', { className: 'dt2-muted', text: copy.gaugeHint }, doc));
   const heaps = results.appendChild(createDiv({ className: 'dt2-gauge-heaps' }, doc));
   const groups = ['kept', 'rusty', 'lost', 'out'] as const;
-  const hasLater = gauge.placed.some((item) => item.later);
   for (const heap of groups) {
     const placed = gauge.placed.filter((item) => item.heap === heap);
     if (heap === 'out' && !placed.length) continue;
@@ -131,14 +151,13 @@ export function renderGaugeSection(options: GaugeSectionOptions): HTMLElement {
       toggle.el.setAttribute('aria-expanded', String(!body.hidden));
       const block = gauge.blocks.find((entry) => entry.id === item.blockId);
       if (block) body.append(richLine(doc, 'dt2-muted', block.question, true));
-      if (gauge.answersShown) {
-        const answer = gauge.revealed?.find((entry) => entry.id === item.blockId);
-        if (answer) {
-          const right = richLine(doc, 'dsh-grind-gauge-answer', copy.rightAnswer + ': ' + answer.rightText, true);
-          right.dataset.revealedRight = String(answer.right);
-          body.append(right, richLine(doc, 'dsh-grind-gauge-why', answer.why, true));
-        }
-      } else {
+      const answer = gauge.revealed?.find((entry) => entry.id === item.blockId);
+      if (answer) {
+        const right = richLine(doc, 'dsh-grind-gauge-answer', copy.rightAnswer + ': ' + answer.rightText, true);
+        right.dataset.revealedRight = String(answer.right);
+        body.append(right, richLine(doc, 'dsh-grind-gauge-why', answer.why, true));
+      }
+      if (!gauge.answersShown) {
         const moveRow = body.appendChild(createDiv({ className: 'dsh-grind-gauge-move-row dt2-strip-move' }, doc));
         moveRow.append(createSpan({ text: copy.moveTo }, doc));
         const move = (to: string) => ctl.moveGaugeBlock(courseId, item.blockId, to, signal);
@@ -147,7 +166,7 @@ export function renderGaugeSection(options: GaugeSectionOptions): HTMLElement {
           const btn = actionButton(moveRow, 'move-gauge', copy.heaps[target], () => move(target), 'dt2-chip');
           btn.el.dataset.to = target;
         }
-        if (block?.put || hasLater) {
+        if (gauge.sprint) {
           actionButton(moveRow, 'gauge-in', copy.putIn, () => move('in'), 'dt2-chip');
           actionButton(moveRow, 'gauge-later', copy.putLater, () => move('later'), 'dt2-chip');
         }
@@ -163,7 +182,7 @@ export function renderGaugeSection(options: GaugeSectionOptions): HTMLElement {
     skip(foot);
     const settle = actionButton(foot, 'settle-gauge', copy.settleGauge,
       () => ctx.service.settleGauge(courseId, more.getValue().trim() || undefined, signal), 'dt2-btn dt2-btn-accent');
-    settle.setDisabled(!gauge.canSettle);
+    settle.setDisabled(!gauge.canSettle || gauge.placed.every(item => item.heap === 'out'));
     foot.append(statusEl, errorEl);
   } else if (gauge.firstSteps?.length) {
     const page = results.appendChild(createDiv({ className: 'dsh-grind-first-steps dt2-exam-page', attrs: { 'data-section': 'first-steps' } }, doc));

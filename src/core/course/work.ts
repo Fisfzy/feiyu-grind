@@ -1,7 +1,7 @@
 /** 课后题怎么往下走：留题、交上来、导师看完、跳过、要不要先补一节。只改记录，叫导师在 `CourseService.ts`。 */
 import { GrindError } from '@/contracts/errors'
 
-import { copyCircuit as questionCircuit } from '../model/circuit/plan.js'
+import { questionCircuit } from '../model/circuit/quiz.js'
 import type { Pictured } from '../model/course/figure.js'
 import type { WorkArgs } from '../model/course/schema.js'
 import type { Work } from '../model/course/work.js'

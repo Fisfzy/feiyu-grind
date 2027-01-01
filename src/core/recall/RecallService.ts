@@ -1,4 +1,4 @@
-import type { RecallAnswerResult, StandaloneCallContext } from '@/contracts/controller';
+import type { AnswerChoice, RecallAnswerResult, StandaloneCallContext } from '@/contracts/controller';
 import { GrindError } from '@/contracts/errors';
 import type { GrindEventBus } from '@/contracts/events';
 import type { CourseId } from '@/contracts/ids';
@@ -7,7 +7,7 @@ import type { CourseStore } from '@/core/course/CourseStore';
 import { pictureOf } from '@/core/model/course/figure';
 import { fits, isMulti, isRight, type Picked } from '@/core/model/course/picks';
 import { localDay } from '@/core/model/course/types';
-import { pointsByPlace } from '@/core/model/options';
+import { keepsOrder, pointsByPlace } from '@/core/model/options';
 import type { Planned, RecallCard, RecallRecord, RecallReply, RecallView } from '@/core/model/recall';
 import { CARDS_MAX, comingUp, dueToday, planRecall, RecallSchema, turnAfter } from '@/core/model/recall';
 
@@ -85,11 +85,17 @@ export class RecallService {
     };
   }
 
-  async view(today?: string, signal?: AbortSignal): Promise<RecallView> {
+  isTestLesson(card: RecallCard): boolean {
+    return this.courseStore.getCachedCourse(card.sessionId)?.plan?.lessons.find(lesson => lesson.id === card.lessonId)?.kind === 'test';
+  }
+
+  async view(today?: string, signal?: AbortSignal, requestedId?: string): Promise<RecallView> {
     await this.ready();
     const day = today ?? this.today();
     const planned = await this.planned(signal);
-    const due = dueToday(planned, day).slice(0, CARDS_MAX);
+    const all = dueToday(planned, day);
+    const requested = requestedId && all.find(card => card.id === requestedId);
+    const due = (requested ? [requested, ...all.filter(card => card !== requested)] : all).slice(0, CARDS_MAX);
     const courseIds = [...new Set([...due.map((p) => p.quiz.sessionId), ...comingUp(planned, day).map((c) => c.sessionId)])];
     const meta = new Map(await Promise.all(courseIds.map(async (id) => [id, await this.topicTitle(id, signal)] as const)));
     const cards: RecallCard[] = due.map(({ id, quiz, index }) => {
@@ -106,7 +112,7 @@ export class RecallService {
         options: [...question.options],
         ...pictureOf(question, true),
         ...(isMulti(question.right) ? { multi: true } : {}),
-        ...(question.kept ? { fixed: true } : {}),
+        ...(question.kept || keepsOrder(question) ? { fixed: true } : {}),
       };
     });
     return { today: day, cards, coming: comingUp(planned, day) };
@@ -134,7 +140,11 @@ export class RecallService {
       const removedIds = (snap?.value ?? []).filter((record) => record.sessionId === sessionId).map((r) => r.id);
       if (removedIds.length === 0) return;
       const saved = await this.repo.save(kept, snap?.revision ?? null);
-      for (const id of removedIds) this.records.delete(id);
+      for (const id of removedIds) {
+        this.records.delete(id);
+        this.lastReplies.delete(id);
+        this.lastReplies.delete(this.practiceId(id));
+      }
       this.events?.emit('recall:updated', { revision: saved.revision });
     });
   }
@@ -163,8 +173,9 @@ export class RecallService {
         ...pictureOf(question),
         correct,
         due: turn.due,
-        ...(!question.kept && pointsByPlace(question.why, question.options.length) ? { astray: true } : {}),
+        ...(!question.kept && !keepsOrder(question) && pointsByPlace(question.why, question.options.length) ? { astray: true } : {}),
       };
+      this.lastReplies.delete(this.practiceId(id));
       this.lastReplies.set(id, reply);
       await this.onAnswer?.(1);
       this.events?.emit('recall:updated', { cardId: id, revision: saved.revision });
@@ -172,13 +183,28 @@ export class RecallService {
     });
   }
 
-  async answerCard(cardId: string, choice: Picked, signal?: AbortSignal): Promise<RecallAnswerResult> {
-    const reply = await this.answer(cardId, choice, undefined, signal);
+  /** Practice is a second look within the current round. Only the first answer schedules a review. */
+  practiceId(cardId: string): string {
+    return 'practice:' + cardId;
+  }
+
+  async answerCard(cardId: string, choice: AnswerChoice, signal?: AbortSignal): Promise<RecallAnswerResult> {
+    const picked = choice === null || typeof choice === 'number' ? choice : [...choice];
+    if (cardId.startsWith('practice:')) {
+      const original = this.lastReplies.get(cardId.slice('practice:'.length));
+      if (!original || original.correct || this.lastReplies.has(cardId)) {
+        throw new GrindError('conflict', 'No missed card is waiting for a second try');
+      }
+      const correct = isRight(picked, original.right);
+      this.lastReplies.set(cardId, { ...original, correct });
+      return { cardId, correct, due: original.due };
+    }
+    const reply = await this.answer(cardId, picked, undefined, signal);
     if (!reply) throw new GrindError('conflict', 'this question is not due today or has already been answered today');
     return { cardId, correct: reply.correct, due: reply.due };
   }
 
-  servicePort(): (cardId: string, choice: number, call: StandaloneCallContext) => Promise<RecallAnswerResult> {
+  servicePort(): (cardId: string, choice: AnswerChoice, call: StandaloneCallContext) => Promise<RecallAnswerResult> {
     return (cardId, choice, call) => this.answerCard(cardId, choice, call.signal);
   }
 

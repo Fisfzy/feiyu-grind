@@ -1,7 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GrindError } from '@/contracts/errors';
 import type { CourseId } from '@/contracts/ids';
+import { courseLessonKey, createCourseId, createRunId } from '@/contracts/ids';
+import { carryOnPrompt } from '@/core/course/prompt';
+import { NEVER_LEARNED } from '@/core/model/course/types';
 
 import type { CourseHarness } from './testUtils';
 import { basicsAnswersForShort, buildIllustratedQuiz, createCourseHarness, planTwoLessonRoute } from './testUtils';
@@ -25,6 +28,87 @@ async function buildConfirmedCourse(h: CourseHarness, source?: Parameters<typeof
 }
 
 describe('CourseService and GrindController integration', () => {
+  it('persists and binds lessons before a slow tutor finishes, with one terminal event per run', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const bind = vi.fn(courseLessonKey);
+    let slow = true;
+    harness = await createCourseHarness({ hooks: { bindActiveLesson: bind }, onPrompt: () => slow ? pending : undefined });
+    const h = harness;
+    const { course } = h.module;
+    const created = vi.fn();
+    const finished = vi.fn();
+    h.events.subscribe('course:created', created);
+    h.events.subscribe('run:finished', finished);
+    const call = { courseId: createCourseId(), runId: createRunId(), signal: new AbortController().signal };
+    const result = await course.createCourseAsync({ goal: '几何', kind: 'short' }, call);
+    expect(result.courseId).toBe(call.courseId);
+    expect(created).toHaveBeenCalledWith(result);
+    expect(h.promptCalls[0]?.runId).toBe(call.runId);
+    expect(finished).not.toHaveBeenCalled();
+    slow = false;
+    const id = await buildConfirmedCourse(h);
+    await expect(course.openLessonAsync(id, 'l1')).rejects.toMatchObject({ code: 'conflict' });
+    await h.controller.confirmRoute(id);
+    const before = finished.mock.calls.length;
+    slow = true;
+    const page = new AbortController();
+    const opened = await course.openLessonAsync(id, 'l1', page.signal);
+    page.abort();
+    expect(opened.lessonKey).toBe(courseLessonKey(id, 'l1'));
+    expect(bind).toHaveBeenCalledWith(id, 'l1');
+    expect((await h.module.store.loadBoard(id, 'l1'))?.lecture.topic).toBe('导数定义');
+    expect(finished).toHaveBeenCalledTimes(before);
+    release();
+    await vi.waitFor(() => expect(finished).toHaveBeenCalledTimes(before + 2));
+    expect(course.isPromptRunning(id)).toBe(false);
+    await course.trashCourse(id);
+    await expect(course.openLessonAsync(id, 'l2')).rejects.toMatchObject({ code: 'conflict' });
+  });
+
+  it('surfaces prompt failures once, preserves controller rethrows and clears errors on retry', async () => {
+    let failure: Error | undefined = new Error('Tutor offline');
+    harness = await createCourseHarness({ onPrompt: () => { if (failure) throw failure; } });
+    const h = harness;
+    const { course } = h.module;
+    const errors = vi.fn();
+    const finishes = vi.fn();
+    h.events.subscribe('run:error', errors);
+    h.events.subscribe('run:finished', finishes);
+    const { courseId, runId } = await h.controller.createCourse({ goal: '几何', kind: 'short' });
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(finishes).not.toHaveBeenCalled();
+    expect(errors.mock.calls[0]?.[0]).toMatchObject({ courseId, runId });
+    expect(course.getLastPromptError(courseId)?.message).toContain('Tutor offline');
+    failure = new GrindError('agent_unavailable', 'Disconnected');
+    await expect(h.controller.ask(courseId, '继续')).rejects.toMatchObject({ code: 'agent_unavailable' });
+    expect(errors).toHaveBeenCalledTimes(2);
+    failure = undefined;
+    await course.nudge(courseId);
+    expect(course.getLastPromptError(courseId)).toBeUndefined();
+    expect(finishes).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps explicit timing in order for a newcomer and clears only the requested preference', async () => {
+    harness = await createCourseHarness();
+    const h = harness;
+    const { courseId } = await h.controller.createCourse({ goal: '明天考试，我只有 2 小时复习高数', kind: 'review' });
+    const { course, store } = h.module;
+    const batch = (await course.getPageModel(courseId))!.intakeBatch!;
+    expect(batch.told?.some(entry => entry.question === '什么时候考？')).toBe(true);
+    const answers = batch.questions.map(q => q.question === '现在是什么感觉？' ? NEVER_LEARNED.zh.review : q.options[0]!);
+    await h.controller.answerIntake(courseId, 'basics', answers);
+    const view = await store.need(courseId);
+    expect(view.course.basics?.[1]?.answer).toContain('明天');
+    expect(carryOnPrompt({ ...view, phase: 'planning', course: { ...view.course, gauge: { blocks: [] } } }, false)).toContain('基础');
+    await course.setWay(courseId, { way: 'story', learn: 'try' });
+    await course.setWay(courseId, { way: null, learn: undefined });
+    expect((await store.need(courseId)).course.way).toBeUndefined();
+    expect((await store.need(courseId)).course.learn).toBe('try');
+    await course.setWay(courseId, { learn: null });
+    expect((await store.need(courseId)).course.learn).toBeUndefined();
+  });
+
   it('validates multi-select answers, keeps the shuffled key private and scores the exact set across restarts', async () => {
     harness = await createCourseHarness();
     const id = await buildIllustratedQuiz(harness);
@@ -39,7 +123,7 @@ describe('CourseService and GrindController integration', () => {
     }
     await expect(course.answerQuiz(id, 'l1', 1, [indices, [0]])).rejects.toMatchObject({ code: 'validation' });
     expect((await store.getQuiz(id, 'l1', 1))!.value.answers).toEqual([]);
-    await course.answerQuiz(id, 'l1', 1, [[...indices].reverse()]);
+    await harness.controller.answerQuiz(id, 'l1', 1, [[...indices].reverse()]);
     await expect(course.skipQuiz(id, 'l1', 1, 0)).rejects.toMatchObject({ code: 'conflict' });
     harness = await harness.restartModule();
     const quiz = (await harness.module.store.need(id)).lessons[0]!.quiz!;
@@ -65,6 +149,8 @@ describe('CourseService and GrindController integration', () => {
       expect(stored.kind).toBe(kind);
       const prompt = harness.promptCalls.find((p) => p.courseId === created.courseId)!;
       expect(prompt.text).toContain('study-material');
+      expect(prompt.text).toContain('book_read');
+      expect(prompt.text).not.toContain('笔记/线性代数.md');
       expect(prompt.text).toContain('只是学习资料');
     }
   });
@@ -275,6 +361,7 @@ describe('CourseService and GrindController integration', () => {
     await harness.module.course.makeupPoint(courseId, 'l1', 1);
     const makeupBoard = (await harness.module.repos.lectures.load(courseId, 'l1'))!.value;
     expect(makeupBoard.lecture.point).toBe(1);
+    expect(makeupBoard.lecture.hands?.[0]).toMatchObject({ id: 'h1', point: 1, question: expect.any(String) });
 
     await expect(harness.module.course.reteachLesson(courseId, 'l2')).rejects.toMatchObject({ code: 'conflict' });
 

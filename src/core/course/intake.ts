@@ -1,5 +1,6 @@
+import { alreadySaid } from '@/core/model/course/already';
 import { READING } from '@/core/model/course/reading';
-import { REVIEW_WAY, SPRINT_HOURS } from '@/core/model/course/sprint';
+import { REVIEW_WAY, saysSprint, SPRINT_HOURS } from '@/core/model/course/sprint';
 import type { Course, CourseKind, CourseView, Told } from '@/core/model/course/types';
 import { NEVER_LEARNED } from '@/core/model/course/types';
 import type { LearnWay, TeachWay } from '@/core/model/lecture/types';
@@ -31,6 +32,7 @@ export interface IntakeBatchView {
   readonly id: string;
   readonly own: boolean;
   readonly ways?: boolean | undefined;
+  readonly told?: readonly Told[];
   readonly questions: readonly IntakeQuestionView[];
 }
 
@@ -195,17 +197,26 @@ export function sprintBasics(locale: Locale): readonly BasicQuestion[] {
   return [way, short(when), SPRINT_HOURS[locale], feel, short(goal)];
 }
 
-export function basicBatchOf(course: Pick<Course, 'kind' | 'locale'>, sprint: boolean): IntakeBatchView {
-  const plain: BasicQuestion[] = sprint && course.kind === 'review' ? [...sprintBasics(course.locale)] : [...basicsOf(course.kind, course.locale)];
-  if (sprint && course.kind === 'review') {
-    return { id: 'basics', own: false, questions: plain.map((q) => ({ question: q.question, options: q.options, multi: q.multi })) };
-  }
-  const questions: IntakeQuestionView[] = [
-    ...plain.map((q) => ({ question: q.question, options: q.options, ...(q.multi !== undefined ? { multi: q.multi } : {}) })),
-    waysQuestion('way', course.locale),
-    waysQuestion('learn', course.locale),
-  ];
-  return { id: 'basics', own: false, ways: true, questions };
+type BasicCourse = Pick<Course, 'kind' | 'locale'> & Partial<Pick<Course, 'topic'>>;
+
+function basicQuestions({ topic = '', kind, locale }: BasicCourse, sprint: boolean) {
+  const review = alreadySaid(topic, REVIEW_WAY[locale].question, locale);
+  const fast = kind === 'review' && (review === undefined ? sprint : saysSprint(review, locale));
+  const plain = fast ? sprintBasics(locale) : basicsOf(kind, locale);
+  const all: IntakeQuestionView[] = fast ? [...plain] : [...plain, ...AXES.map(axis => waysQuestion(axis, locale))];
+  return { all, fast, plain };
+}
+
+export function basicBatchOf(course: BasicCourse, sprint: boolean): IntakeBatchView {
+  const { all, fast } = basicQuestions(course, sprint);
+  const told: Told[] = [];
+  const questions = all.filter(({ question }) => {
+    const answer = alreadySaid(course.topic ?? '', question, course.locale);
+    if (answer === undefined) return true;
+    told.push({ question, answer });
+    return false;
+  });
+  return { id: 'basics', own: false, ...(fast ? {} : { ways: true }), told, questions };
 }
 
 export function intakeBatchOf(view: CourseView, sprintDraft = false): IntakeBatchView | null {
@@ -216,17 +227,19 @@ export function intakeBatchOf(view: CourseView, sprintDraft = false): IntakeBatc
 }
 
 export function splitBasicsAnswers(
-  course: Pick<Course, 'kind' | 'locale'>,
+  course: BasicCourse,
   answers: readonly (string | null)[],
   sprint = false,
 ): { basics: Told[]; way?: string; learn?: string } {
-  const batch = basicBatchOf(course, sprint);
-  const plainCount = batch.questions.length - (batch.ways ? AXES.length : 0);
-  const basics: Told[] = batch.questions.slice(0, plainCount).map((q, i) => ({ question: q.question, answer: answers[i] ?? null }));
-  const result: { basics: Told[]; way?: string; learn?: string } = { basics };
-  if (batch.ways) {
+  const { all, fast, plain } = basicQuestions(course, sprint);
+  let index = 0;
+  const completed = all.map(({ question }) => ({
+    question, answer: alreadySaid(course.topic ?? '', question, course.locale) ?? answers[index++] ?? null,
+  }));
+  const result: { basics: Told[]; way?: string; learn?: string } = { basics: completed.slice(0, plain.length) };
+  if (!fast) {
     AXES.forEach((axis, index) => {
-      const said = answers[plainCount + index];
+      const said = completed[plain.length + index]?.answer;
       if (said != null && said !== '') {
         if (axis === 'way') result.way = wayFrom(axis, said, course.locale);
         else result.learn = wayFrom(axis, said, course.locale);

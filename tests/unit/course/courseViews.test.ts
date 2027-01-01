@@ -3,12 +3,14 @@ import type { WorkspaceLeaf } from 'obsidian';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { CourseId } from '@/contracts/ids';
+import { createRunId } from '@/contracts/ids';
+import { sprintBasics } from '@/core/course/intake';
 import { createCourseLearningRouteRenderers, createCourseShellDataSource } from '@/views/course';
 import { createI18n } from '@/views/shared/i18n';
 import { GrindView } from '@/views/shell/GrindView';
 
 import type { CourseHarness } from './testUtils';
-import { buildIllustratedQuiz, buildOpenLesson, createCourseHarness } from './testUtils';
+import { basicsAnswersForShort, buildIllustratedQuiz, buildOpenLesson, buildQuizReadyCourse, createCourseHarness } from './testUtils';
 
 let harness: CourseHarness | undefined;
 let mountedViews: GrindView[] = [];
@@ -54,6 +56,86 @@ const QUIZ_QUESTIONS = [
 ];
 
 describe('Native course views via GrindView shell', () => {
+  it('switches from six review questions to the five sprint questions and submits through the controller', async () => {
+    harness = await createCourseHarness();
+    const h = harness;
+    const { courseId } = await h.controller.createCourse({ goal: '高等数学', kind: 'review' });
+    const answer = vi.spyOn(h.controller, 'answerIntake');
+    const { containerEl: root } = await mountShell(h, { kind: 'course', courseId });
+    const questions = sprintBasics('zh');
+    await vi.waitFor(() => expect(root.querySelectorAll('.dsh-grind-intake .dt2-grill-dots > i')).toHaveLength(6));
+    clickOption(root, '速通复习');
+    expect(root.querySelectorAll('.dsh-grind-intake .dt2-grill-dots > i')).toHaveLength(5);
+    const answers = ['速通复习', '明天', questions[2]!.options[0]!, '学过，大部分忘光了', '及格就行'];
+    for (const [i, value] of answers.entries()) {
+      if (!i) continue;
+      expect(root.querySelector('.dsh-grind-intake-question')?.textContent).toContain(questions[i]!.question);
+      clickOption(root, value);
+    }
+    await vi.waitFor(() => expect(root.querySelector('[data-action="nudge-gauge"]')).toBeTruthy());
+    expect(answer).toHaveBeenCalledWith(courseId, 'basics', answers, expect.anything());
+    expect((await h.module.store.need(courseId)).course.basics?.map(entry => entry.answer)).toEqual(answers);
+  });
+
+  it('swaps lessons while keeping the days ordered and persists the new order after confirmation', async () => {
+    harness = await createCourseHarness();
+    const h = harness;
+    const courseId = await buildOpenLesson(h);
+    const { containerEl: root } = await mountShell(h, { kind: 'course', courseId });
+    const click = (action: string, lesson = '') => {
+      root.querySelector<HTMLButtonElement>((lesson ? '[data-lesson-id="' + lesson + '"] ' : '') + '[data-action="' + action + '"]')!.click();
+    };
+    const order = () => [...root.querySelectorAll<HTMLElement>('.dsh-grind-route-edit-row')].map(row =>
+      [row.dataset.lessonId, row.querySelector<HTMLInputElement>('[data-field="day"]')!.value]);
+    await vi.waitFor(() => expect(root.querySelector('[data-action="start-edit-route"]')).toBeTruthy());
+    click('start-edit-route');
+    click('move-down', 'l1');
+    expect(order()).toEqual([['l2', '1'], ['l1', '2']]);
+    click('move-up', 'l1');
+    expect(order()).toEqual([['l1', '1'], ['l2', '2']]);
+    click('move-up', 'l2');
+    click('save-route');
+    await vi.waitFor(async () => expect((await h.module.store.need(courseId)).lessons.map(item => item.id)).toEqual(['l2', 'l1']));
+  });
+
+  it('offers retry and skip while waiting for the first tutor round and shows bridge failures', async () => {
+    let offline = false;
+    harness = await createCourseHarness({ onPrompt: () => { if (offline) throw new Error('Tutor offline'); } });
+    const h = harness;
+    const { courseId } = await h.controller.createCourse({ goal: '导数', kind: 'short' });
+    await h.controller.answerIntake(courseId, 'basics', basicsAnswersForShort());
+    const { containerEl: root } = await mountShell(h, { kind: 'course', courseId });
+    const retry = () => root.querySelector<HTMLButtonElement>('[data-action="nudge-asking"]')!;
+    await vi.waitFor(() => expect(retry()).toBeTruthy());
+    offline = true;
+    retry().click();
+    await vi.waitFor(() => expect(root.querySelector('[data-state="error"]')?.textContent).toContain('Tutor offline'));
+    offline = false;
+    retry().click();
+    await vi.waitFor(() => expect(root.querySelector('[data-tutor-waiting]')?.getAttribute('data-state')).toBe('waiting'));
+    root.querySelector<HTMLButtonElement>('[data-action="skip-intake"]')!.click();
+    await vi.waitFor(() => expect(root.querySelector('[data-action="nudge-plan"]')).toBeTruthy());
+  });
+
+  it('keeps the next test on the course tab even after a zero score', async () => {
+    harness = await createCourseHarness();
+    const h = harness;
+    const courseId = await buildQuizReadyCourse(h);
+    await h.module.store.change(courseId, ({ course }) => ({
+      plan: { ...course.plan!, lessons: course.plan!.lessons.map(lesson => lesson.id === 'l2' ? { ...lesson, kind: 'test' } : lesson) },
+    }));
+    await h.controller.answerQuiz(courseId, 'l1', 1, [null, null]);
+    const view = await mountShell(h, { kind: 'course', courseId, lessonId: 'l1' });
+    const root = view.containerEl;
+    await vi.waitFor(() => expect(root.querySelector('[data-quiz-summary="0/2"]')).toBeTruthy());
+    expect(root.querySelector('[data-action="quiz-try-one"]')).toBeTruthy();
+    root.querySelector<HTMLButtonElement>('[data-action="quiz-next-lesson"]')!.click();
+    await vi.waitFor(() => expect(root.querySelector('.dsh-grind-quiz[data-lesson-id="l2"]')).toBeTruthy());
+    expect(view.navigator.current.kind).toBe('course');
+    expect(h.promptCalls.at(-1)?.kind).toBe('quiz');
+    expect(await h.module.store.loadBoard(courseId, 'l2')).toBeUndefined();
+  });
+
   it('lets the learner return to an unfinished lesson quiz after requesting a check on a mistake', async () => {
     harness = await createCourseHarness();
     const h = harness;
@@ -125,6 +207,20 @@ describe('Native course views via GrindView shell', () => {
     expect(h.promptCalls.at(-1)?.text).toContain('我选了「支持力」');
     expect(h.promptCalls.at(-1)?.text).toContain('静摩擦力');
     expect(h.promptCalls.at(-1)?.text).toContain('incline');
+    const drawer = root.querySelector<HTMLElement>('[data-panel="tutor-chat"]')!;
+    expect(drawer.hidden).toBe(false);
+    const runId = createRunId();
+    h.events.emit('session:update', { courseId, runId, update: { sessionUpdate: 'tool_call', toolCallId: 'tool1', title: '检查斜面受力' } });
+    expect(drawer.textContent).toContain('检查斜面受力');
+    for (const text of ['法向力', '垂直于斜面。']) {
+      h.events.emit('session:update', { courseId, runId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } });
+    }
+    expect(drawer.textContent).toContain('法向力垂直于斜面。');
+    const input = drawer.querySelector<HTMLInputElement>('[data-tutor-input]')!;
+    input.value = '那摩擦力呢？';
+    input.dispatchEvent(new Event('input'));
+    action('tutor-send').click();
+    await vi.waitFor(() => expect(h.promptCalls.at(-1)?.text).toBe('那摩擦力呢？'));
 
     expect(root.querySelector('[data-work] [data-question-figure="table"]')?.textContent).toContain('2 kg');
     expect(action('work-submit').disabled).toBe(true);
@@ -303,6 +399,7 @@ describe('Native course views via GrindView shell', () => {
     await vi.waitFor(() => expect(view.containerEl.querySelector('[data-action="confirm-route"]')).not.toBeNull());
 
     // Draft only: not confirmed yet, and user can edit route through native inputs.
+    expect(view.containerEl.querySelector('[data-action="open-lesson"], [data-action="show-quiz"]')).toBeNull();
     expect((await h.module.store.need(view.navigator.current.kind === 'course' ? view.navigator.current.courseId : ('' as CourseId))).phase).toBe('draft');
     const courseId = (view.navigator.current as { kind: 'course'; courseId: CourseId }).courseId;
     view.containerEl.querySelector<HTMLButtonElement>('[data-action="start-edit-route"]')!.click();
@@ -389,6 +486,10 @@ describe('Native course views via GrindView shell', () => {
     const b1Right = (await h.module.store.need(courseId)).course.gauge!.blocks[0]!.right;
     view.containerEl.querySelector<HTMLButtonElement>(`.dsh-grind-gauge-card [data-choice-index="${b1Right}"]`)!.click();
     await vi.waitFor(() => expect(view.containerEl.querySelector('.dsh-grind-gauge-card')?.getAttribute('data-block-id')).toBe('b2'));
+    view.containerEl.querySelector<HTMLButtonElement>('[data-action="gauge-previous"]')!.click();
+    expect(view.containerEl.querySelector('.dsh-grind-gauge-card')?.getAttribute('data-block-id')).toBe('b1');
+    view.containerEl.querySelector<HTMLButtonElement>(`[data-choice-index="${b1Right}"]`)!.click();
+    await vi.waitFor(() => expect(view.containerEl.querySelector('.dsh-grind-gauge-card')?.getAttribute('data-block-id')).toBe('b2'));
     view.containerEl.querySelector<HTMLButtonElement>('[data-choice="cannot"]')!.click();
 
     await vi.waitFor(async () => {
@@ -398,12 +499,13 @@ describe('Native course views via GrindView shell', () => {
     }, { timeout: 5000 });
     expect(view.containerEl.querySelectorAll('.dt2-gauge-heaps > section')).toHaveLength(3);
     view.containerEl.querySelector<HTMLButtonElement>('.dt2-strip[data-block-id="b2"] .dt2-strip-open')!.click();
+    expect(view.containerEl.querySelector('.dt2-strip[data-block-id="b2"] .dt2-strip-body')?.textContent).toContain('WHY');
     view.containerEl.querySelector<HTMLButtonElement>('.dsh-grind-gauge-result-row[data-block-id="b2"] [data-action="move-gauge"][data-to="rusty"]')!.click();
     await vi.waitFor(async () => expect((await h.module.course.getPageModel(courseId))?.gauge?.placed.find((p) => p.blockId === 'b2')?.heap).toBe('rusty'), { timeout: 5000 });
 
     view.containerEl.querySelector<HTMLButtonElement>('[data-action="settle-gauge"]')!.click();
-    await vi.waitFor(() => expect(view.containerEl.querySelector('[data-revealed-right]')).not.toBeNull());
-    expect(view.containerEl.querySelector('.dsh-grind-gauge')!.textContent).toContain('WHY');
+    await vi.waitFor(async () => expect((await h.module.store.need(courseId)).course.gauge?.settledAt).toBeDefined());
+    expect((await h.module.course.getPageModel(courseId))?.gauge?.revealed?.[0]?.why).toContain('WHY');
   });
 
   it('supports rename, archive, soft delete and restore from native course admin bar, plus concept map and probe cards', async () => {

@@ -203,12 +203,13 @@ export function createCourseTools(deps: CourseToolDeps) {
     description: QUIZ_DESCRIPTION,
     inputSchema: QuizArgsSchema,
     async execute(args, context) {
-      const { detail, quiz } = await deps.store.addQuiz(context.courseId, args, context.signal);
+      const { detail, quiz, workSaved } = await deps.store.addQuiz(context.courseId, args, context.signal);
       return {
         ok: true,
         lesson: args.lesson,
         title: detail.view.lessons.find(({ id }) => id === args.lesson)?.title,
         questionCount: quiz.questions.length,
+        ...(workSaved ? { work: 'saved; the learner sees it after the quiz' } : {}),
         next: await deps.hint(context.courseId, context.signal),
       };
     },

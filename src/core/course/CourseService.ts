@@ -1,8 +1,11 @@
 import type { Vault } from 'obsidian';
 
 import type {
+  AnswerChoice,
   ControllerOperationResult,
   CourseCallContext,
+  CreateCourseInput,
+  CreateCourseResult,
   ExportLessonNotesResult,
   GrindServicePorts,
   OpenLessonResult,
@@ -20,12 +23,13 @@ import type {
   TopicPileInput,
 } from '@/contracts/controllerDomains';
 import { StudyModeSchema, TeachingDepthSchema } from '@/contracts/controllerDomains';
-import { GrindError } from '@/contracts/errors';
-import type { GrindEventBus } from '@/contracts/events';
-import type { AcpSessionId, CourseId } from '@/contracts/ids';
-import { courseLessonKey, LESSON_ID_PATTERN } from '@/contracts/ids';
+import { GrindError, toGrindError } from '@/contracts/errors';
+import type { GrindEventBus, RunKind } from '@/contracts/events';
+import type { AcpSessionId, CourseId, RunId } from '@/contracts/ids';
+import { courseLessonKey, createRunId, LESSON_ID_PATTERN } from '@/contracts/ids';
 import type { Logger } from '@/contracts/logger';
 import type { VaultPaths } from '@/contracts/paths';
+import type { LectureService } from '@/core/lecture';
 import type { CourseExam } from '@/core/model/book/exam';
 import type { CourseBook } from '@/core/model/book/types';
 import type { Heap } from '@/core/model/course/gauge';
@@ -33,7 +37,7 @@ import { blocksOf, firstSteps,gaugeDue, nextBlock, placed } from '@/core/model/c
 import { courseHint } from '@/core/model/course/guide';
 import type { Picked } from '@/core/model/course/picks';
 import { EditSchema, WorkLinesSchema } from '@/core/model/course/schema';
-import { saysSprint } from '@/core/model/course/sprint';
+import { isSprint, saysSprint } from '@/core/model/course/sprint';
 import type { Course, CourseView, PauseView, PlanLesson, QuizView } from '@/core/model/course/types';
 import { localDay, pointParts, toCheck } from '@/core/model/course/types';
 import { asksBridge, isHandedIn, troubleIn, wantsWork, workLines } from '@/core/model/course/work';
@@ -41,7 +45,7 @@ import type { GoalView } from '@/core/model/derive';
 import { daysKept } from '@/core/model/kept';
 import { startedAgain, tellingsOf } from '@/core/model/lecture/tellings';
 import type { LectureView } from '@/core/model/lecture/types';
-import { LESSON_RULES } from '@/core/model/rules';
+import { LESSON_RULES, ROUTE_RULES } from '@/core/model/rules';
 import type { LearnerOp, Locale } from '@/core/model/schema';
 import { LearnerOpsSchema, MAX_ANSWER_LENGTH } from '@/core/model/schema';
 import type { StudyRecord, StudyTopic } from '@/core/model/study';
@@ -99,6 +103,7 @@ export interface SafeGaugeModel {
   readonly skippedAt?: string | undefined;
   readonly more?: string | undefined;
   readonly answersShown: boolean;
+  readonly sprint: boolean;
   readonly revealed?: readonly { readonly id: string; readonly right: number; readonly rightText: string; readonly why: string }[];
   readonly firstSteps?: ReturnType<typeof firstSteps>;
 }
@@ -114,6 +119,7 @@ export interface CoursePageModel {
   readonly phase: CourseView['phase'];
   readonly schedule?: CourseView['schedule'];
   readonly basics?: Course['basics'];
+  readonly fromOther?: Course['fromOther'];
   readonly roundsTold: { question: string; answer: string | null }[];
   readonly asking: CourseView['asking'];
   readonly intakeBatch: ReturnType<typeof basicBatchOf> | null;
@@ -140,7 +146,14 @@ export interface CoursePageModel {
   readonly promptBridgeConnected: boolean;
 }
 
-export interface CourseServiceOptions {
+export interface CourseServiceHooks {
+  readonly lectureService?: LectureService;
+  readonly bindActiveLesson?: (courseId: CourseId, lessonId: string) => string;
+  readonly onBooksAttached?: (courseId: CourseId, books: readonly CourseBook[], signal?: AbortSignal) => Promise<void>;
+  readonly prepareNext?: (courseId: CourseId, signal?: AbortSignal) => Promise<void>;
+}
+
+export interface CourseServiceOptions extends CourseServiceHooks {
   readonly store: CourseStore;
   readonly tutor: TutorService;
   readonly recall: RecallService;
@@ -164,6 +177,9 @@ export class CourseService {
   private readonly vault: Vault;
   private readonly paths: VaultPaths;
   private readonly events: GrindEventBus | undefined;
+  private readonly hooks: CourseServiceHooks;
+  private readonly lastPromptError = new Map<CourseId, { code: string; message: string; at: number }>();
+  private readonly runningPrompts = new Map<CourseId, RunId>();
   private readonly promptBridge: CourseServiceOptions['prompt'];
   private readonly logger: Logger | undefined;
   private readonly now: () => Date;
@@ -178,6 +194,7 @@ export class CourseService {
   readonly servicePorts: GrindServicePorts;
 
   constructor(options: CourseServiceOptions) {
+    this.hooks = options;
     this.store = options.store;
     this.tutor = options.tutor;
     this.recall = options.recall;
@@ -237,29 +254,73 @@ export class CourseService {
     this.events?.emit('course:updated', { courseId, revision, source: 'local' });
   }
 
+  getLastPromptError(courseId: CourseId) {
+    return this.lastPromptError.get(courseId);
+  }
+
+  clearLastPromptError(courseId: CourseId): void {
+    this.lastPromptError.delete(courseId);
+  }
+
+  isPromptRunning(courseId: CourseId): boolean {
+    return this.runningPrompts.has(courseId);
+  }
+
   private async prompt(
     courseId: CourseId,
     text: string | undefined,
     signal?: AbortSignal,
-    kind?: 'intake' | 'planning' | 'teaching' | 'quiz' | 'question',
+    kind: RunKind = 'question',
+    run?: { runId: RunId; revision?: number },
   ): Promise<{ prompted: boolean; acpSessionId?: AcpSessionId | undefined }> {
-    if (!text || !this.promptBridge) return { prompted: false };
+    if (!text) return { prompted: false };
+    // Controller calls already own a run. Direct and detached calls own their lifecycle here.
+    const owned = !run || run.revision !== undefined;
+    const runId = run?.runId ?? createRunId();
+    const revision = run?.revision ?? await this.latestRevision(courseId);
+    this.clearLastPromptError(courseId);
+    this.runningPrompts.set(courseId, runId);
+    let reported = false;
+    const unsubscribe = this.events?.subscribe('run:error', (event) => {
+      if (event.courseId !== courseId || event.runId !== runId) return;
+      reported = true;
+      this.lastPromptError.set(courseId, { ...event.error, at: this.now().getTime() });
+    });
+    if (owned) this.events?.emit('run:started', { courseId, runId, kind, revision });
     try {
-      const result = await this.promptBridge(courseId, text, {
-        ...(signal ? { signal } : {}),
-        ...(kind ? { kind } : {}),
-      });
-      return { prompted: result.prompted, ...(result.acpSessionId !== undefined ? { acpSessionId: result.acpSessionId } : {}) };
+      const result = await this.promptBridge?.(courseId, text, { signal, kind, runId });
+      if (!result?.prompted) throw new GrindError('service_unavailable', '导师尚未连接，请检查设置后重试。');
+      if (owned && !reported) {
+        this.events?.emit('run:finished', { courseId, runId, stopReason: 'end_turn', revision: await this.latestRevision(courseId) });
+      }
+      return result;
     } catch (error) {
-      if (signal?.aborted) throw error;
-      this.logger?.warn('Course prompt bridge failed', { courseId, error: error instanceof Error ? error.message : String(error) });
-      if (GrindError.is(error) && (error.code === 'cancelled' || error.code === 'agent_crashed' || error.code === 'agent_unavailable')) throw error;
+      const normalized = toGrindError(error);
+      if (signal?.aborted || normalized.code === 'cancelled') {
+        if (owned) this.events?.emit('run:finished', { courseId, runId, stopReason: 'cancelled', revision });
+        throw error;
+      }
+      const failure = { code: normalized.code, message: normalized.message };
+      this.lastPromptError.set(courseId, { ...failure, at: this.now().getTime() });
+      if (!reported) this.events?.emit('run:error', { courseId, runId, revision, error: failure });
+      this.logger?.warn('Course prompt bridge failed', { courseId, code: normalized.code });
+      if (normalized.code === 'agent_crashed' || normalized.code === 'agent_unavailable') throw error;
       return { prompted: false };
+    } finally {
+      unsubscribe?.();
+      if (this.runningPrompts.get(courseId) === runId) this.runningPrompts.delete(courseId);
     }
   }
 
+  private backgroundPrompt(courseId: CourseId, text: string | undefined, kind: RunKind, revision: number, runId = createRunId()): void {
+    // The page signal expires on navigation. Only the local writes depend on it.
+    void this.prompt(courseId, text, undefined, kind, { runId, revision }).catch(() => {
+      // prompt has recorded the error and published the terminal event.
+    });
+  }
+
   private async latestRevision(courseId: CourseId): Promise<number> {
-    return (await this.store.detail(courseId))?.revision ?? 1;
+    return (await this.repos.courses.load(courseId))?.revision ?? 1;
   }
 
   private async requireNotTrashed(courseId: CourseId): Promise<void> {
@@ -277,7 +338,7 @@ export class CourseService {
 
   /* ------------------------------------------------------- GrindServicePorts */
 
-  private async createCoursePort(input: Parameters<GrindServicePorts['createCourse']>[0], call: CourseCallContext) {
+  private async persistCourse(input: CreateCourseInput, call: CourseCallContext) {
     const parsed = CreateCourseInputSchema.parse(input);
     const mapped = parsed.source ? sourceFromControllerInput(parsed.source, parsed.goal) : { extras: {} as SourceExtras };
     const detail = await this.store.start(
@@ -292,7 +353,21 @@ export class CourseService {
       },
       call.signal,
     );
-    const prompted = await this.prompt(call.courseId, initialCoursePrompt(detail.view, mapped.extras), call.signal, 'intake');
+    return { detail, text: initialCoursePrompt(detail.view, mapped.extras) };
+  }
+
+  async createCourseAsync(input: CreateCourseInput, call: CourseCallContext): Promise<CreateCourseResult> {
+    const { detail, text } = await this.persistCourse(input, call);
+    const { courseId, runId } = call;
+    const { revision } = detail;
+    this.events?.emit('course:created', { courseId, revision });
+    this.backgroundPrompt(courseId, text, 'intake', revision, runId);
+    return { courseId, revision };
+  }
+
+  private async createCoursePort(input: CreateCourseInput, call: CourseCallContext) {
+    const { text } = await this.persistCourse(input, call);
+    const prompted = await this.prompt(call.courseId, text, call.signal, 'intake', call);
     const revision = await this.latestRevision(call.courseId);
     return {
       revision,
@@ -322,7 +397,7 @@ export class CourseService {
     }
     const wakeText = carryOnPrompt(detail.view, false);
     if (wakeText) {
-      await this.prompt(courseId, wakeText, call.signal, detail.view.phase === 'planning' ? 'planning' : 'intake');
+      await this.prompt(courseId, wakeText, call.signal, detail.view.phase === 'planning' ? 'planning' : 'intake', call);
     }
     return { revision: await this.latestRevision(courseId) };
   }
@@ -364,46 +439,88 @@ export class CourseService {
     return { revision: detail.revision, ...(detail.course.plan ? { planRev: detail.course.plan.rev } : {}) };
   }
 
-  private async ensureLectureHeader(courseId: CourseId, lesson: PlanLesson, locale: Locale): Promise<LectureView | undefined> {
-    const snap = await this.repos.lectures.load(courseId, lesson.id);
-    if (snap) {
-      if (snap.value.lecture.early) {
-        const next: LectureView = { lecture: { ...snap.value.lecture, early: undefined }, segments: snap.value.segments };
-        await this.repos.lectures.save(courseId, lesson.id, next, snap.revision);
-        return next;
-      }
-      return snap.value;
+  private bindLesson(courseId: CourseId, lessonId: string): string {
+    return this.hooks.bindActiveLesson?.(courseId, lessonId) ?? courseLessonKey(courseId, lessonId);
+  }
+
+  private async publishLecture(courseId: CourseId, lessonId: string, revision: number, signal?: AbortSignal): Promise<void> {
+    const key = this.bindLesson(courseId, lessonId);
+    await this.hooks.lectureService?.refresh(key, signal);
+    this.events?.emit('lecture:updated', { courseId, lessonId, revision });
+  }
+
+  private async ensureLectureHeader(courseId: CourseId, lesson: PlanLesson, locale: Locale, signal?: AbortSignal): Promise<LectureView> {
+    const snap = await this.repos.lectures.load(courseId, lesson.id, signal);
+    const board: LectureView = snap
+      ? { ...snap.value, lecture: { ...snap.value.lecture, early: undefined } }
+      : {
+          lecture: { v: 1, sessionId: courseLessonKey(courseId, lesson.id), topic: lesson.title, locale, createdAt: this.nowIso() },
+          segments: [],
+        };
+    const saved = snap && !snap.value.lecture.early
+      ? snap
+      : await this.repos.lectures.save(courseId, lesson.id, board, snap?.revision ?? null, signal);
+    await this.publishLecture(courseId, lesson.id, saved.revision, signal);
+    return saved.value;
+  }
+
+  private async prepareLesson(courseId: CourseId, lessonId: string, signal?: AbortSignal) {
+    await this.requireNotTrashed(courseId);
+    // store.open checks confirmation and lesson membership inside the write queue.
+    const detail = await this.store.open(courseId, lessonId, undefined, signal);
+    const lesson = this.store.needLesson(detail.view, lessonId);
+    const { revision } = detail;
+    if (lesson.kind === 'test') {
+      this.bindLesson(courseId, lessonId);
+      return { revision, kind: 'quiz' as const, text: askQuizPrompt(detail.view, lessonId) };
     }
-    const key = courseLessonKey(courseId, lesson.id);
-    const created: LectureView = {
-      lecture: { v: 1, sessionId: key, topic: lesson.title, locale, createdAt: this.nowIso() },
-      segments: [],
-    };
-    await this.repos.lectures.save(courseId, lesson.id, created, null);
-    this.events?.emit('lecture:updated', { courseId, lessonId: lesson.id, revision: 1 });
-    return created;
+    const board = await this.ensureLectureHeader(courseId, lesson, detail.course.locale, signal);
+    const text = board.segments.length ? undefined : openLessonPrompt(detail.view, lesson);
+    return { revision, kind: 'teaching' as const, text };
   }
 
   private async openLessonPort(courseId: CourseId, lessonId: string, call: CourseCallContext): Promise<OpenLessonResult> {
-    await this.requireNotTrashed(courseId);
-    const detail = await this.store.open(courseId, lessonId, undefined, call.signal);
-    const lesson = this.store.needLesson(detail.view, lessonId);
-    if (lesson.kind === 'test') {
-      const quizText = askQuizPrompt(detail.view, lessonId);
-      if (quizText) await this.prompt(courseId, quizText, call.signal, 'quiz');
-      return { lessonKey: courseLessonKey(courseId, lessonId), revision: await this.latestRevision(courseId) };
-    }
-    const board = await this.ensureLectureHeader(courseId, lesson, detail.course.locale);
-    if (!board || board.segments.length === 0) {
-      await this.prompt(courseId, openLessonPrompt(detail.view, lesson), call.signal, 'teaching');
-    }
+    const { text, kind } = await this.prepareLesson(courseId, lessonId, call.signal);
+    await this.prompt(courseId, text, call.signal, kind, call);
     return { lessonKey: courseLessonKey(courseId, lessonId), revision: await this.latestRevision(courseId) };
+  }
+
+  async openLessonAsync(courseId: CourseId, lessonId: string, signal?: AbortSignal): Promise<OpenLessonResult> {
+    const { text, kind, revision } = await this.prepareLesson(courseId, lessonId, signal);
+    this.events?.emit('lesson:opened', { courseId, lessonId });
+    this.backgroundPrompt(courseId, text, kind, revision);
+    return { lessonKey: courseLessonKey(courseId, lessonId), revision };
+  }
+
+  async nudge(courseId: CourseId, signal?: AbortSignal) {
+    await this.requireNotTrashed(courseId);
+    const view = await this.store.need(courseId, signal);
+    const { course, phase } = view;
+    const zh = course.locale === 'zh';
+    if (phase === 'asking' && !view.asking) {
+      return this.prompt(courseId, course.basics
+        ? (zh ? '我已答完基本问题，请用 course_ask 继续摸底。' : 'I finished the basics. Continue intake with course_ask.')
+        : initialCoursePrompt(view), signal, 'intake');
+    }
+    if (phase === 'picking' && !course.exam?.topics?.length) {
+      return this.prompt(courseId, zh ? '请用 course_topics 将试卷按考点分类，让我选择。' : 'Group my exam questions with course_topics so I can choose.', signal, 'intake');
+    }
+    if (phase === 'gauging' || phase === 'planning') {
+      return this.prompt(courseId, carryOnPrompt(view, false), signal, phase === 'planning' ? 'planning' : 'intake');
+    }
+    if (course.open && course.confirmedAt) {
+      const lesson = this.store.needLesson(view, course.open);
+      this.bindLesson(courseId, lesson.id);
+      const quiz = lesson.kind === 'test' || course.quizRequest?.lessonId === lesson.id;
+      return this.prompt(courseId, quiz ? askQuizPrompt(view, lesson.id) : openLessonPrompt(view, lesson), signal, quiz ? 'quiz' : 'teaching');
+    }
+    return { prompted: false };
   }
 
   private async askPort(courseId: CourseId, text: string, call: CourseCallContext): Promise<{ revision: number }> {
     await this.requireNotTrashed(courseId);
     await this.store.need(courseId, call.signal);
-    await this.prompt(courseId, text.trim(), call.signal, 'question');
+    await this.prompt(courseId, text.trim(), call.signal, 'question', call);
     return { revision: await this.latestRevision(courseId) };
   }
 
@@ -415,16 +532,20 @@ export class CourseService {
     courseId: CourseId,
     lessonId: string,
     quizNo: number,
-    answers: readonly (number | null)[],
+    answers: readonly AnswerChoice[],
     call: CourseCallContext,
   ): Promise<{ revision: number }> {
-    return this.answerQuiz(courseId, lessonId, quizNo, answers, call.signal);
+    const choices = answers.map(choice => choice === null || typeof choice === 'number' ? choice : [...choice]);
+    return this.answerQuiz(courseId, lessonId, quizNo, choices, call.signal);
   }
 
   async answerQuiz(courseId: CourseId, lessonId: string, quizNo: number, answers: readonly (Picked | null)[], signal?: AbortSignal, index?: number): Promise<{ revision: number }> {
     await this.requireNotTrashed(courseId);
     const result = await this.store.answerQuizStep(courseId, lessonId, quizNo, answers, signal, index);
     await this.recordActivityAnswers(answers.length);
+    if (result.quiz.answeredAt && result.detail.view.next && this.hooks.prepareNext) {
+      void this.hooks.prepareNext(courseId).catch(() => this.logger?.warn('Could not prepare next lesson', { courseId }));
+    }
     return { revision: result.detail.revision };
   }
 
@@ -725,6 +846,7 @@ export class CourseService {
   async chooseBooks(courseId: CourseId, choice: 'own' | 'find' | 'use' | 'skip' | 'revise', books?: CourseBook[], topic?: string, signal?: AbortSignal): Promise<{ revision: number }> {
     const detail = await this.store.chooseBooks(courseId, choice, books, topic, signal);
     if (choice === 'use') {
+      if (books?.length) await this.hooks.onBooksAttached?.(courseId, books, signal);
       const text = detail.course.locale === 'zh' ? '请先读我勾的章节，再按这些页排课。' : 'Read the selected chapters first, then plan from those pages.';
       await this.prompt(courseId, text, signal, 'planning');
     } else if (choice === 'skip') {
@@ -734,7 +856,7 @@ export class CourseService {
     return { revision: detail.revision };
   }
 
-  setWay(courseId: CourseId, change: { way?: string | undefined; learn?: string | undefined }, signal?: AbortSignal): Promise<{ revision: number }> {
+  setWay(courseId: CourseId, change: { way?: string | null | undefined; learn?: string | null | undefined }, signal?: AbortSignal): Promise<{ revision: number }> {
     void signal;
     return this.store.setWay(courseId, change).then((d) => ({ revision: d.revision }));
   }
@@ -856,6 +978,7 @@ export class CourseService {
   async requestQuiz(courseId: CourseId, lessonId: string, signal?: AbortSignal): Promise<{ revision: number; prompted: boolean }> {
     await this.requireNotTrashed(courseId);
     await this.store.open(courseId, lessonId, 'quiz', signal);
+    this.bindLesson(courseId, lessonId);
     const detail = await this.store.needDetail(courseId, signal);
     const text = askQuizPrompt(detail.view, lessonId);
     const { prompted } = text ? await this.prompt(courseId, text, signal, 'quiz') : { prompted: false };
@@ -867,21 +990,23 @@ export class CourseService {
     const detail = await this.store.open(courseId, lessonId, undefined, signal);
     const lesson = this.store.needLesson(detail.view, lessonId);
     if (lesson.check && !lesson.check.done) return { revision: detail.revision, prompted: false };
+    this.bindLesson(courseId, lessonId);
     const places = toCheck(lesson.pauses.filter(({ telling }) => telling === undefined));
     if (places.length === 0) throw new GrindError('conflict', 'the learner did not pause anywhere in this lesson');
     await this.store.setChecking(courseId, lessonId, places.map(({ id }) => id));
-    const placeLine = (p: PauseView, i: number): string => `${i + 1}. ${p.what}`;
+    const placeText = (p: PauseView, i: number): string =>
+      [`${i + 1}. [${p.kind}] ${p.what}`, p.said, p.during].filter(Boolean).join(' · ');
     const text = [
       detail.course.locale === 'zh'
         ? `第 ${detail.view.lessons.indexOf(lesson) + 1} 节「${lesson.title}」里，我在这几处停下来过。请只围着它们出题考我：`
         : `I paused at these places in lesson "${lesson.title}". Please test me on them only:`,
-      ...places.map(placeLine),
+      ...places.map(placeText),
     ].join('\n');
     const { prompted } = await this.prompt(courseId, text, signal, 'quiz');
     return { revision: await this.latestRevision(courseId), prompted };
   }
 
-  async reteachLesson(courseId: CourseId, lessonId: string, note?: string  , signal?: AbortSignal): Promise<ControllerOperationResult> {
+  async reteachLesson(courseId: CourseId, lessonId: string, note?: string, signal?: AbortSignal, background = false): Promise<ControllerOperationResult> {
     await this.requireNotTrashed(courseId);
     const cleanNote = note?.trim().slice(0, 300) || undefined;
     const detail = await this.store.needDetail(courseId, signal);
@@ -893,13 +1018,16 @@ export class CourseService {
     const last = Math.max(0, ...boardSnap.value.segments.map((s) => s.seq));
     const nextLecture = startedAgain(boardSnap.value.lecture, last, LESSON_RULES, cleanNote);
     const nextBoard: LectureView = { lecture: nextLecture, segments: boardSnap.value.segments };
-    await this.repos.lectures.save(courseId, lessonId, nextBoard, boardSnap.revision, signal);
-    await this.store.open(courseId, lessonId, 'again', signal);
-    await this.prompt(courseId, reteachPrompt(detail.view, lesson, cleanNote), signal, 'teaching');
+    const saved = await this.repos.lectures.save(courseId, lessonId, nextBoard, boardSnap.revision, signal);
+    await this.publishLecture(courseId, lessonId, saved.revision, signal);
+    const opened = await this.store.open(courseId, lessonId, 'again', signal);
+    const text = reteachPrompt(detail.view, lesson, cleanNote);
+    if (background) this.backgroundPrompt(courseId, text, 'teaching', opened.revision);
+    else await this.prompt(courseId, text, signal, 'teaching');
     return { courseId, revision: await this.latestRevision(courseId) };
   }
 
-  async renewLessonRest(courseId: CourseId, lessonId: string, signal?: AbortSignal): Promise<{ revision: number }> {
+  async renewLessonRest(courseId: CourseId, lessonId: string, signal?: AbortSignal, background = false): Promise<{ revision: number }> {
     await this.requireNotTrashed(courseId);
     const detail = await this.store.needDetail(courseId, signal);
     const lesson = this.store.needLesson(detail.view, lessonId);
@@ -914,25 +1042,28 @@ export class CourseService {
       lecture: { ...snap.value.lecture, rules: LESSON_RULES, renewed: maxSeq, heardTo: Math.min(snap.value.lecture.heardTo ?? cursorSeq, cursorSeq) },
       segments: keptSegments,
     };
-    await this.repos.lectures.save(courseId, lessonId, nextBoard, snap.revision, signal);
-    await this.store.open(courseId, lessonId, 'rest', signal);
+    const saved = await this.repos.lectures.save(courseId, lessonId, nextBoard, snap.revision, signal);
+    await this.publishLecture(courseId, lessonId, saved.revision, signal);
+    const opened = await this.store.open(courseId, lessonId, 'rest', signal);
     const part = lesson.half.part;
     const text =
       detail.course.locale === 'zh'
         ? `第 ${detail.view.lessons.indexOf(lesson) + 1} 节「${lesson.title}」我听到第 ${part} 段，还没上完，后面的请照现在的讲法来。听过的不用重讲。请接着写下一段。`
         : `I am at part ${part} of lesson "${lesson.title}". Please teach the rest the way you teach now. Do not repeat what I have heard.`;
-    await this.prompt(courseId, text, signal, 'teaching');
+    if (background) this.backgroundPrompt(courseId, text, 'teaching', opened.revision);
+    else await this.prompt(courseId, text, signal, 'teaching');
     return { revision: await this.latestRevision(courseId) };
   }
 
   async keepLessonOld(courseId: CourseId, lessonId: string): Promise<{ revision: number }> {
     const snap = await this.repos.lectures.load(courseId, lessonId);
     if (!snap) throw new GrindError('not_found', 'no lecture for this lesson');
-    await this.repos.lectures.save(courseId, lessonId, { lecture: { ...snap.value.lecture, kept: LESSON_RULES }, segments: snap.value.segments }, snap.revision);
+    const saved = await this.repos.lectures.save(courseId, lessonId, { lecture: { ...snap.value.lecture, kept: LESSON_RULES }, segments: snap.value.segments }, snap.revision);
+    await this.publishLecture(courseId, lessonId, saved.revision);
     return { revision: await this.latestRevision(courseId) };
   }
 
-  async makeupPoint(courseId: CourseId, lessonId: string, point: number, want?: string  , signal?: AbortSignal): Promise<{ revision: number; prompted: boolean }> {
+  async makeupPoint(courseId: CourseId, lessonId: string, point: number, want?: string, signal?: AbortSignal, background = false): Promise<{ revision: number; prompted: boolean }> {
     await this.requireNotTrashed(courseId);
     const detail = await this.store.needDetail(courseId, signal);
     const lesson = this.store.needLesson(detail.view, lessonId);
@@ -943,32 +1074,49 @@ export class CourseService {
     const mendsKey = mark?.again && !mark.again.mended ? `${lessonId}:${point}` : undefined;
     const snap = await this.repos.lectures.load(courseId, lessonId, signal);
     if (!snap) throw new GrindError('conflict', 'open the lesson before asking for a makeup explanation');
-    const nextBoard: LectureView = {
-      lecture: {
-        ...snap.value.lecture,
-        point,
-        ...(mendsKey ? { mends: mendsKey } : {}),
-      },
-      segments: snap.value.segments,
-    };
-    await this.repos.lectures.save(courseId, lessonId, nextBoard, snap.revision, signal);
     const pointText = lesson.points[point - 1] ?? '';
     const { term } = pointParts(pointText);
     const label = term ?? pointText;
+    const question = want?.trim() || label;
+    const opened = await this.store.open(courseId, lessonId, undefined, signal);
+    const key = this.bindLesson(courseId, lessonId);
+    const service = this.hooks.lectureService;
+    if (service) {
+      await service.setAsked(key, undefined, question, point, mendsKey, signal);
+      this.events?.emit('lecture:updated', { courseId, lessonId, revision: service.revision(key) });
+    } else {
+      const { lecture, segments } = snap.value;
+      const handCount = (lecture.handCount ?? lecture.hands?.length ?? 0) + 1;
+      const hand = { id: `h${handCount}`, cursor: lecture.cursor, question, point, mends: mendsKey };
+      const saved = await this.repos.lectures.save(courseId, lessonId, {
+        lecture: {
+          ...lecture, raised: true, question, point, mends: mendsKey, handCount,
+          hands: [...(lecture.hands ?? []), hand],
+        },
+        segments,
+      }, snap.revision, signal);
+      this.events?.emit('lecture:updated', { courseId, lessonId, revision: saved.revision });
+    }
     const text =
       detail.course.locale === 'zh'
         ? `请专门补讲第 ${detail.view.lessons.indexOf(lesson) + 1} 节「${lesson.title}」的第 ${point} 个知识点「${label}」，用 whiteboard_teach 的 kind="answer" 写一小段讲透它。${want ? `我想这样听：${want}。` : ''}`
         : `Please explain point ${point} ("${label}") of lesson "${lesson.title}" again in a focused kind="answer" part with whiteboard_teach.${want ? ` ${want}` : ''}`;
+    if (background) {
+      this.backgroundPrompt(courseId, text, 'teaching', opened.revision);
+      return { revision: opened.revision, prompted: !!this.promptBridge };
+    }
     const { prompted } = await this.prompt(courseId, text, signal, 'teaching');
     return { revision: await this.latestRevision(courseId), prompted };
   }
 
   private async correctSegment(courseId: CourseId, lessonId: string, segmentId: string, correction: string, signal?: AbortSignal): Promise<ControllerOperationResult> {
+    await this.requireNotTrashed(courseId);
     const clean = correction.trim();
     if (!clean) throw new GrindError('validation', 'correction must not be empty');
     const snap = await this.repos.lectures.load(courseId, lessonId, signal);
     const segment = snap?.value.segments.find((s) => s.id === segmentId);
     if (!snap || !segment) throw new GrindError('not_found', `no segment "${segmentId}" in lesson ${lessonId}`);
+    await this.publishLecture(courseId, lessonId, snap.revision, signal);
     const detail = await this.store.needDetail(courseId, signal);
     const text =
       detail.course.locale === 'zh'
@@ -1121,6 +1269,7 @@ export class CourseService {
       phase: view.phase,
       ...(view.schedule ? { schedule: view.schedule } : {}),
       ...(course.basics ? { basics: course.basics } : {}),
+      ...(course.fromOther ? { fromOther: course.fromOther } : {}),
       roundsTold: told,
       asking: view.asking,
       intakeBatch,
@@ -1134,7 +1283,7 @@ export class CourseService {
       ...(course.open !== undefined ? { openLessonId: course.open } : {}),
       confirmed: course.confirmedAt !== undefined,
       ...(course.plan ? { planRev: course.plan.rev, planBy: course.plan.by, planNote: course.plan.note } : {}),
-      rulesDated: course.plan?.rules !== undefined && course.plan.rules < 1 && !course.confirmedAt,
+      rulesDated: course.plan?.rules !== undefined && course.plan.rules < ROUTE_RULES && !course.confirmedAt,
       ...(examInfo ? { exam: examInfo } : {}),
       ...(course.textbooks ? { textbooks: { step: course.textbooks.step, hasBooks: (course.books?.length ?? 0) > 0 } } : {}),
       ...(gaugeModel ? { gauge: gaugeModel } : {}),
@@ -1182,15 +1331,16 @@ function buildSafeGaugeModel(course: Course, view: CourseView): SafeGaugeModel |
       ...(one.marks !== undefined ? { marks: one.marks } : {}),
     })),
     nextBlockId: nextBlock(course)?.id ?? null,
-    canSettle,
+    canSettle: canSettle && list.some(item => item.heap !== 'out'),
+    sprint: isSprint(course),
     ...(settledAt !== undefined ? { settledAt } : {}),
     ...(gauge?.skippedAt !== undefined ? { skippedAt: gauge.skippedAt } : {}),
     ...(gauge?.more !== undefined ? { more: gauge.more } : {}),
     answersShown,
-    ...(answersShown && gauge
+    ...((answersShown || canSettle) && gauge
       ? {
           revealed: gauge.blocks.map((b) => ({ id: b.id, right: b.right, rightText: b.options[b.right] ?? '', why: b.why })),
-          firstSteps: firstSteps(view),
+          ...(answersShown ? { firstSteps: firstSteps(view) } : {}),
         }
       : {}),
   };
