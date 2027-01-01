@@ -690,7 +690,12 @@ export async function chosenVoice(
 ): Promise<Voice | undefined> {
   const parsed = parseVoiceChoice(choice);
   const alone = deps.alone === true;
-  const own = alone && parsed.provider !== 'system' ? undefined : await systemVoice(locale, parsed.provider === 'system' ? parsed.name : undefined);
+  const system = alone && parsed.provider !== 'system' ? undefined : await systemVoice(locale, parsed.provider === 'system' ? parsed.name : undefined);
+  // Speech applies model-specific readings after resolving the saved choice.
+  // Only the system voice (including fallback) gets the generic substitutions here.
+  const own = system && locale === 'zh'
+    ? { ...system, speak: (text: string, opts: SpeakOptions) => system.speak(asRead(text), opts) }
+    : system;
   let found: Voice | undefined;
   if (parsed.provider === 'system') found = own;
   else if (deps.speech) {
@@ -708,22 +713,13 @@ export async function chosenVoice(
       ...(deps.createAudio ? { createAudio: deps.createAudio } : {}),
     });
   } else found = undefined;
-  const voice = found && (alone ? found : steady(found, () => onTrouble('lost')));
-  return voice && locale === 'zh'
-    ? {
-        silent: voice.silent,
-        ...(voice.prefetchCount !== undefined ? { prefetchCount: voice.prefetchCount } : {}),
-        speak: (text, opts) => voice.speak(asRead(text), opts),
-        ...(voice.prepare ? { prepare: (texts) => voice.prepare!(texts.map(asRead)) } : {}),
-        ...(voice.markWarmed ? { markWarmed: () => voice.markWarmed!() } : {}),
-        dispose: () => voice.dispose?.(),
-      }
-    : voice;
+  return found && (alone ? found : steady(found, () => onTrouble('lost')));
 }
 
 /** Single-owner speaker: starting a new sentence or disposing never overlaps previous audio. */
 export class VoiceSpeaker {
   private currentStop: (() => void) | undefined;
+  private generation = 0;
   private voice: Voice | undefined;
   private disposed = false;
 
@@ -742,6 +738,7 @@ export class VoiceSpeaker {
   async speak(text: string, callbacks: { readonly onStart?: () => void; readonly onEnd?: () => void; readonly onFail?: (problem?: string) => void; readonly rate?: number } = {}): Promise<boolean> {
     this.stop();
     if (this.disposed) return false;
+    const generation = this.generation;
     const choice = this.options.choice();
     const voice = await chosenVoice(this.options.locale(), choice, (problem, detail) => {
       this.options.onTrouble?.(problem, detail);
@@ -751,6 +748,10 @@ export class VoiceSpeaker {
       ...(this.options.playClip ? { playClip: this.options.playClip } : {}),
       ...(this.options.createAudio ? { createAudio: this.options.createAudio } : {}),
     });
+    if (generation !== this.generation) {
+      voice?.dispose?.();
+      return false;
+    }
     if (this.disposed || !voice) {
       voice?.dispose?.();
       callbacks.onFail?.('not-configured');
@@ -779,6 +780,7 @@ export class VoiceSpeaker {
   }
 
   stop(): void {
+    this.generation += 1;
     const stop = this.currentStop;
     this.currentStop = undefined;
     stop?.();

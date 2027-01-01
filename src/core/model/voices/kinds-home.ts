@@ -28,6 +28,13 @@ export const HOME_KINDS: readonly VoiceKind[] = [
     note: { zh: '要用带现成声音的 300M-SFT。用录音克隆声音的，装 cosyvoice-api 或 vLLM-Omni 更省事。', en: 'Needs the 300M-SFT model, which has built-in voices. To clone a voice, cosyvoice-api or vLLM-Omni is easier.' },
   },
   { id: 'cosyvoice-api', name: { zh: 'CosyVoice（cosyvoice-api）', en: 'CosyVoice (cosyvoice-api)' }, where: 'home', base: base(9233), key: 'none', docs: 'https://github.com/jianchang512/cosyvoice-api', models: [], formats: ['wav'], most: 500, voices: some('中文女|中文男|粤语女|英文女|英文男'), note: { zh: '声音编号也可以写一段参考录音的位置。', en: 'The voice ID can also be the path of a reference recording.' } },
+  {
+    id: 'breeze-home', name: { zh: 'Breeze TTS（自己电脑上的）', en: 'Breeze TTS (on your computer)' }, where: 'home', base: base(7860), key: 'none', docs: 'https://github.com/breezeblue-ai/breeze-tts', models: [], formats: ['wav'], most: 300, voices: [],
+    note: {
+      zh: '声音编号这样写：参考录音的位置###录音里说的话。没有录音就写一句描述，比如「语气平稳的年轻女老师」，不过每句可能不太一样。',
+      en: 'The voice ID is: path of a reference recording###what it says. Without a recording, write a description such as “a calm young teacher”; lines may then sound a little different.',
+    },
+  },
   { id: 'fish-speech', name: { zh: 'Fish Speech / OpenAudio', en: 'Fish Speech / OpenAudio' }, where: 'home', base: base(8080), key: 'maybe', lists: true, docs: 'https://github.com/fishaudio/fish-speech', models: [], formats: ['wav'], most: 500, voices: some(FIRST), note: { zh: '先在它那里存一个声音，再点「取回全部声音」。没存的话每句声音可能不一样。', en: 'Save a reference voice there first, then fetch the voices. Without one the voice may change from line to line.' } },
   {
     id: 'vllm-omni', name: { zh: 'vLLM-Omni（Qwen3-TTS、VoxCPM2 等）', en: 'vLLM-Omni (Qwen3-TTS, VoxCPM2…)' }, where: 'home', base: base(8091, '/v1'), key: 'maybe', lists: true, docs: 'https://github.com/vllm-project/vllm-omni',

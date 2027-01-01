@@ -7,6 +7,8 @@ import { struck } from '../text.js'
 import { CAPPED, readTex } from './aloud.js'
 import { casesOf, tellCases } from './cases.js'
 import { chemicalWords, spelled } from './chem.js'
+import { codeLine } from './code-line.js'
+import { besideIpa, ipaAloud } from './ipa.js'
 import { dollared, wholeRuns } from './loose.js'
 import { mathWords, plainWords, ratioWords } from './numbers.js'
 import { namesInText } from './quantity-names.js'
@@ -136,6 +138,9 @@ function besideWords(before: string, read: string, after: string): string {
  */
 const WHEN = /((?:等于|大于|小于|趋近于|趋于|取|变成|达到|[为是到])(?:(?!上午|下午|中午|早上|晚上|凌晨|[，。；！？]).){0,24}?[\d零一二三四五六七八九十百千万亿])\s*时(?![间刻钟段区速分代期常长差效候序域滞空整许]|\s*(?:\d{1,2}\s*分(?!之)|到\s*\d))/g
 
+/** 程序念出来：`MOV R0, #0` 的井号不念，方括号不念。 */
+const programWords = (line: string): string => line.replace(/#\s*(?=[-+\da-zA-Z])/g, '').replace(/[[\]{}!]/g, ' ').replace(/\s+/g, ' ').trim()
+
 /** 念出来是什么，还没管大小写。`formula`：公式念成的话再改一改。`whole`：这句话所在的整步。`about`：在讲什么，同一个记号在不同的课里念法不一样。 */
 function spokenOf(say: string, zh: boolean, whole = say, about = whole, formula = (read: string): string => read): string {
   const binary = /二进制|补码|反码/.test(whole)
@@ -145,7 +150,7 @@ function spokenOf(say: string, zh: boolean, whole = say, about = whole, formula 
   const code = CODE.test(whole)
   // 没写成公式的 CaCO3、5‰
   const written = code ? units : units.split(/(\$(?!\s)[^$\r\n]*[^$\s]\$(?!\d))/).map((piece, i) => (i % 2 === 1 ? piece : chemicalWords(piece, zh).replace(/(\d+(?:\.\d+)?)\s*‰/g, zh ? '千分之 $1' : '$1 per thousand'))).join('')
-  const spoken = written.replace(MATH, (all, tex: string, at: number) => { const own = formula(readTex(tex, zh, about)); const read = zh ? besideWords(written.slice(0, at), own, written.slice(at + all.length)) : own; return ` ${zh ? mathWords(read, written.slice(at + all.length), binary) : read} ` }).replace(CAPPED, (one) => ` ${formula(readTex(one, zh))} `)
+  const spoken = written.replace(MATH, (all, tex: string, at: number) => { const program = codeLine(tex); const own = program === undefined ? formula(readTex(tex, zh, about)) : programWords(program); const read = zh ? besideWords(written.slice(0, at), own, written.slice(at + all.length)) : own; return ` ${zh ? mathWords(read, written.slice(at + all.length), binary) : read} ` }).replace(CAPPED, (one) => ` ${formula(readTex(one, zh))} `)
     .replace(/ {2,}/g, ' ').replace(/ (?=[，。！？；：、,.!?;:）」])|(?<=[，。！？；：、（「]) |(?<=[\u3400-\u9fff]) (?=[\u3400-\u9fff])/g, '').replace(SPELLED, '，').trim()
   // 「对 ∀x」：不说两遍「对」
   const faced = rangeWords(spoken.replace(FACES, '').replace(DRAWN_FACES, '').replace(/对\s*对所有/g, '对所有').replace(/(当[^，。；]{1,24}?时)，\s*\1，/g, '$1，'), zh)
@@ -157,7 +162,8 @@ function spokenOf(say: string, zh: boolean, whole = say, about = whole, formula 
 }
 
 /** 念出来是什么。`whole`：这句话所在的整步。`around`：这一段导师说的话，听得出 `pp` 是不是在说基因型。 */
-export function aloudOf(say: string, zh = isChinese(say), whole = say, around = whole): string {
+export function aloudOf(written: string, zh = isChinese(written), whole = written, around = whole): string {
+  const say = CODE.test(whole) ? written : ipaAloud(written, zh, around)
   if (CODE.test(whole)) return spelled(spokenOf(say, zh, whole))
   const about = around.includes(whole) ? around : `${whole} ${around}`
   if (zh) return spelled(inChinese(tellCases(spokenOf(say, zh, whole, about), casesOf(spokenOf(whole, zh, whole, about), around), zh)))
@@ -166,7 +172,7 @@ export function aloudOf(say: string, zh = isChinese(say), whole = say, around = 
 }
 
 /** 字幕上怎么写。里面有代码的不动。 */
-export const shownOf = (say: string, zh = isChinese(say)): string => (zh && !CODE.test(say) ? withSymbols(namesInText(wholeRuns(say))) : say)
+export const shownOf = (say: string, zh = isChinese(say)): string => (zh && !CODE.test(say) ? besideIpa(say, (rest) => withSymbols(namesInText(wholeRuns(rest)))) : say)
 
 const ENDLESS = new RegExp(`${FACTORIAL}|!(?==)`, 'g')
 /** 按句切开，每句两个样子。公式里的小数点、逗号不断句。`around` 见 `aloudOf`。 */

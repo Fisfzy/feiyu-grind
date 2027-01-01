@@ -55,6 +55,12 @@ export const ABROAD_KINDS: readonly VoiceKind[] = [
     note: { zh: '填好 Key，点「取回全部声音」来挑。', en: 'Add the key, then fetch the voices to choose from.' },
   },
   {
+    id: 'breeze', name: { zh: 'Breeze TTS', en: 'Breeze TTS' }, where: 'abroad', base: 'https://api.breeze.blue', key: 'need', lists: true,
+    keyUrl: 'https://breezeblue.ai/app/developer/api-keys', docs: 'https://docs.breezeblue.ai/api-reference/text-to-speech/convert-text-to-speech', voicesUrl: 'https://breezeblue.ai/app/voice-library',
+    models: ['breeze-tts-2', 'breeze-tts-2.6'], formats: mp3, most: 1000, fields: [LANG], voices: [],
+    note: { zh: '填好 Key，点「取回全部声音」来挑，自己做的声音也在里面。装在自己电脑上的，选「Breeze TTS（自己电脑上的）」。', en: 'Add the key, then fetch the voices to choose from, including your own. For the one on your computer, pick “Breeze TTS (on your computer)”.' },
+  },
+  {
     id: 'polly', name: { zh: '亚马逊 Polly', en: 'Amazon Polly' }, where: 'abroad', base: 'https://polly.region.amazonaws.com', key: 'need', keyName: 'Secret Access Key', lists: true,
     keyUrl: 'https://console\u002eaws.amazon.com/iam/home#/security_credentials', docs: 'https://docs.aws.amazon.com/polly/latest/dg/available-voices.html',
     models: ['neural', 'generative', 'long-form', 'standard'], formats: mp3, most: 1000,

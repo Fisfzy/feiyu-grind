@@ -499,6 +499,7 @@ export class VoiceSettingsComponent extends Component {
   private async onChange(ev: Event): Promise<void> {
     const target = ev.target as HTMLInputElement | HTMLSelectElement | null;
     if (!target) return;
+    if (target.tagName === 'SELECT') this.showChoice(target as HTMLSelectElement);
     const inputKind = target.getAttribute('data-input');
     this.syncDrafts();
     try {
@@ -670,7 +671,7 @@ export class VoiceSettingsComponent extends Component {
       })),
       ...ownRows.map((row) => ({
         ...(row.id ? { id: row.id } : {}),
-        name: row.name.trim() || row.voice.trim(),
+        name: row.name.trim() || row.voice.trim().slice(0, 80),
         voice: row.voice.trim(),
         ...(row.model.trim() ? { model: row.model.trim() } : {}),
       })),
@@ -1361,21 +1362,23 @@ export class VoiceSettingsComponent extends Component {
       const label = (kind.keyName ?? 'API Key') + (kind.key === 'maybe' ? (zh ? '（可选）' : ' (optional)') : '');
       grid.appendChild(this.labeled(label, this.textInput('svc-key', placeholder, 'password', draft.apiKey), doc));
     }
-    const lang = createEl('select', { attrs: { 'data-field': 'svc-lang', 'data-role': 'service-lang' } }, doc);
-    for (const option of LANG.pick ?? []) {
-      const text = option.value === 'auto' ? (zh ? '自动识别' : 'Auto') : option.label;
-      lang.appendChild(createEl('option', { text, attrs: { value: option.value } }, doc));
+    if (kind.id !== 'breeze-home') {
+      const lang = createEl('select', { attrs: { 'data-field': 'svc-lang', 'data-role': 'service-lang' } }, doc);
+      for (const option of LANG.pick ?? []) {
+        const text = option.value === 'auto' ? (zh ? '自动识别' : 'Auto') : option.label;
+        lang.appendChild(createEl('option', { text, attrs: { value: option.value } }, doc));
+      }
+      lang.value = draft.extra.lang ?? 'auto';
+      grid.appendChild(this.labeled(LANG.name[this.locale], lang, doc));
+      const model = this.textInput('svc-model', zh ? '可手填型号' : 'Model ID', 'text', draft.model);
+      if (kind.models.length) {
+        const dataList = createEl('datalist', { attrs: { id: `${this.prefix}-models` } }, doc);
+        for (const value of kind.models) dataList.appendChild(createEl('option', { attrs: { value } }, doc));
+        model.setAttribute('list', dataList.id);
+        grid.appendChild(dataList);
+      }
+      grid.appendChild(this.labeled(zh ? '型号' : 'Model', model, doc));
     }
-    lang.value = draft.extra.lang ?? 'auto';
-    grid.appendChild(this.labeled(LANG.name[this.locale], lang, doc));
-    const model = this.textInput('svc-model', zh ? '可手填型号' : 'Model ID', 'text', draft.model);
-    if (kind.models.length) {
-      const dataList = createEl('datalist', { attrs: { id: `${this.prefix}-models` } }, doc);
-      for (const value of kind.models) dataList.appendChild(createEl('option', { attrs: { value } }, doc));
-      model.setAttribute('list', dataList.id);
-      grid.appendChild(dataList);
-    }
-    grid.appendChild(this.labeled(zh ? '型号' : 'Model', model, doc));
     const advanced = this.disclosure(form, 'service', zh ? '高级设置' : 'Advanced settings');
     const extras = advanced.appendChild(createDiv({ className: 'dt2-tts-grid' }, doc));
     const format = createEl('select', { attrs: { 'data-field': 'svc-format' } }, doc);
@@ -1421,9 +1424,10 @@ export class VoiceSettingsComponent extends Component {
         }, doc));
         for (const [key, placeholder] of [
           ['name', zh ? '显示名称' : 'Label'],
-          ['voice', zh ? '声音编号' : 'Voice ID'],
+          ['voice', kind.id === 'breeze-home' ? this.copy.breezeVoice : zh ? '声音编号' : 'Voice ID'],
           ['model', zh ? '单独型号（可选）' : 'Model override'],
         ] as const) {
+          if (kind.id === 'breeze-home' && key === 'model') continue;
           wrap.appendChild(createEl('input', {
             attrs: { type: 'text', placeholder, 'aria-label': placeholder, 'data-cv': key },
           }, doc)).value = row[key];
@@ -1478,10 +1482,33 @@ export class VoiceSettingsComponent extends Component {
     return control;
   }
 
+  /** Native menus can truncate labels. Keep the selection legible even in a narrow pane. */
+  private showChoice(select: HTMLSelectElement): void {
+    const text = select.options.item(select.selectedIndex)?.text ?? '';
+    select.title = text;
+    const parent = select.parentElement;
+    if (!parent) return;
+    parent.querySelector('[data-role="full-choice"]')?.remove();
+    if (text.replace(/[^\x20-\x7e]/g, 'xx').length <= 24) return;
+    const doc = select.ownerDocument;
+    const detail = createEl('small', { className: 'dsh-grind-voice-hint', attrs: { 'data-role': 'full-choice', 'aria-hidden': 'true' } }, doc);
+    // A service can use a long, unbroken UUID for the voice name.
+    for (const part of text.match(/.{1,18}/gu) ?? []) {
+      if (detail.hasChildNodes()) detail.appendChild(doc.createElement('wbr'));
+      detail.append(part);
+    }
+    parent.appendChild(detail);
+  }
+
   private labeled(label: string, control: HTMLElement, doc: Document): HTMLElement {
     const wrap = createEl('label', { className: 'dt2-tts-field dsh-grind-service-field' }, doc);
     wrap.appendChild(createSpan({ text: label }, doc));
     wrap.appendChild(control);
+    if (control.tagName === 'SELECT') {
+      const select = control as HTMLSelectElement;
+      for (const option of select.options) option.title = option.text;
+      this.showChoice(select);
+    }
     return wrap;
   }
 

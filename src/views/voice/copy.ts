@@ -2,6 +2,7 @@ export const VOICE_SETTINGS_COPY = {
   zh: {
     title: '语音与配音',
     voiceLabel: '朗读声音',
+    breezeVoice: '声音描述或参考录音路径###录音原文',
     voiceHint: '默认使用电脑本机语音（免费，不联网合成）。选择云端音色后按对应服务规则计费。',
     rateLabel: '语速',
     preview: '试听',
@@ -73,6 +74,7 @@ export const VOICE_SETTINGS_COPY = {
   en: {
     title: 'Voice & Speech',
     voiceLabel: 'Reading voice',
+    breezeVoice: 'Voice description or recording path###transcript',
     voiceHint: 'Defaults to local system speech (free, no network synthesis). Cloud voices bill per provider rules once selected.',
     rateLabel: 'Rate',
     preview: 'Preview',

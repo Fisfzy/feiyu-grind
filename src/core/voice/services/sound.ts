@@ -10,13 +10,14 @@ const TYPES: readonly (readonly [RegExp, string])[] = [
   [/^RIFF[\s\S]{4}WAVE/, 'audio/wav'], [/^fLaC/, 'audio/flac'], [/^OggS/, 'audio/ogg'], [/^ID3/, 'audio/mpeg'], [/^[\s\S]{4}ftyp/, 'audio/mp4'],
 ]
 /** 看开头几个字节认出是哪种声音。 */
-export function soundType(input: Uint8Array): string | undefined {
+export function soundType(input: Uint8Array, bare = false): string | undefined {
   const bytes = Buffer.isBuffer(input) ? input : Buffer.from(input.buffer, input.byteOffset, input.byteLength)
   const head = bytes.toString('latin1', 0, 12)
   const known = TYPES.find(([mark]) => mark.test(head))?.[1]
   if (known) return known
   if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return 'audio/webm'
-  if (bytes.length < 4 || bytes[0] !== 0xff) return undefined
+  // Raw samples can coincide with an MP3 or AAC sync word.
+  if (bare || bytes.length < 4 || bytes[0] !== 0xff) return undefined
   // MP3 和 AAC 的帧头挨得很近，差在第二个字节的「层」
   if ((bytes[1]! & 0xf6) === 0xf0) return 'audio/aac'
   return (bytes[1]! & 0xe0) === 0xe0 && (bytes[1]! & 0x06) !== 0 && (bytes[2]! & 0xf0) !== 0xf0 ? 'audio/mpeg' : undefined

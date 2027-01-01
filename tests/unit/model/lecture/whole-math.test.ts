@@ -42,3 +42,36 @@ describe('没写 $ 的一整条式子', () => {
     for (const words of ['nx^(n−1)', 'nx^(n-1)', '导数是 nx^(n−1)', 'H_2O', 'w ← w − η·g_t']) expect(findSnippet(units, words), words).not.toBeNull()
   })
 })
+
+const OPTION = '取距导线 r 处宽 dr 的窄条，用 B=μ0I/(2πr) 写 dΦ 再积分'
+
+// 大半是从真课里找出来的
+describe('没写 $，也没有 _ ^ \\ 的式子', () => {
+  it('摸底题的选项：整条按公式排，话里的 r、dr、dΦ 也一样', () => {
+    expect(dollared(OPTION)).toBe('取距导线 $r$ 处宽 $dr$ 的窄条，用 $B=μ_{0}I/(2πr)$ 写 $dΦ$ 再积分')
+  })
+  it.each([
+    ['χ²=(n−1)S²/σ0²', '$χ^{2}=(n-1)S^{2}/σ_{0}^{2}$'], ['Y=β0+β1x+ε', '$Y=β_{0}+β_{1}x+ε$'], ['F=S1²/S2²', '$F=S_{1}^{2}/S_{2}^{2}$'], ['n1sinθ1=n2sinθ2', '$n_{1}\\sin θ_{1}=n_{2}\\sin θ_{2}$'],
+    ['dB=μ0Idl/(4πr²)', '$dB=μ_{0}Idl/(4πr^{2})$'], ['μ0I/(2πr)', '$μ_{0}I/(2πr)$'], ['$B$=μ0I/(2πr)', '$B=μ_{0}I/(2πr)$'], ['Φ=BScosθ', '$Φ=BS\\,\\cos θ$'],
+    ['x=[−b±√(b²−4ac)]/(2a)', '$x=[-b±\\sqrt{b^{2}-4ac}]/(2a)$'], ["ds=√(1+(y')²)dx", "$ds=\\sqrt{1+(y')^{2}}dx$"], ['B=S⁻¹AS', '$B=S^{-1}AS$'], ['F=ma', '$F=ma$'], ['I1+I2=I3', '$I_{1}+I_{2}=I_{3}$'],
+  ])('%s', (written, shown) => {
+    expect(dollared(`由 ${written}，得`)).toBe(`由 ${shown}，得`)
+    expect(dollared(`由 ${shown}，得`)).toBe(`由 ${shown}，得`)
+    expect(failed(shown)).toEqual([])
+  })
+  it('单独提到的 μ0、β1，编号也放低', () => {
+    expect(dollared('μ0 是真空磁导率，β1 是斜率')).toBe('$μ_{0}$ 是真空磁导率，$β_{1}$ 是斜率')
+  })
+  it('RC 电路的截止频率是 R 乘 C，不是集电极电阻', () => {
+    expect(dollared('截止频率 f = 1/(2πRC)')).toBe('截止频率 $f = 1/(2πRC)$')
+    expect(dollared('输出电阻约等于 RC，接在集电极')).toContain('$R_C$')
+  })
+  it.each(['先执行 x5 = 10，再看 page=1', 'i=i+1', 'a = b*2', 'x = y == 3', 'url?a=b/c', 'TGF-β1 和 β1,4-糖苷键', '2H₂+O₂=2H₂O', 'C+O2=CO2', 'CaCO₃=CaO+CO₂↑', 'pH=7，Ka=1.75×10⁻⁵', 'g=10 m/s²', 'λ=500 nm', '选 A，不选 B', 'El valor de la x/2=y es'])('%s 不是式子，或者该用正体，不动', (text) => {
+    expect(dollared(text)).toBe(text)
+  })
+  it('字幕不从中间切开，念得完整', () => {
+    const [line] = linesOf('检验用 χ²=(n−1)S²/σ0²。')
+    expect(line!.text).toBe('检验用 $χ^{2}=(n-1)S^{2}/σ_{0}^{2}$。')
+    expect(linesOf('用 B=μ0I/(2πr) 求。')[0]!.aloud).toMatch(/B 等于缪\s?0 I 除以 2 派 r/)
+  })
+})

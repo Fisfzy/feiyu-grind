@@ -3,6 +3,8 @@
  * 只补看得准的，补的是写法，不改式子的意思；本来就写对的一个字不动。
  */
 
+import { codeLine } from './code-line.js'
+
 /** 看到这些命令才当成 LaTeX。`C:\temp`、`\d+` 不是。 */
 export const COMMANDS: ReadonlySet<string> = new Set(('frac dfrac tfrac cfrac binom sqrt sum prod int iint iiint oint lim limsup liminf sup inf max min sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh ln log lg exp det dim ker gcd Pr ' +
   'alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi rho sigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega ' +
@@ -144,6 +146,8 @@ export const WORD_BARE = /_(out|max|min|eff|tot|ext|net|avg|rms|ref|new|old|low|
 /** 排出来之前：「R1 ∥ R2」是 R₁ ∥ R₂；`R_{in}`、`V_{CC}` 的下标是词，不是几个量相乘，立着写。只管看，不管念。 */
 export const named = (tex: string): string => outside(tex, (piece) => piece.replace(PART_NO, '$1_$2').replace(WORD_BELOW, '_{\\mathrm{$1}}').replace(WORD_BARE, '_{\\mathrm{$1}}'))
 export function healed(tex: string): string {
+  // 程序不是公式：`int a = 5` 不是积分，`#0` 不用转义
+  if (codeLine(tex) !== undefined) return tex
   let out = uneaten(tex, /([\t\f\b\v\n\r])([a-zA-Z]+)/g).replace(/[\t\f\b\v\n\r]+/g, ' ')
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
   out = undelimited(single(out))

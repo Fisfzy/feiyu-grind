@@ -63,6 +63,7 @@ export function voicesFrom(service: Service, like: string, net: NetSource): Prom
   return voicesOf(kind.id, ask, netFrom(net));
 }
 
+export { breeze, breezeHome } from './breeze';
 export * from './lists';
 export { bearer, openAiBody, openAiCall, openAiSpeechUrl } from './openai';
 export * from './own';

@@ -3,6 +3,7 @@
  */
 import { z } from 'zod'
 
+import type { TtsConfig } from './tts-types'
 import {
   GPTSOVITS_DEVICES,
   GPTSOVITS_LANGS,
@@ -80,3 +81,25 @@ export const TtsConfigSchema = z.object({
   gptsovits: GptSovitsConfigSchema.default(() => GptSovitsConfigSchema.parse({})),
   openai: z.array(OpenAiTtsEndpointSchema).max(32).default([]),
 })
+
+/**
+ * 读存着的那份。有写得不对的，一处一处去掉，直到读得懂；必填的缺了，就去掉它所在的那个声音或那家服务。
+ * 会改 `raw`。`flawed`：去掉过东西，盖掉原来那份之前要先留一份。
+ */
+export function readTtsConfig(raw: unknown): { readonly config: TtsConfig; readonly flawed: boolean } {
+  for (let flawed = false; ; flawed = true) {
+    const got = TtsConfigSchema.safeParse(raw)
+    if (got.success) return { config: got.data, flawed }
+    if (!dropAt(raw, got.error.issues[0]!.path)) return { config: TtsConfigSchema.parse({}), flawed: true }
+  }
+}
+/** 去掉 `path` 指的那一处；那里本来就没有，就去掉装着它的那一层。整份都不对，没东西可去，就是 false。 */
+function dropAt(raw: unknown, path: readonly PropertyKey[]): boolean {
+  if (path.length === 0) return false
+  const [above, last] = [path.slice(0, -1), path.at(-1)!]
+  const holder = above.reduce<unknown>((at, key) => (at as Record<PropertyKey, unknown>)[key], raw) as Record<PropertyKey, unknown>
+  if (!Object.hasOwn(holder, last)) return dropAt(raw, above)
+  if (Array.isArray(holder)) holder.splice(Number(last), 1)
+  else delete holder[last]
+  return true
+}

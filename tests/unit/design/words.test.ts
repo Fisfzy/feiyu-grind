@@ -140,3 +140,18 @@ describe('termPattern', () => {
     expect(() => new RegExp(pattern?.source ?? '')).not.toThrow();
   });
 });
+
+describe('programs and typed equations', () => {
+  it('shows code in math delimiters literally and keeps assembly registers intact', () => {
+    expect(render('先写 $MOV R_1, \\#2$').querySelector('code.dt2-math-code')?.textContent).toBe('MOV R1, #2');
+    const loop = render('$for (int i = 0; i < n; i++) {$');
+    expect(loop.querySelector('code')?.textContent).toBe('for (int i = 0; i < n; i++) {');
+    expect(render('$int x dx$').querySelector('code')).toBeNull();
+  });
+
+  it('typesets Greek indices and the quantities from the same sentence', () => {
+    const host = render('取距导线 r 处宽 dr 的窄条，用 B=μ0I/(2πr) 写 dΦ 再积分');
+    expect(host.querySelectorAll('.dt2-math')).toHaveLength(4);
+    expect(host.querySelector('msub')?.textContent).toBe('μ0');
+  });
+});

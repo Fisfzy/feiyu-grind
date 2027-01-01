@@ -5,13 +5,15 @@ const EVERYWHERE = 'V(?:max|min|out|in|ref|th|pp|rms|[cC]{2}|EE|DD|SS|BB|BE|CE|C
 /** 讲电路的时候才是量名：平时 IC 是芯片、VC 是维生素、R1 可以是寄存器。 */
 const IN_CIRCUIT = 'X[LC]|[uU][LRC]|[Vv](?:BEQ|CEQ|be|ce|[BCEGDbcegdioTAπ]|[1-9])|I(?:BQ|CQ|EQ|[BCEDGL]|[1-9])|i(?:[bcedo]|[1-9])|R(?:[BCEDGSLFiofg]|in|out|[1-9])|[vuVU][+\\-−]|r(?:[iobcedπ])|gm|[uU](?:[oisbce]|cc)|A(?:[uvi]|us|vs)|C(?:[ioeE]|[1-9])|[DQLT][1-9]'
 const NOT_NAMES = '(?!\\s*(?:(?:就?是|指|即)?(?:一?[种块片])?集成|电路|组态|接法|认证|放大|耦合|滤波|低通|高通|低频|高频|网络|回路|环节|常数|时间|复?阻抗|相移|移相|(?:串并?|并)联|桥式|选频|一阶|暂态|积分|微分|充电|放电|充放电|芯片|振荡|circuits?|filters?|coupl|networks?|time|chips?|oscillat))'
+/** `f=1/(2πRC)`、`τ=RC`：是 R 乘 C，不是集电极电阻。 */
+const TIME_CONSTANT = '(?<=[πω]|τ\\s?=\\s?)RC'
 /** 连字符、路径后面的不算；「=-gm」的负号、「RC//RL」的并联算。 */
 const AHEAD = '(?<![a-zA-Z_\\\\$.@#]|(?<!/)/|(?<![=(（\\s*·])-)'
 /** 讲电路时「vo/vi」是两个电压相除。 */
 const AHEAD_CIRCUIT = AHEAD.replace('(?<!/)/', '(?<![/a-zA-Zα-ω\\d)])/')
 const BEHIND = '(?![\\w(π-]|\\.[a-zA-Z])'
 const ALWAYS = new RegExp(`${AHEAD}(?:${EVERYWHERE})${BEHIND}`, 'g')
-const CIRCUIT = new RegExp(`${AHEAD_CIRCUIT}(?:${EVERYWHERE}|(?<!\\d)(?:${IN_CIRCUIT})${NOT_NAMES})${BEHIND}`, 'g')
+const CIRCUIT = new RegExp(`${AHEAD_CIRCUIT}(?:${EVERYWHERE}|(?<!\\d)(?!${TIME_CONSTANT})(?:${IN_CIRCUIT})${NOT_NAMES})${BEHIND}`, 'g')
 const TIMES = '\\s?\\*\\s?(?=[(a-zA-Z$])'
 const ALWAYS_TIMES = new RegExp(`(${ALWAYS.source})${TIMES}`, 'g')
 const CIRCUIT_TIMES = new RegExp(`(${CIRCUIT.source})${TIMES}`, 'g')

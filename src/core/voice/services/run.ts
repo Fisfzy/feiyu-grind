@@ -26,6 +26,7 @@ export interface Ask {
 
 export interface Call {
   readonly url: string;
+  readonly orUrl?: string | undefined;
   readonly method?: 'GET' | 'POST';
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: string | FormData;
@@ -208,10 +209,17 @@ function linesOf(text: string): unknown[] {
     .filter((one) => one !== undefined);
 }
 
+// Some OpenAI-compatible servers return headerless 16-bit mono samples.
+function bareRate(type: string): number | undefined {
+  if (!/^\s*audio\/(?:x-)?(?:pcm|l16|raw)\b/i.test(type)) return undefined;
+  return Number(/\brate\s*=\s*"?(\d{4,6})\b/i.exec(type)?.[1] ?? 24000);
+}
+
 const clipOf = (bytes: Buffer, call: Call, said = ''): SoundClip | undefined => {
-  const type = soundType(bytes);
+  const rate = call.pcm ?? bareRate(said);
+  const type = soundType(bytes, rate !== undefined);
   if (type) return { audio: bytes, contentType: type };
-  if (call.pcm && bytes.length > 0) return { audio: withHeader(bytes, call.pcm), contentType: 'audio/wav' };
+  if (rate && bytes.length > 0) return { audio: withHeader(bytes, rate), contentType: 'audio/wav' };
   const named = said.split(';')[0]!.trim().toLowerCase();
   return bytes.length >= 32 && named.startsWith('audio/') ? { audio: bytes, contentType: named } : undefined;
 };
@@ -247,11 +255,15 @@ export async function listen(call: Call, net: Net): Promise<SoundClip> {
     headers: call.headers ?? {},
     ...(call.body === undefined ? {} : { body: call.body }),
   });
+  if (call.orUrl && (reply.status === 404 || reply.status === 405)) {
+    return listen({ ...call, url: call.orUrl, orUrl: undefined }, net);
+  }
   const bytes = await bytesOf(reply);
   const type = reply.headers.get('content-type') ?? '';
+  const bare = call.pcm !== undefined || bareRate(type) !== undefined;
   const worded =
     /json|text|event-stream|xml|html/i.test(type) ||
-    (call.pcm === undefined && /^\s*[{[]/.test(bytes.toString('latin1', 0, 8)));
+    (!bare && /^\s*[{[]/.test(bytes.toString('latin1', 0, 8)));
   if (!reply.ok) {
     const said = bytes.toString('utf8', 0, 4000).trim();
     throw new VoiceFault(
@@ -259,7 +271,7 @@ export async function listen(call: Call, net: Net): Promise<SoundClip> {
       (reasonIn(json(said) ?? linesOf(said).at(-1)) ?? (/^\s*</.test(said) ? '' : said)).slice(0, 200),
     );
   }
-  if (!worded || soundType(bytes)) {
+  if (!worded || soundType(bytes, bare)) {
     const clip = clipOf(bytes, call, type);
     if (clip) return clip;
     throw new VoiceFault(reply.status, bytes.length < 32 ? 'empty audio response' : 'the reply is not audio');

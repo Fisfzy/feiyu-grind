@@ -23,6 +23,7 @@ const SHELVES: Readonly<Record<string, Find>> = {
   gemini: (ask) => ({ url: `${ask.base}/v1beta/voices?type=prebuilt&page_size=200`, headers: { 'x-goog-api-key': ask.key } }),
   google: (ask) => ({ url: `${ask.base}/v1/voices`, headers: { 'x-goog-api-key': ask.key } }),
   elevenlabs: (ask) => ({ url: `${ask.base}/v2/voices?page_size=100`, headers: { 'xi-api-key': ask.key } }),
+  breeze: (ask) => ({ url: `${ask.base}/v1/voices?page_size=100&language_code=${tongue(ask) === 'yue' ? 'zh' : tongue(ask)}`, headers: { 'xi-api-key': ask.key } }),
   polly: (ask) => {
     const url = new URL(`${placed(ask)}/v1/voices?Engine=${encodeURIComponent(ask.model || 'neural')}`)
     return { url: url.href, headers: awsHeaders({ id: ask.extra.id ?? '', key: ask.key, method: 'GET', url, region: ask.extra.region ?? '', service: 'polly', now: ask.now }) }

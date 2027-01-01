@@ -10,9 +10,10 @@ import type { VoiceConfigStore } from './configStore';
 import { redactSecrets, SpeechError } from './errors';
 import type { GptSovitsRuntime, QueuePriority } from './gptsovits';
 import type { VoiceSecrets } from './keys';
-import { say, VoiceFault,voicesFrom } from './services/index';
+import { say, VoiceFault, voicesFrom } from './services/index';
 import { openAiSpeechUrl as serviceOpenAiSpeechUrl } from './services/openai';
 import { requestUrlTransport, sleepWithSignal, type VoiceTransport } from './transport';
+import { ttsRead } from './tts-read';
 
 export const DEEPSEEK_TTS_ENDPOINT = 'https://api.deepseek.com/v1/tools/tts';
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -95,7 +96,7 @@ export class Speech {
 
   /** Compatibility helper: synthesize WAV with a DeepSeek voice id (`stella` / `tide`). */
   async speak(text: string, voice: string): Promise<Uint8Array> {
-    return (await this.#deepSeekCached(text, voice)).audio;
+    return (await this.#deepSeekCached(ttsRead(text, 'zh', 'deepseek'), voice)).audio;
   }
 
   async speakChoice(text: string, rawVoice: string, options: SpeakChoiceOptions = {}): Promise<AudioClip> {
@@ -104,29 +105,31 @@ export class Speech {
     if (!clean) throw new SpeechError('failed', 'empty text');
     if (clean.length > MAX_TEXT_CHARS) throw new SpeechError('failed', 'text too long for one synthesis');
 
+    const locale = options.locale ?? 'zh';
     const parsed = parseVoiceChoice(rawVoice);
     if ((CLOUD_VOICES as readonly string[]).includes(rawVoice) || parsed.provider === 'deepseek') {
       const voiceId = parsed.provider === 'deepseek' ? parsed.voice : rawVoice;
-      return this.#deepSeekCached(clean, voiceId, options.signal);
+      return this.#deepSeekCached(ttsRead(clean, locale, 'deepseek'), voiceId, options.signal);
     }
 
     if (parsed.provider === 'gptsovits') {
       const store = this.#requireStore();
       const runtime = this.#requireRuntime();
+      await store.reload();
       const cfg = store.configWithKeys().gptsovits;
       const voice = cfg.voices.find((one) => one.id === parsed.voiceId);
       const refPath = voice ? store.resolveRefAudio(voice.refAudio) : null;
       if (!voice || !refPath || !cfg.baseUrl) throw new SpeechError('not-configured', 'GPT-SoVITS voice not configured');
       const effectiveCfg = { ...cfg, installDir: store.effectiveInstallDir(cfg) };
-      const locale = options.locale ?? 'zh';
+      const spoken = ttsRead(clean, locale);
       const priority = options.priority ?? 'play';
       const fingerprint = JSON.stringify([
         'gptsovits', effectiveCfg.baseUrl, effectiveCfg.version, voice.id, refPath, voice.promptText,
-        voice.promptLang, voice.textLang, voice.gptWeights ?? '', voice.sovitsWeights ?? '', locale, clean,
+        voice.promptLang, voice.textLang, voice.gptWeights ?? '', voice.sovitsWeights ?? '', locale, spoken,
       ]);
       return this.#cached(fingerprint, 'audio/wav', async () => {
         runtime.touch(cfg.idleMinutes);
-        const raw = await runtime.synthesize(effectiveCfg, voice, refPath, clean, locale, priority);
+        const raw = await runtime.synthesize(effectiveCfg, voice, refPath, spoken, locale, priority);
         const isWav = raw[0] === 0x52 && raw[1] === 0x49 && raw[2] === 0x46 && raw[3] === 0x46;
         return { audio: isWav ? fixLength(raw) : raw, contentType: 'audio/wav' };
       }, options.signal, () => runtime.touch(cfg.idleMinutes));
@@ -139,12 +142,13 @@ export class Speech {
       const voice = endpoint?.voices.find((one) => one.id === parsed.voiceId);
       if (!endpoint || !voice) throw new SpeechError('not-configured', 'Voice service endpoint or voice not found');
       const model = voice.model || endpoint.model;
+      const spoken = ttsRead(clean, locale, endpoint.kind, model);
       const contentType = MIME_BY_FORMAT[endpoint.responseFormat];
-      const fingerprint = JSON.stringify(['openai', endpoint.kind ?? '', endpoint.baseUrl, endpoint.extra ?? {}, model, voice.voice, endpoint.responseFormat, clean]);
+      const fingerprint = JSON.stringify(['openai', endpoint.kind ?? '', endpoint.baseUrl, endpoint.extra ?? {}, model, voice.voice, endpoint.responseFormat, spoken]);
       return this.#cached(
         fingerprint,
         contentType,
-        () => this.#synthesizeOpenAi(endpoint, voice, clean, options.signal),
+        () => this.#synthesizeOpenAi(endpoint, voice, spoken, options.signal),
         options.signal,
       );
     }
@@ -153,6 +157,7 @@ export class Speech {
   }
 
   async testOpenAiEndpoint(endpoint: OpenAiTtsEndpoint, voice?: OpenAiTtsVoice, signal?: AbortSignal): Promise<{ ok: boolean; ms: number; bytes?: number; code?: string; detail?: string }> {
+    await this.store?.reload();
     const stored = this.store?.configWithKeys().openai.find((one) => one.id === endpoint.id);
     const resolved: OpenAiTtsEndpoint = stored
       ? { ...stored, ...(endpoint.apiKey ? { apiKey: endpoint.apiKey } : {}), extra: { ...(stored.extra ?? {}), ...(endpoint.extra ?? {}) } }

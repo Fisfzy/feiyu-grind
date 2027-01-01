@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 
 import { assertOutsideVault } from '../../contracts/paths';
@@ -21,6 +21,7 @@ import type {
 import { kindOf } from '../model/voices/kinds';
 import { detectAudioFormat } from './audio';
 import type { VoiceSecrets } from './keys';
+import { isSecretExtraField, NOTHING_ODD, type Odd, readConfig, withOdd } from './tts-read';
 
 export const MAX_REF_AUDIO_BYTES = 20 * 1024 * 1024;
 const MANAGED_REF_RE = /^ref-[0-9a-f]{16}\.(wav|mp3|ogg|flac|m4a|webm)$/;
@@ -40,9 +41,7 @@ export function makeVoiceId(prefix: string): string {
   return `${prefix}-${randomBytes(4).toString('hex')}`;
 }
 
-export function isSecretExtraField(id: string): boolean {
-  return /^(?:apikey|secret|secretkey)$/i.test(id);
-}
+export { isSecretExtraField } from './tts-read';
 
 export function secretExtraFieldIds(kindId: string | undefined): readonly string[] {
   const fromKind = (kindOf(kindId)?.fields ?? []).map((field) => field.id).filter(isSecretExtraField);
@@ -68,6 +67,8 @@ function withoutKeys(config: TtsConfig): TtsConfig {
 /** Stores non-secret TTS config and reference audio outside the Vault; API keys stay in SecretStorage. */
 export class VoiceConfigStore {
   #config: TtsConfig;
+  #odd: Odd = NOTHING_ODD;
+  #backup: string | undefined;
   readonly configPath: string;
 
   constructor(
@@ -105,39 +106,31 @@ export class VoiceConfigStore {
   }
 
   async reload(force = false): Promise<TtsConfig> {
+    let text: string;
     try {
-      const raw = JSON.parse(await readFile(this.configPath, 'utf8')) as Record<string, unknown>;
-      const strip = (obj: Record<string, unknown>, key: string): Record<string, unknown> => {
-        const copy = { ...obj };
-        delete copy[key];
-        return copy;
-      };
-      if (raw.gptsovits && typeof raw.gptsovits === 'object') {
-        raw.gptsovits = strip(raw.gptsovits as Record<string, unknown>, 'apiKey');
-      }
-      if (Array.isArray(raw.openai)) {
-        raw.openai = (raw.openai as unknown[]).map((item: unknown) => {
-          if (!item || typeof item !== 'object') return item;
-          const record = strip(item as Record<string, unknown>, 'apiKey');
-          if (record.extra && typeof record.extra === 'object' && !Array.isArray(record.extra)) {
-            const extra: Record<string, unknown> = { ...(record.extra as Record<string, unknown>) };
-            const id = typeof record.id === 'string' ? record.id : '';
-            for (const key of Object.keys(extra)) {
-              if (!isSecretExtraField(key)) continue;
-              const value = extra[key];
-              if (id && typeof value === 'string' && value.trim()) this.secrets.setEndpointExtraSecret(id, key, value);
-              delete extra[key];
-            }
-            if (Object.keys(extra).length > 0) record.extra = extra;
-            else delete record.extra;
-          }
-          return record;
-        });
-      }
-      this.#config = TtsConfigSchema.parse(raw);
-      void force;
-    } catch {
+      text = await readFile(this.configPath, 'utf8');
+    } catch (error) {
+      // An unreadable existing file must never be overwritten as a fresh configuration.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      this.#backup = undefined;
+      this.#odd = NOTHING_ODD;
       if (force) this.#config = TtsConfigSchema.parse({});
+      return this.#config;
+    }
+    try {
+      const { config, odd, backup } = readConfig(text, (id, field, value) => {
+        if (!this.secrets.endpointExtraSecret(id, field)) this.secrets.setEndpointExtraSecret(id, field, value);
+      });
+      this.#config = withoutKeys(config);
+      this.#odd = odd;
+      this.#backup = backup;
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && !(error instanceof Error && error.message === 'not-a-config')) throw error;
+      this.#backup = text;
+      if (force) {
+        this.#config = TtsConfigSchema.parse({});
+        this.#odd = NOTHING_ODD;
+      }
     }
     return this.#config;
   }
@@ -315,9 +308,12 @@ export class VoiceConfigStore {
   async #write(next: TtsConfig): Promise<void> {
     const clean = TtsConfigSchema.parse(withoutKeys(next));
     await mkdir(this.paths.ttsDir, { recursive: true, mode: 0o700 });
-    await writeFile(`${this.configPath}.part`, `${JSON.stringify(clean, null, 2)}\n`, { mode: 0o600 });
+    if (this.#backup !== undefined) {
+      await writeFile(`${this.configPath}.bad-${Date.now()}`, this.#backup, { mode: 0o600, flag: 'wx' });
+    }
+    await writeFile(`${this.configPath}.part`, `${JSON.stringify(withOdd(clean, this.#odd), null, 2)}\n`, { mode: 0o600 });
     await rename(`${this.configPath}.part`, this.configPath);
-    await stat(this.configPath).catch(() => undefined);
+    this.#backup = undefined;
     this.#config = clean;
   }
 }
