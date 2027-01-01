@@ -40,7 +40,7 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
   const copy = copyFor(ctx, model.locale);
   const doc = parent.ownerDocument;
   const lesson = model.lessons.find((l) => l.id === lessonId);
-  const root = createDiv({ className: 'dsh-grind-quiz', attrs: { 'data-lesson-id': lessonId } }, doc);
+  const root = createDiv({ className: 'dsh-grind-quiz dt2-quiz', attrs: { 'data-lesson-id': lessonId } }, doc);
   parent.appendChild(root);
   if (!lesson) return root;
 
@@ -98,10 +98,13 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
   if (!item) return root;
   const answered = item.right !== undefined || idx < quiz.answered;
 
-  const card = createDiv({ className: 'dsh-grind-quiz-card', attrs: { 'data-question-index': String(idx), 'data-answered': String(answered) } }, doc);
+  const card = createDiv({ className: 'dsh-grind-quiz-card dt2-quiz-card', attrs: { 'data-question-index': String(idx), 'data-answered': String(answered) } }, doc);
   root.appendChild(card);
-  card.appendChild(createDiv({ className: 'dsh-grind-quiz-question', text: item.question }, doc));
-  renderQuestionFigure(card, item, answered, scope, ctx.i18n, model.locale);
+  const top = card.appendChild(createDiv({ className: 'dt2-grill-top' }, doc));
+  top.appendChild(createDiv({ text: (idx + 1) + ' / ' + quiz.items.length }, doc));
+  const navRow = top.appendChild(createDiv({ className: 'dsh-grind-quiz-nav dt2-quiz-steps' }, doc));
+  card.appendChild(createDiv({ className: 'dsh-grind-quiz-question dt2-grill-q', text: item.question }, doc));
+  renderQuestionFigure(card, item, answered, scope, ctx.i18n, model.locale)?.classList.add('dt2-still');
   if (item.multi) card.appendChild(createDiv({ className: 'dsh-grind-muted', text: zh ? '多选题，全部选对才算正确' : 'Select all correct answers.' }, doc));
 
   const askDirectly = (entry: QuizItem): Promise<unknown> => {
@@ -114,7 +117,7 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
     return ctx.controller.ask(model.courseId, prompt, ctx.signal);
   };
   const optionButtons: { el: HTMLButtonElement; setCta: (cta: boolean) => void }[] = [];
-  const optionsHost = createDiv({ className: 'dsh-grind-quiz-options' }, doc);
+  const optionsHost = createDiv({ className: 'dsh-grind-quiz-options dt2-quiz-options dt2-grill-options' }, doc);
   card.appendChild(optionsHost);
   item.options.forEach((optionLabel, optionIndex) => {
     const correct = answered && picks(item.right, optionIndex);
@@ -122,7 +125,7 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
     const selected = !answered && picks(state.selectedChoice, optionIndex);
     const btn = ctx.controls.button(optionsHost, ctx.component, {
       text: optionLabel,
-      className: `dsh-grind-quiz-option${correct ? ' is-right' : ''}${isChosen ? ' is-chosen' : ''}${selected ? ' is-selected' : ''}`,
+      className: `dsh-grind-quiz-option dt2-choice${correct ? ' is-right' : ''}${isChosen ? ' is-chosen' : ''}${selected ? ' is-selected' : ''}`,
       disabled: answered,
       onClick: () => {
         if (answered) return;
@@ -142,15 +145,17 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
       btn.el.textContent = (isChosen || selected ? '☑ ' : '☐ ') + optionLabel;
     }
     btn.el.setAttribute(item.multi ? 'aria-checked' : 'aria-pressed', String(isChosen || selected));
+    if (answered) btn.el.dataset.mark = correct ? 'right' : isChosen ? 'wrong' : 'rest';
     btn.el.setAttribute('data-quiz-option', String(optionIndex));
     optionButtons.push(btn);
   });
 
   const unsureButtons: { el: HTMLButtonElement }[] = [];
   if (!answered) {
-    const unsureBtn = ctx.controls.button(optionsHost, ctx.component, {
+    const foot = card.appendChild(createDiv({ className: 'dt2-grill-foot' }, doc));
+    const unsureBtn = ctx.controls.button(foot, ctx.component, {
       text: copy.unsure,
-      className: 'dsh-grind-quiz-unsure',
+      className: 'dsh-grind-quiz-unsure dt2-btn dt2-btn-quiet',
       onClick: () => {
         state.selectedChoice = null;
         optionButtons.forEach((b, i) => {
@@ -164,7 +169,8 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
     unsureBtn.el.setAttribute('data-quiz-choice', 'unsure');
     unsureButtons.push(unsureBtn);
 
-    const submitBtn = ctx.controls.button(card, ctx.component, {
+    const submitBtn = ctx.controls.button(foot, ctx.component, {
+      className: 'dt2-btn dt2-btn-accent',
       text: item.multi ? (zh ? '确定' : 'Confirm') : copy.submitQuiz,
       cta: true,
       onClick: () => {
@@ -191,17 +197,23 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
   } else {
     const correct = isRight(item.chosen, item.right);
     const verdict = correct ? copy.correct : isPartly(item.chosen, item.right) ? (zh ? '没选全' : 'Some correct options are missing') : item.chosen === null || item.chosen === undefined ? copy.unsureResult : copy.wrong;
-    card.appendChild(createDiv({ className: 'dsh-grind-quiz-verdict', text: verdict, attrs: { 'data-verdict': correct ? 'right' : 'missed' } }, doc));
+    const result = card.appendChild(createDiv({
+      className: 'dsh-grind-quiz-verdict dt2-verdict',
+      attrs: { 'data-verdict': correct ? 'right' : 'missed', 'data-right': String(correct), role: 'status' },
+    }, doc));
+    const feedback = result.appendChild(createDiv({}, doc));
+    feedback.appendChild(createDiv({ className: 'dt2-verdict-title', text: verdict }, doc));
     if (item.right !== undefined) {
-      card.appendChild(createDiv({ className: 'dsh-grind-quiz-right', text: `${copy.rightAnswer}: ${textOf(item.options, item.right)}` }, doc));
+      feedback.appendChild(createDiv({ className: 'dsh-grind-quiz-right', text: `${copy.rightAnswer}: ${textOf(item.options, item.right)}` }, doc));
     }
     if (item.why !== undefined) {
-      card.appendChild(createDiv({ className: 'dsh-grind-quiz-why', text: `${copy.explanation}: ${item.why}` }, doc));
+      feedback.appendChild(createDiv({ className: 'dsh-grind-quiz-why', text: `${copy.explanation}: ${item.why}` }, doc));
     }
     if (item.astray) {
-      card.appendChild(createDiv({ className: 'dsh-grind-muted', text: 'Explanation letters follow the original option order.' }, doc));
+      feedback.appendChild(createDiv({ className: 'dsh-grind-muted', text: 'Explanation letters follow the original option order.' }, doc));
     }
-    const explainBtn = ctx.controls.button(card, ctx.component, {
+    const explainBtn = ctx.controls.button(feedback, ctx.component, {
+      className: 'dt2-btn dt2-btn-quiet',
       text: correct ? copy.explainByTutor : (zh ? '直接讲这道错题' : 'Explain this mistake in chat'),
       onClick: () => {
         runUiAction({
@@ -214,12 +226,24 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
       },
     });
     explainBtn.el.setAttribute('data-action', 'explain-quiz-item');
+    if (idx < quiz.items.length - 1) {
+      const nextBtn = ctx.controls.button(result, ctx.component, {
+        className: 'dt2-btn dt2-btn-accent',
+        text: copy.nextQuestion,
+        cta: true,
+        onClick: () => {
+          state.viewIndex = idx + 1;
+          state.selectedChoice = undefined;
+          rerender();
+        },
+      });
+      nextBtn.el.setAttribute('data-action', 'quiz-next');
+    }
   }
 
-  const navRow = createDiv({ className: 'dsh-grind-quiz-nav' }, doc);
-  card.appendChild(navRow);
   if (idx > 0 && (answered || quiz.items[idx - 1]!.right !== undefined)) {
     const prevBtn = ctx.controls.button(navRow, ctx.component, {
+      className: 'dt2-btn dt2-btn-quiet',
       text: copy.prevQuestion,
       onClick: () => {
         state.viewIndex = idx - 1;
@@ -231,6 +255,7 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
   }
   if (!answered && idx < quiz.items.length - 1) {
     const skip = ctx.controls.button(navRow, scope, {
+      className: 'dt2-btn dt2-btn-quiet',
       text: zh ? '跳过' : 'Skip for now',
       onClick: () => runUiAction({
         button: skip, statusEl: status, errorEl: alert, signal: ctx.signal,
@@ -243,19 +268,6 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
     });
     skip.el.setAttribute('data-action', 'quiz-skip');
   }
-  if (idx < quiz.items.length - 1 && answered) {
-    const nextBtn = ctx.controls.button(navRow, ctx.component, {
-      text: copy.nextQuestion,
-      cta: true,
-      onClick: () => {
-        state.viewIndex = idx + 1;
-        state.selectedChoice = undefined;
-        rerender();
-      },
-    });
-    nextBtn.el.setAttribute('data-action', 'quiz-next');
-  }
-
   if (quiz.done) {
     const summary = createDiv({ className: 'dsh-grind-quiz-summary', text: copy.quizResult(quiz.correct, quiz.items.length), attrs: { 'data-quiz-summary': `${quiz.correct}/${quiz.items.length}` } }, doc);
     root.appendChild(summary);

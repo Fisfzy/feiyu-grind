@@ -82,7 +82,9 @@ export class DshHomeView extends ObsidianComponent {
     this.el.setAttribute('data-dt2-root', 'home');
     this.bodyEl = make(this.doc, 'div', 'dt2-home-body');
     this.bodyEl.setAttribute('data-first', 'true');
-    this.el.appendChild(this.bodyEl);
+    const spacer = make(this.doc, 'div');
+    spacer.setAttribute('data-window-drag', '');
+    this.el.append(spacer, this.bodyEl);
     parentEl.appendChild(this.el);
 
     this.aboutBar = this.addChild(new AboutBar({
@@ -135,10 +137,7 @@ export class DshHomeView extends ObsidianComponent {
         this.layout();
         this.reloadRecallQuietly();
       },
-      onRemoved: (topic) => {
-        this.justRemoved.show(topic);
-        this.reloadRecallQuietly();
-      },
+      onRemoved: (topic) => this.justRemoved.show(topic),
       onRestored: (sessionId) => {
         if (this.justRemoved.activeSessionId === sessionId) this.justRemoved.hide();
       },
@@ -167,18 +166,8 @@ export class DshHomeView extends ObsidianComponent {
       doc: this.doc,
       design: this.design,
       locale: this.locale,
-      provider: this.provider,
+      provider: this.shelfSection,
       host: this.el,
-      onRestored: (sessionId) => {
-        this.topics = this.topics.map((t) => {
-          if (t.sessionId !== sessionId) return t;
-          const copy = { ...t };
-          Reflect.deleteProperty(copy, 'deletedAt');
-          return copy;
-        });
-        this.shelfSection.setTopics(this.currentAll());
-        this.layout();
-      },
     }));
 
     this.layout();
@@ -293,15 +282,26 @@ export class DshHomeView extends ObsidianComponent {
     const known = all.filter(({ deletedAt }) => !deletedAt);
     const out = known.filter(({ away }) => !away);
     const latest = out.find((topic) => !isDone(topic)) ?? out[0];
-    const first = known.length === 0;
+    const first = out.length === 0;
+    const settled = this.orderLoaded || this.failed;
+    if (settled) {
+      this.ensureComposer(first);
+      this.composerHandle?.setFirst?.(first);
+    }
 
     this.bodyEl.setAttribute('data-first', String(first));
     const nodes: HTMLElement[] = [this.aboutBar.el];
     const openDialog = this.aboutBar.openDialogElement;
     if (openDialog) nodes.push(openDialog);
-    nodes.push(this.todaySection.el);
+    // Wait for the course list before placing the calendar so it never jumps over the draft.
+    if (first && this.composerHost) nodes.push(this.composerHost);
+    if (settled) nodes.push(this.todaySection.el);
     if (this.failed) nodes.push(this.failedEl);
 
+    if (this.resumeSection && this.resumeSection.sessionId !== latest?.sessionId) {
+      this.removeChild(this.resumeSection);
+      this.resumeSection = null;
+    }
     if (latest) {
       const quiet = this.composerBusy || this.draftHasText;
       if (!this.resumeSection) {
@@ -311,6 +311,7 @@ export class DshHomeView extends ObsidianComponent {
           provider: this.provider,
           locale: this.locale,
           topic: latest,
+          actions: this.shelfSection.actions,
           quiet,
           now: this.nowFn(),
         }));
@@ -325,12 +326,8 @@ export class DshHomeView extends ObsidianComponent {
       nodes.push(this.recallSection.el);
     }
 
-    if (this.orderLoaded || this.failed) {
-      this.ensureComposer(first);
-      this.composerHandle?.setFirst?.(first);
-      if (this.composerHost) nodes.push(this.composerHost);
-      if (first) nodes.push(this.sampleCard.el);
-    }
+    if (!first && this.composerHost) nodes.push(this.composerHost);
+    if (settled && known.length === 0) nodes.push(this.sampleCard.el);
 
     const shouldShelf = known.length > 1 || known.some(({ course, away }) => away || !course) || all.length > known.length;
     if (shouldShelf) nodes.push(this.shelfSection.el);

@@ -45,6 +45,17 @@ describe('home AboutBar and About dialog', () => {
     bar.unload();
   });
 
+  it.each(['zh', 'en'] as const)('explains model availability through ACP in %s', (locale) => {
+    const { bar } = mountAbout({ locale });
+    bar.openDialog();
+    const note = bar.openDialogElement?.querySelector('.dt2-about-models')?.textContent;
+    expect(note).toContain('Obsidian');
+    expect(note).toContain('ACP');
+    expect(note).toContain('DeepSeek');
+    expect(note).toContain(locale === 'zh' ? '其他模型' : 'other models');
+    bar.unload();
+  });
+
   it('opens dialog with QR code, links, version, switches, credit and settings callback', () => {
     const { bar, design, fake } = mountAbout();
     bar.el.querySelector<HTMLButtonElement>('[data-dt2-action="about"]')?.click();

@@ -114,6 +114,7 @@ describe('DshHomeView container orchestration', () => {
       return {};
     };
     const { view } = mountHome(fake, slot);
+    expect(view.el.querySelector('.dt2-today-log')).toBeNull();
     await view.whenIdle();
 
     const body = view.el.querySelector('.dt2-home-body');
@@ -121,11 +122,156 @@ describe('DshHomeView container orchestration', () => {
     expect(sawFirst).toBe(true);
     expect(Array.from(body?.children ?? []).map(markerOf)).toEqual([
       'dt2-about-open',
-      'dt2-today',
       'dt2-home-new',
+      'dt2-today',
       'dt2-sample',
       'dt2-home-credit',
     ]);
+    view.unload();
+  });
+
+  it('keeps a single draft while archiving and bringing back the only course', async () => {
+    const fake = makeFakeProvider({ topics: [makeTopic('only')] });
+    const setFirst = vi.fn();
+    const slot = vi.fn<HomeComposerSlot>((host) => {
+      host.appendChild(document.createElement('textarea'));
+      return { setFirst };
+    });
+    const { view } = mountHome(fake, slot);
+    await view.whenIdle();
+    const body = view.el.querySelector('.dt2-home-body')!;
+    const draft = body.querySelector('textarea')!;
+    draft.value = 'still writing';
+    expect(body.querySelector('.dt2-shelf')).toBeNull();
+    expect(body.querySelector('.dt2-resume-actions [data-icon="more"]')).toBeTruthy();
+    const archive = (section: string): void => {
+      body.querySelector<HTMLButtonElement>(section + ' .dt2-row-menu > button')!.click();
+      body.querySelector<HTMLButtonElement>(section + ' [data-dt2-do="box"]')!.click();
+    };
+    archive('.dt2-resume');
+    await flushMicrotasks();
+    expect(fake.spies.arrangeTopic).toHaveBeenCalledWith('only', { away: true });
+    expect(body.querySelector('.dt2-resume')).toBeNull();
+    expect(body.querySelector('.dt2-shelf[data-dt2-shelf="away"]')).toBeTruthy();
+    expect(body.querySelector('.dt2-home-new + .dt2-today .dt2-today-log')).toBeTruthy();
+    expect(setFirst).toHaveBeenLastCalledWith(true);
+
+    archive('.dt2-shelf');
+    await flushMicrotasks();
+    expect(fake.spies.arrangeTopic).toHaveBeenLastCalledWith('only', { away: false });
+    expect(body.querySelector('.dt2-today + .dt2-resume + .dt2-home-new')).toBeTruthy();
+    expect(body.querySelector('.dt2-shelf')).toBeNull();
+    expect(setFirst).toHaveBeenLastCalledWith(false);
+    expect(slot).toHaveBeenCalledTimes(1);
+    expect(body.querySelector('textarea')).toBe(draft);
+    expect(draft.value).toBe('still writing');
+    view.unload();
+  });
+
+  it('shares inline rename, IME handling, rollback and menu dismissal with the shelf', async () => {
+    const fake = makeFakeProvider({ topics: [makeTopic('only', { title: '数学' })] });
+    const { view } = mountHome(fake);
+    await view.whenIdle();
+    const resume = view.el.querySelector('.dt2-resume')!;
+    const open = (): void => resume.querySelector<HTMLButtonElement>('.dt2-row-menu > button')!.click();
+    const edit = (): HTMLInputElement => {
+      open();
+      resume.querySelector<HTMLButtonElement>('[data-dt2-do="edit"]')!.click();
+      return resume.querySelector<HTMLInputElement>(':scope > input[data-rename-input]')!;
+    };
+    const input = edit();
+    expect(document.activeElement).toBe(input);
+    input.value = '  统计入门  ';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: true }));
+    expect(fake.spies.arrangeTopic).not.toHaveBeenCalled();
+    await view.refresh();
+    expect(document.activeElement).toBe(input);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flushMicrotasks();
+    expect(fake.spies.arrangeTopic).toHaveBeenCalledWith('only', { title: '统计入门' });
+    expect(resume.querySelector('.dt2-resume-name')?.textContent).toBe('统计入门');
+
+    const cancel = edit();
+    expect(cancel.placeholder).toBe('数学');
+    cancel.value = 'ignored';
+    cancel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(fake.spies.arrangeTopic).toHaveBeenCalledTimes(1);
+    fake.spies.arrangeTopic.mockResolvedValueOnce(false);
+    const reset = edit();
+    reset.value = ' ';
+    reset.blur();
+    expect(fake.spies.arrangeTopic).toHaveBeenLastCalledWith('only', { title: null });
+    await flushMicrotasks();
+    expect(resume.querySelector('.dt2-resume-name')?.textContent).toBe('统计入门');
+    open();
+    expect(document.activeElement).toBe(resume.querySelector('[role="menuitem"]'));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(document.activeElement).toBe(resume.querySelector('.dt2-row-menu > button'));
+    open();
+    document.body.click();
+    expect(resume.querySelector('.dt2-menu')).toBeNull();
+    open();
+    const pin = resume.querySelector<HTMLButtonElement>('[data-dt2-do="pin"]')!;
+    view.unload();
+    pin.click();
+    expect(fake.spies.arrangeTopic).toHaveBeenCalledTimes(2);
+  });
+
+  it('confirms Resume deletion, reports failure, and restores through the eight-second undo bar', async () => {
+    vi.useFakeTimers();
+    const fake = makeFakeProvider({ topics: [makeTopic('only')] });
+    const { view } = mountHome(fake);
+    await view.whenIdle();
+    const click = (selector: string): void => view.el.querySelector<HTMLButtonElement>(selector)!.click();
+    const ask = (): void => {
+      click('.dt2-resume .dt2-row-menu > button');
+      click('.dt2-resume [data-dt2-do="trash"]');
+      expect(view.el.querySelector('.dt2-resume [data-dt2-remove-ask="bin"]')).toBeTruthy();
+    };
+    const confirm = '[data-dt2-action="remove-yes"]';
+    ask();
+    click('[data-dt2-action="remove-no"]');
+    expect(fake.spies.removeTopic).not.toHaveBeenCalled();
+    ask();
+    fake.spies.removeTopic.mockResolvedValueOnce(false);
+    click(confirm);
+    await flushMicrotasks();
+    expect(view.el.querySelector('.dt2-resume .dt2-error')).toBeTruthy();
+    click(confirm);
+    await flushMicrotasks();
+    expect(fake.spies.removeTopic).toHaveBeenCalledWith('only');
+    expect(view.el.querySelector('.dt2-resume')).toBeNull();
+    vi.advanceTimersByTime(7_999);
+    click('[data-dt2-action="undo-remove"]');
+    expect(fake.spies.restoreTopic).toHaveBeenCalledWith('only');
+    expect(view.el.querySelector('[data-dt2-latest="only"] .dt2-menu')).toBeNull();
+    expect(view.el.querySelector('[data-dt2-latest="only"] .dt2-row-menu')).toBeTruthy();
+    ask();
+    click(confirm);
+    await flushMicrotasks();
+    vi.advanceTimersByTime(8_000);
+    expect(view.el.querySelector('.dt2-removed')).toBeNull();
+    expect(fake.spies.eraseTopic).not.toHaveBeenCalled();
+    view.unload();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps a rejected undo in the bin and never transfers menu state to the next course', async () => {
+    const fake = makeFakeProvider({ topics: [makeTopic('one'), makeTopic('two')] });
+    const { view } = mountHome(fake);
+    await view.whenIdle();
+    const click = (selector: string): void => view.el.querySelector<HTMLButtonElement>(selector)!.click();
+    click('[data-dt2-latest="one"] .dt2-row-menu > button');
+    click('.dt2-resume [data-dt2-do="trash"]');
+    click('.dt2-resume [data-dt2-action="remove-yes"]');
+    await flushMicrotasks();
+    expect(view.el.querySelector('[data-dt2-latest="two"] .dt2-row-menu[data-open="false"]')).toBeTruthy();
+    fake.spies.restoreTopic.mockResolvedValueOnce(false);
+    click('[data-dt2-action="undo-remove"]');
+    await flushMicrotasks();
+    expect(view.el.querySelector('[data-dt2-latest="two"]')).toBeTruthy();
+    click('[data-dt2-kind="gone"]');
+    expect(view.el.querySelector('[data-dt2-gone="one"]')).toBeTruthy();
     view.unload();
   });
 

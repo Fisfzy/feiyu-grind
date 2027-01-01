@@ -43,6 +43,13 @@ export interface HomeDataProvider {
   getVoiceSummary?(): HomeVoiceSummary;
 }
 
+/** Shared mutations keep the Resume card, shelf filters and undo bar in sync. */
+export interface TopicActions {
+  arrange(topic: StudyTopic, change: Arrange): void;
+  remove(topic: StudyTopic, forever: boolean): HomeMaybePromise<boolean | void>;
+  dismissRemoved?(): void;
+}
+
 export interface HomeComposerSlotOptions {
   readonly first: boolean;
   readonly onBusyChange: (busy: boolean) => void;

@@ -1,8 +1,7 @@
 /*
- * Layout of the home page and the top bar. Colors, buttons, sliders and covers are in `dsh-ui.css`; this sheet only
- * lays things out. Ported 1:1 from DSH-Grind's `study/styles.ts`, scoped under `.dsh-grind-root`, with the dark
-   theme as `body.theme-dark`. The control rules end with `height: auto`, `margin: 0`, `box-shadow: none` to take
-   Obsidian's own button defaults back out (see the head of `dsh-ui.css`).
+ * Home, study bar, quiz and homework layouts from DSH-Grind. The theme, buttons, sliders
+ * and covers are in `dsh-ui.css`. Scope all controls to the plugin and reset Obsidian's
+ * default button sizing and shadows where the design supplies its own.
  *
  * `--dt2-leading-clearance` is how much the top bar leaves free at its left edge for the host's floating buttons
  * (0 in Obsidian). The `dt2-shell` container that the `@container dt2-shell` breakpoints measure is declared by the
@@ -99,6 +98,22 @@
   text-overflow: ellipsis;
 }
 
+.dsh-grind-root .dt2-bar > .dt2-seg {
+  min-width: 0;
+  grid-auto-columns: minmax(0, 1fr);
+}
+
+.dsh-grind-root .dt2-bar .dt2-seg-item {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.dsh-grind-root .dt2-bar .dt2-seg-item > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .dsh-grind-root .dt2-bar-right {
   display: flex;
   justify-content: flex-end;
@@ -142,11 +157,34 @@
   }
 }
 
+@container dt2-shell (max-width: 800px) {
+  .dsh-grind-root .dt2-bar:has(> .dt2-seg[data-of="3"]) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+    padding: 8px 12px 8px max(12px, var(--dt2-leading-clearance, 0px));
+  }
+
+  .dsh-grind-root .dt2-bar:has(> .dt2-seg[data-of="3"]) :is(.dt2-crumb, .dt2-crumb-gap) {
+    display: none;
+  }
+
+  .dsh-grind-root .dt2-bar > .dt2-seg[data-of="3"] {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    margin-left: min(0px, calc(12px - var(--dt2-leading-clearance, 0px)));
+  }
+}
+
 @container dt2-shell (max-width: 640px) {
   .dsh-grind-root .dt2-bar {
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px 12px;
-    padding: 10px 12px 10px max(12px, var(--dt2-leading-clearance, 0px));
+    gap: 6px 12px;
+    min-height: 34px;
+    padding: 8px 12px 8px max(12px, var(--dt2-leading-clearance, 0px));
+  }
+
+  .dsh-grind-root .dt2-bar .dt2-seg-item {
+    padding-inline: 6px;
   }
 
   .dsh-grind-root .dt2-bar > span:empty,
@@ -170,10 +208,14 @@
   container: dt2-home / inline-size;
 }
 
+.dsh-grind-root .dt2-home > [data-window-drag] {
+  height: calc(32px + min(24px, var(--dt2-leading-clearance, 0px)));
+}
+
 .dsh-grind-root .dt2-home-body {
   max-width: 976px;
   margin: 0 auto;
-  padding: calc(32px + min(24px, var(--dt2-leading-clearance, 0px))) 32px 80px;
+  padding: 0 32px 80px;
   display: flex;
   flex-direction: column;
   gap: 44px;
@@ -183,7 +225,9 @@
   display: contents;
 }
 
-.dsh-grind-root .dt2-shell {
+.dsh-grind-root .dt2-shell,
+.dsh-grind-root:has(> .dt2-bar),
+.dsh-grind-root :has(> .dt2-bar) {
   container: dt2-shell / inline-size;
 }
 
@@ -250,6 +294,18 @@
 
 .dsh-grind-root .dt2-today {
   isolation: isolate;
+}
+
+.dsh-grind-root .dt2-today > .dt2-home-new {
+  margin: 24px 0 44px;
+}
+
+.dsh-grind-root .dt2-today:has(> .dt2-home-new) .dt2-tutor {
+  margin-bottom: -67px;
+}
+
+.dsh-grind-root .dt2-today:has(> .dt2-home-new) .dt2-tutor[data-behind] {
+  margin-bottom: -73px;
 }
 
 .dsh-grind-root .dt2-tutor[data-behind] {
@@ -638,6 +694,8 @@
 
 /* Continue where you left off: one thin row */
 .dsh-grind-root .dt2-resume {
+  position: relative;
+  z-index: 4;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -646,6 +704,16 @@
   padding: 4px 14px 4px 4px;
   border-radius: 20px;
   background: var(--dt2-hover);
+}
+
+.dsh-grind-root .dt2-resume-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dsh-grind-root .dt2-resume .dt2-row-menu > .dt2-btn {
+  opacity: 1;
 }
 
 .dsh-grind-root .dt2-resume-open {
@@ -1024,9 +1092,42 @@
 /* Textbooks and materials: one card each, a thin book on the left and its table of contents on the right */
 .dsh-grind-root .dt2-papers {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 4px;
+  min-width: 0;
   margin-bottom: 4px;
+}
+
+.dsh-grind-root .dt2-papers > * {
+  flex: 1 0 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dsh-grind-root .dt2-papers :is(.dt2-papers-put, .dt2-web, .dt2-obsidian-put) {
+  display: contents;
+}
+
+.dsh-grind-root .dt2-papers :is(.dt2-papers-put, .dt2-obsidian-put) > .dt2-btn {
+  flex: none;
+}
+
+.dsh-grind-root .dt2-papers .dt2-papers-put > small {
+  flex: 1 0 100%;
+  order: 1;
+  padding: 0 14px 2px;
+}
+
+.dsh-grind-root .dt2-papers :is(.dt2-web-panel, .dt2-obsidian) {
+  flex: 1 0 100%;
+  order: 1;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.dsh-grind-root .dt2-papers > .dt2-papers-kept {
+  order: 2;
 }
 
 .dsh-grind-root .dt2-papers > ul {
@@ -1052,6 +1153,15 @@
 
 .dsh-grind-root .dt2-papers-put > .dt2-btn-quiet {
   color: var(--dt2-accent-ink);
+}
+
+.dsh-grind-root .dt2-papers-put > [data-dt2-action="put-papers"] {
+  background: var(--dt2-tint);
+  color: var(--dt2-accent-ink);
+}
+
+.dsh-grind-root .dt2-papers-put > [data-dt2-action="put-papers"]:hover:not(:disabled) {
+  background: var(--dt2-tint-2);
 }
 
 .dsh-grind-root .dt2-papers-put > small {
@@ -1749,6 +1859,11 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
   padding: 4px 10px;
 }
 
+.dsh-grind-root .dt2-toc-pages > .dt2-input:not(:focus),
+.dsh-grind-root .dt2-scan-ways > .dt2-btn:not(.dt2-btn-accent, .dt2-btn-quiet) {
+  box-shadow: inset 0 0 0 1px var(--dt2-line);
+}
+
 .dsh-grind-root .dt2-drop {
   position: absolute;
   z-index: 3;
@@ -2287,6 +2402,7 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
   background: var(--dt2-hover);
 }
 
+.dsh-grind-root .dt2-resume > .dt2-input,
 .dsh-grind-root .dt2-topic > .dt2-input {
   grid-column: 1 / -1;
   margin: 6px;
@@ -2321,6 +2437,10 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
 }
 
 .dsh-grind-root .dt2-topic-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   font-size: 14px;
   font-weight: 600;
   line-height: 1.5;
@@ -2418,7 +2538,8 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  width: min(300px, 74vw);
+  /* Leave room for the pane gutters, glass shelf and menu padding. */
+  width: min(300px, calc(100cqi - 88px));
   box-sizing: border-box;
   padding: 10px 10px 8px;
   text-align: left;
@@ -2426,6 +2547,11 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
 }
 
 .dsh-grind-root .dt2-remove-ask > b {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  flex: none;
   font-size: 14px;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -2542,8 +2668,12 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
 }
 
 @container dt2-home (max-width: 760px) {
+  .dsh-grind-root .dt2-home > [data-window-drag] {
+    height: calc(20px + min(36px, var(--dt2-leading-clearance, 0px)));
+  }
+
   .dsh-grind-root .dt2-home-body {
-    padding: calc(20px + min(36px, var(--dt2-leading-clearance, 0px))) 20px 56px;
+    padding: 0 20px 56px;
     gap: 36px;
   }
 
@@ -2759,11 +2889,598 @@ body.theme-dark .dsh-grind-root .dt2-snips > div {
     box-shadow: none;
   }
 
-  .dsh-grind-root .dt2-resume > .dt2-btn {
+  .dsh-grind-root .dt2-resume-actions {
     margin: 0 6px;
+    justify-content: flex-end;
   }
 
   .dsh-grind-root .dt2-recall > .dt2-btn {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Course content measures the width of its Obsidian pane. */
+.dsh-grind-root .dsh-grind-course-body,
+.dsh-grind-root .dt2-course {
+  container: dt2-course / inline-size;
+}
+
+.dsh-grind-root .dsh-grind-gauge-move-row,
+.dsh-grind-root .dt2-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dsh-grind-root .dt2-route-head .dt2-row {
+  margin-top: 10px;
+}
+
+.dsh-grind-root :is(.dt2-route-head, .dt2-notes-head) h1,
+.dsh-grind-root .dsh-grind-course-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.dsh-grind-root .dt2-schedule {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--dt2-raised);
+  box-shadow: var(--dt2-lift-1);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.dsh-grind-root .dt2-point-more {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+}
+
+.dsh-grind-root .dt2-point-more:empty {
+  display: none;
+}
+
+.dsh-grind-root .dt2-piles-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.dsh-grind-root .dt2-piles-head h1 {
+  margin: 0 0 2px;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.dsh-grind-root .dt2-piles-head .dt2-btn[aria-pressed="true"] {
+  background: var(--dt2-amber-tint);
+  color: var(--dt2-amber-ink);
+  font-weight: 600;
+}
+
+.dsh-grind-root .dt2-gauge-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+}
+
+.dsh-grind-root .dt2-gauge-head h1 {
+  margin: 0 0 2px;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+/* Quiz navigation, selections and feedback */
+@keyframes dt2-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.dsh-grind-root .dt2-quiz {
+  width: 100%;
+  max-width: 760px;
+  min-width: 0;
+  margin: 0 auto;
+  padding: 32px;
+}
+
+.dsh-grind-root .dt2-quiz > .dsh-grind-quiz-progress {
+  color: var(--dt2-muted);
+  margin-bottom: 8px;
+}
+
+.dsh-grind-root .dt2-quiz > .dsh-grind-quiz-summary {
+  margin: 14px 0 8px;
+  font-weight: 600;
+}
+
+.dsh-grind-root .dt2-quiz-card .dt2-choice {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-root .dt2-quiz-card .dt2-choice[aria-checked="true"],
+.dsh-grind-root .dt2-quiz-card .dsh-grind-quiz-unsure.is-selected {
+  background: var(--dt2-tint-2);
+  box-shadow: 0 0 0 1.5px var(--dt2-accent);
+}
+
+.dsh-grind-root .dt2-grill-card,
+.dsh-grind-root .dt2-quiz-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px 24px 16px;
+  border-radius: 26px;
+  background: var(--dt2-raised);
+  box-shadow: var(--dt2-lift-3);
+  animation: dt2-arrive 420ms var(--dt2-spring) both;
+}
+
+.dsh-grind-root .dt2-grill-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--dt2-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dsh-grind-root .dt2-quiz-steps {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.dsh-grind-root .dt2-grill-top:has(> .dt2-quiz-steps) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.dsh-grind-root .dt2-quiz-steps > .dt2-btn {
+  min-height: 32px;
+  padding: 0 8px;
+  font-size: 13px;
+}
+
+.dsh-grind-root .dt2-grill-q {
+  margin: 2px 0 4px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-root .dt2-quiz-options {
+  font: inherit;
+  font-size: 14px;
+}
+
+.dsh-grind-root .dt2-grill-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dsh-grind-root .dt2-quiz .dt2-choice {
+  min-height: 48px;
+  padding: 8px 16px 8px 10px;
+  font-size: 15px;
+}
+
+.dsh-grind-root .dt2-grill-foot {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+}
+
+.dsh-grind-root .dt2-grill-foot > :first-child:not(:last-child) {
+  margin-right: auto;
+}
+
+.dsh-grind-root .dt2-quiz .dt2-choice[data-mark="right"]:disabled {
+  opacity: 1;
+  background: var(--dt2-green-tint);
+  box-shadow: 0 0 0 1.5px var(--dt2-green);
+}
+
+.dsh-grind-root .dt2-quiz .dt2-choice[data-mark="right"] .dt2-choice-key {
+  background: var(--dt2-green);
+  color: var(--dt2-bg);
+  box-shadow: none;
+}
+
+.dsh-grind-root .dt2-quiz .dt2-choice[data-mark="wrong"]:disabled {
+  opacity: 1;
+  background: var(--dt2-red-tint);
+  box-shadow: 0 0 0 1.5px var(--dt2-red);
+}
+
+.dsh-grind-root .dt2-quiz .dt2-choice[data-mark="wrong"] .dt2-choice-key {
+  background: var(--dt2-red);
+  color: var(--dt2-bg);
+  box-shadow: none;
+}
+
+.dsh-grind-root .dt2-verdict {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin: 2px 0 8px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: var(--dt2-hover);
+  animation: dt2-arrive 420ms var(--dt2-spring) both;
+}
+
+.dsh-grind-root .dt2-place-item {
+  margin-top: 10px;
+}
+
+.dsh-grind-root .dt2-place-item + .dt2-place-item {
+  margin-top: 16px;
+}
+
+.dsh-grind-root .dt2-grill-top > .dt2-place {
+  order: 1;
+}
+
+.dsh-grind-root .dt2-verdict > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-root .dt2-verdict .dt2-btn-quiet {
+  white-space: normal;
+  text-align: left;
+}
+
+.dsh-grind-root .dt2-verdict-title {
+  font-weight: 600;
+  color: var(--dt2-coral-ink);
+}
+
+.dsh-grind-root .dt2-verdict[data-right="true"] .dt2-verdict-title {
+  color: var(--dt2-green-ink);
+}
+
+/* The first div spans the avatar column when plain mode omits the tutor. */
+.dsh-grind-root :is(.dt2-verdict, .dt2-work-said, .dt2-piles-head, .dt2-gauge-head) > div:first-child {
+  grid-column: 1 / span 2;
+}
+
+/* Step-by-step homework */
+.dsh-grind-root .dt2-work {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 32px 32px 56px;
+}
+
+.dsh-grind-root .dt2-work > header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dsh-grind-root .dt2-work-q {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-root .dt2-written {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 8px 0;
+  border-radius: 18px;
+  background: var(--dt2-raised);
+  box-shadow: var(--dt2-lift-1);
+  list-style: none;
+}
+
+.dsh-grind-root .dt2-written > li {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: start;
+  padding-right: 14px;
+}
+
+.dsh-grind-root .dt2-written > li + li {
+  box-shadow: 0 -0.5px 0 var(--dt2-line-soft);
+}
+
+.dsh-grind-root .dt2-written > li > span {
+  padding: 11px 0;
+  color: var(--dt2-faint);
+  font-size: 13px;
+  line-height: 22px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.dsh-grind-root .dt2-written > li > :is(textarea, p) {
+  margin: 0;
+  padding: 10px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-root .dt2-written > li > textarea {
+  field-sizing: content;
+  width: 100%;
+  min-height: 44px;
+  resize: none;
+}
+
+.dsh-grind-root .dt2-written.dt2-written > li > textarea:focus-visible {
+  outline: none;
+}
+
+.dsh-grind-root .dt2-written > li > textarea::placeholder {
+  color: var(--dt2-faint);
+  opacity: 1;
+}
+
+.dsh-grind-root .dt2-written > li:focus-within > span {
+  color: var(--dt2-accent-ink);
+  font-weight: 600;
+}
+
+.dsh-grind-root .dt2-written:focus-within {
+  box-shadow: 0 0 0 1.5px var(--dt2-accent), var(--dt2-lift-1);
+}
+
+.dsh-grind-root .dt2-written > li[data-mark] {
+  background: var(--dt2-amber-tint);
+}
+
+.dsh-grind-root .dt2-written > li[data-mark] > span {
+  color: var(--dt2-amber-ink);
+  font-weight: 700;
+}
+
+.dsh-grind-root .dt2-written > li[data-mark="wrong"] {
+  background: var(--dt2-coral-tint);
+}
+
+.dsh-grind-root .dt2-written > li[data-mark="wrong"] > span {
+  color: var(--dt2-coral-ink);
+}
+
+.dsh-grind-root .dt2-work-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dsh-grind-root .dt2-work-tools > .dt2-sym {
+  border-radius: 18px;
+  padding: 10px 12px 12px;
+  border-top: 0;
+  background: var(--dt2-raised);
+  box-shadow: var(--dt2-lift-1);
+}
+
+.dsh-grind-root .dt2-work-tools > .dt2-btn-icon:not(:hover) {
+  background: var(--dt2-hover);
+  color: inherit;
+}
+
+.dsh-grind-root .dt2-work-send {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+}
+
+.dsh-grind-root .dt2-work-send .dt2-btn-lg {
+  max-width: 100%;
+  height: auto;
+  padding-block: 8px;
+  white-space: normal;
+}
+
+.dsh-grind-root .dt2-work-said {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 14px 18px;
+  border-radius: 18px;
+  background: var(--dt2-hover);
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.dsh-grind-root .dt2-work-said > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dsh-grind-root .dt2-work-said .dt2-row {
+  margin-top: 8px;
+}
+
+.dsh-grind-root .dt2-work-said[data-verdict="right"] {
+  background: var(--dt2-green-tint);
+}
+
+.dsh-grind-root .dt2-work-said[data-verdict="right"] b {
+  color: var(--dt2-green-ink);
+}
+
+.dsh-grind-root .dt2-work-bridge {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 18px;
+  border-radius: 18px;
+  background: var(--dt2-tint);
+  box-shadow: inset 0 0 0 1px var(--dt2-tint-line);
+  line-height: 1.65;
+}
+
+.dsh-grind-root .dt2-work-bridge .dt2-row {
+  margin-top: 6px;
+}
+
+.dsh-grind-root .dt2-work-card {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 14px;
+  margin: 0 0 18px;
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: var(--dt2-raised);
+  box-shadow: inset 0 0 0 1px var(--dt2-tint-line), var(--dt2-lift-1);
+  text-align: left;
+}
+
+.dsh-grind-root .dt2-work-card > svg {
+  align-self: start;
+  margin-top: 4px;
+  color: var(--dt2-accent-ink);
+}
+
+.dsh-grind-root .dt2-work-card > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dsh-grind-root .dt2-work-card .dt2-work-q {
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.dsh-grind-root .dt2-work-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--dt2-muted);
+}
+
+.dsh-grind-root .dt2-work-line > svg {
+  color: var(--dt2-accent-ink);
+}
+
+.dsh-grind-root .dt2-work > header > h3 {
+  margin: 0;
+}
+
+.dsh-grind-root .dt2-work > :is(.dsh-grind-form-status, .dsh-grind-error):empty {
+  display: none;
+}
+
+.dsh-grind-root .dt2-work .dsh-grind-work-input {
+  width: 100%;
+  min-height: 120px;
+  height: auto;
+  padding: 10px 14px;
+  border: 1px solid var(--dt2-line);
+  border-radius: 18px;
+  background: var(--dt2-raised);
+  color: var(--dt2-text);
+  font: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  resize: vertical;
+}
+
+.dsh-grind-root .dt2-work .dsh-grind-work-input:focus {
+  border-color: var(--dt2-accent);
+  box-shadow: 0 0 0 1px var(--dt2-accent);
+}
+
+.dsh-grind-root .dt2-work-tools > .dt2-btn[aria-expanded="true"] {
+  background: var(--dt2-tint-2);
+  color: var(--dt2-accent-ink);
+}
+
+@container dt2-course (max-width: 520px) {
+  .dsh-grind-root .dt2-work {
+    padding: 20px 16px 40px;
+  }
+
+  .dsh-grind-root .dt2-work-card {
+    grid-template-columns: 18px minmax(0, 1fr);
+  }
+
+  .dsh-grind-root .dt2-work-card > .dt2-btn {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .dsh-grind-root .dt2-quiz {
+    padding: 20px 16px;
+  }
+
+  .dsh-grind-root .dt2-quiz-card {
+    padding: 16px;
+  }
+
+  .dsh-grind-root .dt2-quiz-steps {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .dsh-grind-root .dt2-piles-head {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .dsh-grind-root .dt2-piles-head > .dt2-row {
+    grid-column: 1 / -1;
+  }
+
+  .dsh-grind-root .dt2-verdict {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .dsh-grind-root .dt2-verdict > .dt2-btn {
     grid-column: 1 / -1;
   }
 }

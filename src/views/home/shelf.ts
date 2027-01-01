@@ -7,7 +7,8 @@ import type { DesignIconName, DesignKit, DesignSubject } from '../design/contrac
 import { callVoid, make, onClick, runTask, setAttr } from './dom';
 import type { StudyCopy } from './text';
 import { nameOf, progressText, studyText, whenText } from './text';
-import type { HomeDataProvider } from './types';
+import { buildRemoveAskDom, TopicMenu } from './topicMenu';
+import type { HomeDataProvider, TopicActions } from './types';
 
 
 const MODE_ICONS: Record<StudyTopic['mode'], DesignIconName> = { teach: 'board', review: 'quiz', course: 'route' };
@@ -97,31 +98,6 @@ function withoutDeletedAt(topic: StudyTopic): StudyTopic {
   const copy = { ...topic };
   Reflect.deleteProperty(copy, 'deletedAt');
   return copy;
-}
-
-function buildRemoveAskDom(doc: Document, copy: StudyCopy, topic: StudyTopic, forever: boolean): HTMLElement {
-  const words = copy.removing;
-  const box = make(doc, 'div', 'dt2-remove-ask');
-  box.setAttribute('role', 'alertdialog');
-  box.setAttribute('data-dt2-remove-ask', forever ? 'forever' : 'bin');
-  const heading = make(doc, 'b', undefined, forever ? words.askForever(topic.title) : words.ask(topic.title));
-  const titleId = `dt2-remove-${topic.sessionId.replace(/[^A-Za-z0-9_-]/g, '')}-${forever ? 'f' : 'b'}`;
-  heading.id = titleId;
-  box.setAttribute('aria-labelledby', titleId);
-  box.append(
-    heading,
-    make(doc, 'p', undefined, forever ? words.foreverNote : words.note(topic.mode)),
-  );
-  const row = make(doc, 'div', 'dt2-row');
-  const yes = make(doc, 'button', 'dt2-btn dt2-btn-danger', forever ? words.yesForever : words.yes);
-  yes.type = 'button';
-  yes.dataset.dt2Action = 'remove-yes';
-  const no = make(doc, 'button', 'dt2-btn dt2-btn-quiet', words.no);
-  no.type = 'button';
-  no.dataset.dt2Action = 'remove-no';
-  row.append(yes, no);
-  box.appendChild(row);
-  return box;
 }
 
 export interface RemoveAskOptions {
@@ -223,7 +199,7 @@ export interface JustRemovedOptions {
   readonly doc: Document;
   readonly design: DesignKit;
   readonly locale: 'zh' | 'en';
-  readonly provider: HomeDataProvider;
+  readonly provider: Pick<HomeDataProvider, 'restoreTopic'>;
   readonly host: HTMLElement;
   readonly onRestored?: (sessionId: string) => void;
 }
@@ -233,7 +209,7 @@ export class JustRemoved extends Component {
 
   private readonly copy: StudyCopy;
   private readonly design: DesignKit;
-  private readonly provider: HomeDataProvider;
+  private readonly provider: Pick<HomeDataProvider, 'restoreTopic'>;
   private readonly onRestored: ((sessionId: string) => void) | undefined;
   private readonly host: HTMLElement;
   private readonly doc: Document;
@@ -325,11 +301,6 @@ export class Shelf extends Component {
   private topics: readonly StudyTopic[];
   private chosen: ShelfKind | undefined;
   private query = '';
-  private openMenu: { sessionId: string; mode: 'menu' | 'remove' } | null = null;
-  private eraseFor: string | null = null;
-  private namingSession: string | null = null;
-  private busySession: string | null = null;
-  private failedSession: string | null = null;
   private disposed = false;
   private readonly expanded = new Set<string>();
   private lastGroups: readonly ShelfGroup[] = [];
@@ -342,7 +313,13 @@ export class Shelf extends Component {
   private readonly kindsEl: HTMLElement;
   private readonly searchLabel: HTMLElement;
   private readonly searchInput: HTMLInputElement;
-  private renameInput: HTMLInputElement | null = null;
+  private readonly menu: TopicMenu;
+
+  readonly actions: TopicActions = {
+    arrange: (topic, change) => this.doArrange(topic, change),
+    remove: (topic, forever) => this.removeTopic(topic, forever),
+    dismissRemoved: () => this.callbacks.onDismissRemoved?.(),
+  };
 
   constructor(options: ShelfOptions) {
     super();
@@ -376,6 +353,7 @@ export class Shelf extends Component {
     this.searchLabel.appendChild(this.searchInput);
 
     this.el.appendChild(this.headerEl);
+    this.menu = new TopicMenu(this, this.el, this.design, this.copy, this.actions, () => this.renderResults());
 
     this.registerDomEvent(this.el, 'click', (event) => this.handleClick(event));
     this.registerDomEvent(this.el, 'input', (event) => {
@@ -384,45 +362,6 @@ export class Shelf extends Component {
         this.renderResults();
       }
     });
-    this.registerDomEvent(this.el, 'keydown', (event) => {
-      const input = this.renameInput;
-      if (this.namingSession !== null && input !== null && event.target === input) {
-        if (event.isComposing || Reflect.get(event, 'keyCode') === 229) return;
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          this.finishRename(input);
-        } else if (event.key === 'Escape') {
-          event.preventDefault();
-          this.namingSession = null;
-          this.renameInput = null;
-          this.renderResults();
-        }
-      } else if (event.key === 'Escape' && (this.openMenu !== null || this.eraseFor !== null)) {
-        this.closePopovers();
-      }
-    });
-    this.registerDomEvent(this.el, 'focusout', (event) => {
-      const input = this.renameInput;
-      if (this.namingSession !== null && input !== null && event.target === input) {
-        this.finishRename(input);
-      }
-    });
-
-    const onDocClick = (event: MouseEvent): void => {
-      if (this.openMenu === null && this.eraseFor === null) return;
-      const target = event.target;
-      if (target instanceof Element && target.closest('.dt2-row-menu, .dt2-row-ask')) return;
-      this.closePopovers();
-    };
-    const doc = this.doc;
-    doc.addEventListener('click', onDocClick);
-    this.register(() => doc.removeEventListener('click', onDocClick));
-    const onDocKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && (this.openMenu !== null || this.eraseFor !== null)) this.closePopovers();
-    };
-    doc.addEventListener('keydown', onDocKeyDown);
-    this.register(() => doc.removeEventListener('keydown', onDocKeyDown));
-
     this.renderHeader();
     this.renderResults();
   }
@@ -498,7 +437,6 @@ export class Shelf extends Component {
 
   private renderResults(): void {
     for (const node of this.resultNodes.splice(0)) node.remove();
-    this.renameInput = null;
     const { here, lists, shown } = this.visibleState();
     setAttr(this.el, 'data-dt2-shelf', shown);
 
@@ -548,17 +486,9 @@ export class Shelf extends Component {
     this.topicByRow.set(li, topic);
     if (isDone(topic)) li.setAttribute('data-done', '');
 
-    if (this.namingSession === topic.sessionId) {
-      const input = make(this.doc, 'input', 'dt2-input');
-      input.type = 'text';
-      input.defaultValue = topic.title;
-      input.value = topic.title;
-      input.setAttribute('aria-label', this.copy.rename);
-      input.maxLength = 120;
-      if (topic.original !== undefined) input.placeholder = topic.original;
-      input.setAttribute('data-rename-input', '');
+    const input = this.menu.renameInput(topic);
+    if (input) {
       li.appendChild(input);
-      this.renameInput = input;
       return li;
     }
 
@@ -589,61 +519,8 @@ export class Shelf extends Component {
       })(),
     );
 
-    li.append(openBtn, this.buildMenuBox(topic));
+    li.append(openBtn, this.menu.buildMenuBox(topic));
     return li;
-  }
-
-  private buildMenuBox(topic: StudyTopic): HTMLElement {
-    const isOpen = this.openMenu?.sessionId === topic.sessionId ? this.openMenu.mode : false;
-    const box = make(this.doc, 'div', 'dt2-row-menu');
-    box.setAttribute('data-open', String(isOpen !== false));
-    const btn = make(this.doc, 'button', 'dt2-btn dt2-btn-quiet dt2-btn-icon');
-    btn.type = 'button';
-    btn.setAttribute('aria-haspopup', 'menu');
-    btn.setAttribute('aria-expanded', String(isOpen !== false));
-    btn.setAttribute('aria-label', this.copy.arrange(topic.title));
-    btn.title = this.copy.arrangeHint;
-    btn.appendChild(this.design.createIcon(this.doc, 'more', 18));
-    box.appendChild(btn);
-
-    if (isOpen === 'remove') {
-      const menu = make(this.doc, 'div', 'dt2-menu');
-      const ask = buildRemoveAskDom(this.doc, this.copy, topic, false);
-      if (this.busySession === topic.sessionId) {
-        const yes = ask.querySelector<HTMLButtonElement>('[data-dt2-action="remove-yes"]');
-        if (yes) yes.disabled = true;
-      }
-      if (this.failedSession === topic.sessionId) {
-        ask.insertBefore(make(this.doc, 'p', 'dt2-error', this.copy.removing.failed), ask.querySelector('.dt2-row'));
-      }
-      menu.appendChild(ask);
-      box.appendChild(menu);
-    } else if (isOpen === 'menu') {
-      const menu = make(this.doc, 'div', 'dt2-menu');
-      menu.setAttribute('role', 'menu');
-      menu.append(
-        this.menuItem('pin', topic.pinned ? this.copy.unpin : this.copy.pin),
-        this.menuItem('edit', this.copy.rename),
-        this.menuItem('box', topic.away ? this.copy.putBack : this.copy.putAway),
-      );
-      const trash = make(this.doc, 'button', 'dt2-btn dt2-btn-quiet');
-      trash.type = 'button';
-      trash.setAttribute('role', 'menuitem');
-      trash.setAttribute('data-dt2-do', 'trash');
-      trash.append(this.design.createIcon(this.doc, 'trash', 16), this.doc.createTextNode(`${this.copy.removing.yes}…`));
-      menu.appendChild(trash);
-      box.appendChild(menu);
-    }
-    return box;
-  }
-
-  private menuItem(icon: 'pin' | 'edit' | 'box', label: string): HTMLButtonElement {
-    const btn = make(this.doc, 'button', 'dt2-btn dt2-btn-quiet');
-    btn.type = 'button';
-    btn.setAttribute('role', 'menuitem');
-    btn.setAttribute('data-dt2-do', icon);
-    btn.append(this.design.createIcon(this.doc, icon, 16), this.doc.createTextNode(label));
-    return btn;
   }
 
   private buildGoneLi(topic: StudyTopic): HTMLLIElement {
@@ -658,50 +535,8 @@ export class Shelf extends Component {
     back.dataset.dt2Action = 'restore';
     back.append(this.design.createIcon(this.doc, 'refresh', 16), this.doc.createTextNode(this.copy.removing.back));
 
-    const askWrap = make(this.doc, 'div', 'dt2-row-ask');
-    const erase = make(this.doc, 'button', 'dt2-btn dt2-btn-quiet dt2-btn-icon');
-    erase.type = 'button';
-    const asking = this.eraseFor === topic.sessionId;
-    erase.setAttribute('aria-expanded', String(asking));
-    erase.setAttribute('aria-label', this.copy.removing.foreverOf(topic.title));
-    erase.title = this.copy.removing.yesForever;
-    erase.dataset.dt2Action = 'erase';
-    erase.appendChild(this.design.createIcon(this.doc, 'trash', 16));
-    askWrap.appendChild(erase);
-    if (asking) {
-      const menu = make(this.doc, 'div', 'dt2-menu');
-      const ask = buildRemoveAskDom(this.doc, this.copy, topic, true);
-      if (this.busySession === topic.sessionId) {
-        const yes = ask.querySelector<HTMLButtonElement>('[data-dt2-action="remove-yes"]');
-        if (yes) yes.disabled = true;
-      }
-      if (this.failedSession === topic.sessionId) {
-        ask.insertBefore(make(this.doc, 'p', 'dt2-error', this.copy.removing.failed), ask.querySelector('.dt2-row'));
-      }
-      menu.appendChild(ask);
-      askWrap.appendChild(menu);
-    }
-    li.append(titleSpan, small, back, askWrap);
+    li.append(titleSpan, small, back, this.menu.buildEraseBox(topic));
     return li;
-  }
-
-  private closePopovers(): void {
-    this.openMenu = null;
-    this.eraseFor = null;
-    this.busySession = null;
-    this.failedSession = null;
-    this.renderResults();
-  }
-
-  private finishRename(input: HTMLInputElement): void {
-    const sessionId = this.namingSession;
-    this.namingSession = null;
-    this.renameInput = null;
-    if (!sessionId) return;
-    const topic = this.topics.find((t) => t.sessionId === sessionId);
-    const value = input.value.trim();
-    if (topic && value !== topic.title) this.doArrange(topic, { title: value || null });
-    else this.renderResults();
   }
 
   private doArrange(topic: StudyTopic, change: Arrange): void {
@@ -727,57 +562,34 @@ export class Shelf extends Component {
     this.callbacks.onTopicsChange?.(this.topics);
   }
 
-  private handleRemove(topic: StudyTopic, forever: boolean): void {
-    if (this.busySession === topic.sessionId) return;
-    this.busySession = topic.sessionId;
-    this.failedSession = null;
-    this.renderResults();
-
-    const providerCall = (): unknown => (forever ? this.provider.eraseTopic(topic.sessionId) : this.provider.removeTopic(topic.sessionId));
-    runTask(providerCall, (result) => {
-      if (this.disposed) return;
-      this.busySession = null;
-      if (result === false) {
-        this.failedSession = topic.sessionId;
-        if (!forever) this.openMenu = { sessionId: topic.sessionId, mode: 'remove' };
-        else this.eraseFor = topic.sessionId;
-        this.renderResults();
-        return;
-      }
-      this.openMenu = null;
-      this.eraseFor = null;
-      const nowIso = new Date().toISOString();
-      if (forever) {
-        this.topics = this.topics.filter((t) => t.sessionId !== topic.sessionId);
-      } else {
-        this.topics = this.topics.map((t) => (t.sessionId === topic.sessionId ? { ...t, deletedAt: t.deletedAt ?? nowIso } : t));
-      }
-      this.renderHeader();
-      this.renderResults();
-      this.callbacks.onTopicsChange?.(this.topics);
-      if (!forever) {
-        const updated = this.topics.find((t) => t.sessionId === topic.sessionId) ?? { ...topic, deletedAt: nowIso };
-        this.callbacks.onRemoved?.(updated);
-      }
-    }, () => {
-      if (this.disposed) return;
-      this.busySession = null;
-      this.failedSession = topic.sessionId;
-      if (!forever) this.openMenu = { sessionId: topic.sessionId, mode: 'remove' };
-      else this.eraseFor = topic.sessionId;
-      this.renderResults();
-    });
-  }
-
-  private handleRestore(topic: StudyTopic): void {
-    const previous = this.topics;
-    this.topics = this.topics.map((t) => (t.sessionId === topic.sessionId ? withoutDeletedAt(t) : t));
+  private async removeTopic(topic: StudyTopic, forever: boolean): Promise<boolean> {
+    const { sessionId } = topic;
+    const result = await (forever ? this.provider.eraseTopic(sessionId) : this.provider.removeTopic(sessionId));
+    if (this.disposed || result === false) return false;
+    if (forever) {
+      this.topics = this.topics.filter((t) => t.sessionId !== sessionId);
+    } else {
+      const deletedAt = new Date().toISOString();
+      this.topics = this.topics.map((t) => t.sessionId === sessionId ? { ...t, deletedAt: t.deletedAt ?? deletedAt } : t);
+    }
     this.renderHeader();
     this.renderResults();
-    this.callbacks.onRestored?.(topic.sessionId);
+    this.callbacks.onTopicsChange?.(this.topics);
+    const removed = this.topics.find((t) => t.sessionId === sessionId);
+    if (!forever && removed) this.callbacks.onRemoved?.(removed);
+    return true;
+  }
+
+  /** The bin and the undo bar use the same optimistic restore and rollback. */
+  restoreTopic(sessionId: string): void {
+    const previous = this.topics;
+    this.topics = this.topics.map((t) => (t.sessionId === sessionId ? withoutDeletedAt(t) : t));
+    this.renderHeader();
+    this.renderResults();
+    this.callbacks.onRestored?.(sessionId);
     this.callbacks.onTopicsChange?.(this.topics);
     runTask(
-      () => this.provider.restoreTopic(topic.sessionId),
+      () => this.provider.restoreTopic(sessionId),
       (result) => {
         if (result === false) this.rollback(previous);
       },
@@ -814,68 +626,10 @@ export class Shelf extends Component {
       return;
     }
 
-    const action = btn.dataset.dt2Action;
-    if (action === 'restore') {
-      const row = btn.closest('li');
-      const topic = row ? this.topicByRow.get(row) : undefined;
-      if (topic) this.handleRestore(topic);
-      return;
-    }
-    if (action === 'erase') {
-      const row = btn.closest('li');
-      const topic = row ? this.topicByRow.get(row) : undefined;
-      if (!topic) return;
-      const next = this.eraseFor === topic.sessionId ? null : topic.sessionId;
-      this.closePopovers();
-      this.eraseFor = next;
-      if (next !== null) this.callbacks.onDismissRemoved?.();
-      this.renderResults();
-      return;
-    }
-    if (action === 'remove-no') {
-      if (this.busySession === null) this.closePopovers();
-      return;
-    }
-    if (action === 'remove-yes') {
-      const ask = btn.closest('[data-dt2-remove-ask]');
-      const forever = ask?.getAttribute('data-dt2-remove-ask') === 'forever';
-      const row = btn.closest('li');
-      const topic = row ? this.topicByRow.get(row) : undefined;
-      if (topic) this.handleRemove(topic, forever);
-      return;
-    }
-
     const row = btn.closest('li.dt2-topic');
     const topic = row ? this.topicByRow.get(row) : undefined;
     if (!topic) return;
-
-    if (btn.parentElement?.classList.contains('dt2-row-menu') && btn.parentElement.firstElementChild === btn) {
-      const same = this.openMenu?.sessionId === topic.sessionId && this.openMenu.mode === 'menu';
-      this.closePopovers();
-      if (!same) {
-        this.openMenu = { sessionId: topic.sessionId, mode: 'menu' };
-        this.renderResults();
-      }
-      return;
-    }
-
-    const doKey = btn.dataset.dt2Do;
-    if (doKey === 'pin') {
-      this.closePopovers();
-      this.doArrange(topic, { pinned: !topic.pinned });
-    } else if (doKey === 'box') {
-      this.closePopovers();
-      this.doArrange(topic, { away: !topic.away });
-    } else if (doKey === 'edit') {
-      this.openMenu = null;
-      this.eraseFor = null;
-      this.namingSession = topic.sessionId;
-      this.renderResults();
-      this.renameInput?.focus();
-    } else if (doKey === 'trash') {
-      this.openMenu = { sessionId: topic.sessionId, mode: 'remove' };
-      this.callbacks.onDismissRemoved?.();
-      this.renderResults();
-    }
+    if (btn.dataset.dt2Action === 'restore') this.restoreTopic(topic.sessionId);
+    else this.menu.handleClick(btn, topic);
   }
 }

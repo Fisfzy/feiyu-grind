@@ -103,6 +103,7 @@ export function renderStudyBar(host: HTMLElement, options: StudyBarRenderOptions
   if (segOptions.length > 0) {
     const seg = make(doc, 'div', 'dt2-seg');
     seg.setAttribute('role', 'group');
+    seg.dataset.of = String(segOptions.length);
     seg.setAttribute('data-at', String(segOptions.findIndex(({ on }) => on)));
     seg.setAttribute('aria-label', options.groupLabel ?? copy.switchLabel);
     for (const item of segOptions) {
@@ -110,7 +111,8 @@ export function renderStudyBar(host: HTMLElement, options: StudyBarRenderOptions
       btn.type = 'button';
       btn.setAttribute('aria-pressed', String(item.on));
       btn.dataset.dt2Mode = item.key;
-      btn.append(options.design.createIcon(doc, item.icon, 16), doc.createTextNode(item.label));
+      btn.title = item.label;
+      btn.append(options.design.createIcon(doc, item.icon, 16), make(doc, 'span', undefined, item.label));
       onClick(options.owner, btn, () => item.go());
       seg.appendChild(btn);
     }

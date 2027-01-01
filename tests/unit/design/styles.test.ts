@@ -56,7 +56,7 @@ describe('ported style sheets', () => {
       expect(sheet.keyframes.length).toBeGreaterThan(0);
       expect(sheet.keyframes.filter((frame) => !/^dt2-/.test(frame))).toEqual([]);
       const named = sheet.containers.map((container) => /@container\s+(dt2-[a-z]+)/.exec(container)?.[1]).filter((found): found is string => found !== undefined);
-      expect(named.every((found) => found === 'dt2-home' || found === 'dt2-shell')).toBe(true);
+      expect(named.filter((found) => !['dt2-home', 'dt2-shell', 'dt2-course'].includes(found))).toEqual([]);
     });
   }
 
@@ -146,6 +146,9 @@ describe('base controls', () => {
       [`${ROOT} .dt2-btn-link`]: ui,
       [`${ROOT} .dt2-seg-item`]: ui,
       [`${ROOT} .dt2-choice`]: ui,
+      [`${ROOT} .dt2-sym-tab`]: ui,
+      [`${ROOT} .dt2-sym-key`]: ui,
+      [`${ROOT} .dt2-sym-tip`]: ui,
       [`${ROOT} .dt2-resume-open`]: study,
       [`${ROOT} .dt2-topic-open`]: study,
       [`${ROOT} .dt2-idea`]: study,
@@ -235,19 +238,65 @@ describe('home page layout', () => {
 
   it('keeps every responsive breakpoint of the original', () => {
     const expected = [
-      '@container dt2-shell (max-width: 1240px)', '@container dt2-shell (max-width: 700px)', '@container dt2-shell (max-width: 1000px)', '@container dt2-shell (max-width: 640px)',
-      '@container dt2-home (max-width: 760px)', '@container dt2-home (max-width: 600px)', '@container dt2-home (max-width: 480px)',
+      '@container dt2-shell (max-width: 1240px)', '@container dt2-shell (max-width: 700px)', '@container dt2-shell (max-width: 1000px)',
+      '@container dt2-shell (max-width: 800px)', '@container dt2-shell (max-width: 640px)',
+      '@container dt2-home (max-width: 760px)', '@container dt2-home (max-width: 600px)', '@container dt2-home (max-width: 480px)', '@container dt2-course (max-width: 520px)',
     ];
     expect(study.containers.filter((c) => c.startsWith('@container dt2-'))).toEqual(expected);
     const inside = (container: string, selector: string): ReadonlyMap<string, string> =>
       study.rules.find((rule) => rule.context.includes(container) && rule.selectors.includes(selector))?.declarations ?? new Map();
     expect(inside('@container dt2-home (max-width: 760px)', `${ROOT} .dt2-today-date`).get('font-size')).toBe('30px');
     expect(inside('@container dt2-home (max-width: 480px)', `${ROOT} .dt2-ideas`).get('grid-template-columns')).toBe('1fr 1fr');
-    expect(inside('@container dt2-shell (max-width: 640px)', `${ROOT} .dt2-bar`).get('padding')).toBe('10px 12px 10px max(12px, var(--dt2-leading-clearance, 0px))');
+    const tabs = inside('@container dt2-shell (max-width: 800px)', `${ROOT} .dt2-bar > .dt2-seg[data-of="3"]`);
+    expect([tabs.get('grid-row'), tabs.get('grid-column')]).toEqual(['2', '1 / -1']);
+    const compact = inside('@container dt2-shell (max-width: 640px)', `${ROOT} .dt2-bar`);
+    expect(compact.get('padding')).toBe('8px 12px 8px max(12px, var(--dt2-leading-clearance, 0px))');
+    expect(compact.get('min-height')).toBe('34px');
+    expect(inside('@container dt2-course (max-width: 520px)', `${ROOT} .dt2-verdict > .dt2-btn`).get('grid-column')).toBe('1 / -1');
+  });
+
+  it('clamps long titles and keeps the Resume menu visible and editable', () => {
+    for (const name of ['.dt2-bar-title', '.dt2-resume-name', '.dt2-bar .dt2-seg-item > span']) {
+      expect(top(study, ROOT + ' ' + name).get('text-overflow')).toBe('ellipsis');
+    }
+    expect(top(study, ROOT + ' .dt2-bar .dt2-seg-item').get('white-space')).toBe('nowrap');
+    expect(top(study, ROOT + ' .dt2-topic-title').get('-webkit-line-clamp')).toBe('2');
+    expect(top(study, ROOT + ' .dt2-remove-ask > b').get('-webkit-line-clamp')).toBe('3');
+    expect(top(study, ROOT + ' .dt2-remove-ask').get('width')).toContain('100cqi');
+    expect(top(study, ROOT + ' .dt2-resume-actions').get('display')).toBe('flex');
+    expect(top(study, ROOT + ' .dt2-resume .dt2-row-menu > .dt2-btn').get('opacity')).toBe('1');
+    expect(top(study, `${ROOT} .dt2-resume > .dt2-input, ${ROOT} .dt2-topic > .dt2-input`).get('grid-column')).toBe('1 / -1');
+  });
+
+  it('draws a theme-aware edge around unfocused scan inputs and neutral actions', () => {
+    const edge = top(study, `${ROOT} .dt2-toc-pages > .dt2-input:not(:focus), ${ROOT} .dt2-scan-ways > .dt2-btn:not(.dt2-btn-accent, .dt2-btn-quiet)`);
+    expect(edge.get('box-shadow')).toBe('inset 0 0 0 1px var(--dt2-line)');
   });
 
   it('keeps the dark-theme rules of the home page', () => {
     expect(rulesWithSelectors(study, `body.theme-dark ${ROOT} .dt2-snips > div`)[0]?.declarations.get('filter')).toBe('brightness(0.9)');
+  });
+});
+
+describe('homework and quiz controls', () => {
+  it('sizes the symbol pad for keyboard and touch and adapts to dark themes', () => {
+    expect(top(ui, ROOT + ' .dt2-sym-keys').get('grid-template-columns')).toBe('repeat(auto-fill, minmax(44px, 1fr))');
+    expect(top(ui, ROOT + ' .dt2-sym-tab[aria-selected="true"]').get('background')).toBe('var(--dt2-tint-2)');
+    expect(top(ui, 'body.theme-dark ' + ROOT + ' .dt2-sym-key').get('background')).toContain('var(--dt2-raised)');
+    const touch = ui.rules.find((rule) => rule.context.includes('@media (pointer: coarse)') && rule.selectors.includes(ROOT + ' .dt2-sym-key'));
+    expect(touch?.declarations.get('min-height')).toBe('44px');
+    expect(top(study, ROOT + ' .dt2-work-tools > .dt2-sym').get('border-top')).toBe('0');
+    expect(top(ui, ROOT + ' .dt2-still').get('max-width')).toBe('640px');
+    expect(top(ui, ROOT + ' .dt2-dc[data-dc-mode="question"] > .dt2-dc-paper').get('max-height')).toBe('max(220px, 34vh)');
+  });
+
+  it('lets grading text span the missing avatar and leaves room for the next action', () => {
+    const plain = top(study, ROOT + ' :is(.dt2-verdict, .dt2-work-said, .dt2-piles-head, .dt2-gauge-head) > div:first-child');
+    expect(plain.get('grid-column')).toBe('1 / span 2');
+    expect(top(study, ROOT + ' .dt2-work-said').get('grid-template-columns')).toBe('40px minmax(0, 1fr)');
+    expect(top(study, ROOT + ' .dt2-verdict').get('grid-template-columns')).toBe('auto minmax(0, 1fr) auto');
+    expect(top(study, ROOT + ' .dt2-quiz-steps').get('margin-left')).toBe('auto');
+    expect(top(study, ROOT + ' .dt2-quiz .dt2-choice[data-mark="right"]:disabled').get('background')).toBe('var(--dt2-green-tint)');
   });
 });
 

@@ -194,7 +194,7 @@ export class AboutBar extends Component {
       troubleLinks,
     );
 
-    body.append(header, groupSec, troubleSec, this.buildPlainSwitch(), this.buildGlassSwitch(), make(doc, 'p', 'dt2-about-credit', this.copy.artCredit));
+    body.append(header, make(doc, 'p', 'dt2-about-models', about.models), groupSec, troubleSec, this.buildPlainSwitch(), this.buildGlassSwitch(), make(doc, 'p', 'dt2-about-credit', this.copy.artCredit));
     dialog.appendChild(body);
 
     this.registerDomEvent(dialog, 'close', () => {
