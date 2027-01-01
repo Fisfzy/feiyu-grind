@@ -8,7 +8,7 @@ import type { Params } from '@/core/model/lecture/physics/types';
 import type { PhysicsAction } from '@/core/model/lecture/types';
 import { defaultAction, LAB_CATALOG, moments, settings, stopTime, studies } from '@/labs/registry';
 
-describe('lab formula boundaries across all 426 models', () => {
+describe('lab formula boundaries across all 460 models', () => {
   it('compiles all reference study TeX strings without errors', () => {
     for (const [name, study] of Object.entries(studies)) {
       expect({ name, hasSource: Boolean(study.source) }).toEqual({ name, hasSource: true });

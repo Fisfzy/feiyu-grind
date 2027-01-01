@@ -15,8 +15,9 @@ export {
   metersCircuit,
 } from './fixtures';
 export { renderJunction } from './junction';
-export type { Box, Glyph, Note, XY } from './paper';
-export { gridPoint, label, page, point, route } from './paper';
+export type { Box, Glyph, Note, Tripod, XY } from './paper';
+export { gridPoint, label, page, plainNames, point, route } from './paper';
+export type { CircuitContext } from './pending';
 export type { QuestionFigureController, QuestionFigureOptions } from './question';
 export { mountQuestionFigure } from './question';
 export type { WorkpadController, WorkpadOptions } from './workpad';

@@ -272,7 +272,7 @@ export function createWorkpad(container: HTMLElement, options: WorkpadOptions): 
         draw();
       }, { 'data-dc-action': 'undo', disabled: history.length === 1 && !anchor, 'data-focus-key': 'undo' }),
     ]);
-    const backBtn = button(options.back ?? choose('回到题目', 'Back'), () => options.close?.(), { 'data-dc-action': 'close', style: 'margin-inline-start:auto' });
+    const backBtn = button(options.back ?? choose('回到题目', 'Back'), () => options.close?.(), { 'data-dc-action': 'close', 'data-dt2-restore': '', style: 'margin-inline-start:auto' });
     topRow.appendChild(backBtn);
 
     root.replaceChildren(topRow);

@@ -30,7 +30,7 @@ let installed = false;
 
 /** Installs small SVG pointer/matrix shims missing in jsdom; browsers keep their native implementations. */
 export function ensureSvgEnvironment(): void {
-  if (installed || typeof globalThis === 'undefined') return;
+  if (installed || typeof window === 'undefined') return;
   installed = true;
   const g = window as unknown as Record<string, unknown>;
 
