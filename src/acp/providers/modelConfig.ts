@@ -108,6 +108,7 @@ export function resolveModelConfigValue(
   option: SelectOption | undefined,
   modelId: string,
   style: ModelValueStyle = 'generic',
+  preferAccount = style === 'dsh' && !process.env.DEEPSEEK_API_KEY?.trim(),
 ): string {
   const requested = modelId.trim();
   if (!requested) return '';
@@ -117,16 +118,25 @@ export function resolveModelConfigValue(
 
   const exactValue = choices.find((choice) => choice.value === requested);
   if (exactValue) return exactValue.value;
+  const lower = requested.toLowerCase();
+  const route = parseDshModelRoute(requested);
+  // DSH frequently repeats the same model name under several provider groups.
+  // Match the route before letting the first display name win.
+  if (style === 'dsh' && !route) {
+    const matches = choices.filter((choice) =>
+      parseDshModelRoute(choice.value)?.model.toLowerCase() === lower || choice.name.toLowerCase() === lower,
+    );
+    const best = preferOfficialRoute(matches, preferAccount);
+    if (best) return best.value;
+  }
   const exactName = choices.find((choice) => choice.name === requested);
   if (exactName) return exactName.value;
 
-  const lower = requested.toLowerCase();
   const caseInsensitive = choices.find(
     (choice) => choice.value.toLowerCase() === lower || choice.name.toLowerCase() === lower,
   );
   if (caseInsensitive) return caseInsensitive.value;
 
-  const route = parseDshModelRoute(requested);
   if (route) {
     const routeMatches = choices.filter((choice) => {
       const parsed = parseDshModelRoute(choice.value);
@@ -134,30 +144,32 @@ export function resolveModelConfigValue(
       if (route.provider && route.provider !== parsed.provider && choice.group !== route.provider) return false;
       return parsed.model === route.model || parsed.model.toLowerCase() === route.model.toLowerCase();
     });
-    const best = preferOfficialRoute(routeMatches);
-    if (best) return best.value;
-  }
-
-  if (style === 'dsh' || route) {
-    const modelPartMatches = choices.filter((choice) => {
-      const parsed = parseDshModelRoute(choice.value);
-      const candidateModel = parsed?.model ?? choice.value;
-      return candidateModel.toLowerCase() === lower || choice.name.toLowerCase() === lower;
-    });
-    const best = preferOfficialRoute(modelPartMatches);
+    const best = preferOfficialRoute(routeMatches, preferAccount);
     if (best) return best.value;
   }
 
   return requested;
 }
 
-function preferOfficialRoute(matches: readonly SelectChoiceInfo[]): SelectChoiceInfo | undefined {
-  if (matches.length === 0) return undefined;
-  return (
-    matches.find((choice) => choice.group === 'deepseek-official') ??
-    matches.find((choice) => parseDshModelRoute(choice.value)?.provider === 'deepseek-official') ??
-    matches[0]
-  );
+function routeProvider(choice: SelectChoiceInfo): string | undefined {
+  return parseDshModelRoute(choice.value)?.provider ?? choice.group;
+}
+
+function preferOfficialRoute(matches: readonly SelectChoiceInfo[], preferAccount: boolean): SelectChoiceInfo | undefined {
+  if (preferAccount) {
+    const account = matches.find((choice) => routeProvider(choice) === 'deepseek-account');
+    if (account) return account;
+  }
+  return matches.find((choice) => routeProvider(choice) === 'deepseek-official') ?? matches[0];
+}
+
+/** Prefer the current model on the account route, then any offered account route. */
+export function defaultAccountModel(session: ACPSession): string {
+  const models = listSessionModels(session, 'dsh');
+  const current = models.find((model) => model.isCurrent);
+  const accounts = models.filter((model) => routeProvider(model) === 'deepseek-account');
+  if (current && accounts.includes(current)) return '';
+  return (accounts.find((model) => model.modelId === current?.modelId) ?? accounts[0])?.value ?? '';
 }
 
 export function resolveEffortConfigValue(
@@ -195,6 +207,7 @@ export async function selectSessionModelAndEffort(
   selection: ModelSelection,
   style: ModelValueStyle = 'generic',
   backendLabel = 'Agent',
+  preferAccount?: boolean,
 ): Promise<void> {
   let options = readSessionConfigOptions(session);
   const modelId = selection.modelId.trim();
@@ -202,7 +215,7 @@ export async function selectSessionModelAndEffort(
   if (modelId) {
     const modelOption = findModelSelectOption(options, selection.configId);
     const configId = modelOption?.id ?? selection.configId ?? 'model';
-    const value = resolveModelConfigValue(modelOption, modelId, style);
+    const value = resolveModelConfigValue(modelOption, modelId, style, preferAccount);
     try {
       options = await session.setConfigOption(configId, value);
     } catch (error) {

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
+import { WORK_PROTOCOL } from '../../../src/core/course/work-protocol.js'
 import { courseSummary } from '../../../src/core/model/course/guide.js'
 import type { Course, CourseView } from '../../../src/core/model/course/types.js'
 import { formatContextSummary } from '../../../src/core/model/derive.js'
+import { COURSE_LESSON_PROTOCOL } from '../../../src/core/protocols/course.js'
 import {
   ASK_DESCRIPTION,
   COURSE_PROTOCOL,
@@ -48,7 +50,7 @@ describe('teaching protocols', () => {
   it('courseProtocolText composes review, material, exam, and Chinese voice sections exactly', () => {
     expect(courseProtocolText(undefined)).toBe('')
     const plain = courseProtocolText(course())
-    expect(plain).toBe([COURSE_PROTOCOL, LECTURE_PROTOCOL].join('\n\n'))
+    expect(plain).toBe([COURSE_PROTOCOL, COURSE_LESSON_PROTOCOL, WORK_PROTOCOL, LECTURE_PROTOCOL].join('\n\n'))
 
     const zhReview = courseProtocolText(course({ kind: 'review', locale: 'zh', books: [{ kind: 'text' } as never], exam: { files: [] } as never }))
     expect(zhReview).toContain(REVIEW_PROTOCOL)

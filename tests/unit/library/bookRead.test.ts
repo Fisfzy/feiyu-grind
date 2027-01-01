@@ -35,6 +35,44 @@ async function shelfWithChapters() {
 }
 
 describe('book_read：章节选择、资料权限、上限与数据安全', () => {
+  it('numbers only the question lines for the requested course, paper and sheet', async () => {
+    const { book, shelf } = await shelfWithChapters();
+    try {
+      const tool = createBookReadTool({
+        source: {
+          getBook: async () => ({ ...book, picks: [[1, 1]] }),
+          getPages: async () => [{
+            w: 595, h: 842,
+            lines: ['Header', 'First question', 'Second question'].map((text, index) => ({
+              y: index / 4, h: 0.1, runs: [[0, 1, text]],
+            })),
+          }],
+        },
+        resolveCourseGrants: async (courseId) => [{ courseId, bookId: book.id, picks: [[1, 1]] }],
+        getExam: async (courseId) => courseId === cA ? {
+          files: [{ id: book.id, kind: 'pdf', name: 'exam.pdf', pages: 2 }],
+          papers: [
+            { key: 'a', book: book.id, name: 'Exam', from: 1, to: 2, questions: [
+              { id: 'a1', no: '1', at: [1, 1], start: 'First', cuts: [] },
+              { id: 'a2', no: '2', at: [1, 2], start: 'Second', cuts: [] },
+              { id: 'a3', no: '3', at: [2, 0], start: 'Third', cuts: [] },
+            ] },
+            { key: 'b', book: 'other', name: 'Other', from: 1, to: 1, questions: [
+              { id: 'b1', no: '1', at: [1, 0], start: 'Other', cuts: [] },
+            ] },
+          ],
+        } : undefined,
+      });
+      const read = (courseId: typeof cA) => tool.execute({ book: book.id, from: 1 }, { courseId, runId: run1, signal: new AbortController().signal });
+      const paper = await read(cA);
+      expect(paper.text).toContain('Header\n[a1] First question\n[a2] Second question');
+      expect(paper.text).not.toMatch(/\[(?:a3|b1)\]/);
+      expect((await read(cB)).text).not.toContain('[a1]');
+    } finally {
+      shelf.dispose();
+    }
+  });
+
   it('只给学习者勾选的章节：未勾选的页请求直接拒绝且不泄露任何半个字', async () => {
     const { shelf, book, env } = await shelfWithChapters();
     try {

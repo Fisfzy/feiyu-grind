@@ -35,6 +35,7 @@ export interface StdioBridgeLaunchInput extends MCPBridgeTarget {
   readonly mainJsPath: string;
   readonly name?: string;
   readonly nodeCommand?: string;
+  readonly runAsNode?: boolean;
 }
 
 export interface StdioBridgeLaunch {
@@ -103,7 +104,9 @@ export function buildStdioBridgeLaunch(input: StdioBridgeLaunchInput): StdioBrid
   const command = input.nodeCommand ?? process.execPath;
   if (!isAbsolute(command)) throw new GrindError('validation', 'Bridge node executable path must be absolute');
   const args = [input.mainJsPath, MCP_BRIDGE_FLAG] as const;
+  const runAsNode = input.runAsNode ?? (command === process.execPath && Boolean(process.versions.electron));
   const env: Readonly<Record<string, string>> = Object.freeze({
+    ...(runAsNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
     [MCP_BRIDGE_URL_ENV]: input.url,
     [MCP_BRIDGE_TOKEN_ENV]: target.token,
   });
@@ -119,14 +122,13 @@ export function buildStdioBridgeLaunch(input: StdioBridgeLaunchInput): StdioBrid
 export function buildStdioBridgeLaunchFromRoute(
   route: LoopbackMCPRoute,
   mainJsPath: string,
-  options?: { readonly name?: string; readonly nodeCommand?: string },
+  options?: Pick<StdioBridgeLaunchInput, 'name' | 'nodeCommand' | 'runAsNode'>,
 ): StdioBridgeLaunch {
   return buildStdioBridgeLaunch({
     url: route.url,
     token: route.routeId,
     mainJsPath,
-    ...(options?.name !== undefined ? { name: options.name } : {}),
-    ...(options?.nodeCommand !== undefined ? { nodeCommand: options.nodeCommand } : {}),
+    ...options,
   });
 }
 

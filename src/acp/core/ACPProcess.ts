@@ -3,6 +3,7 @@ import { StringDecoder } from 'node:string_decoder';
 
 import { ndJsonStream, type Stream } from '@agentclientprotocol/sdk';
 
+import { cliLaunchPath } from '@/acp/providers/cliDetection';
 import type { AgentLaunchSpec } from '@/contracts/agent';
 import { GrindError } from '@/contracts/errors';
 import { createLogger, type Logger, redactText } from '@/contracts/logger';
@@ -73,6 +74,7 @@ export class ACPProcess {
 
     const env: NodeJS.ProcessEnv = { ...process.env };
     for (const [key, value] of Object.entries(this.options.launch.env ?? {})) env[key] = value;
+    env.PATH = cliLaunchPath(command, env.PATH);
 
     let child: ChildProcessWithoutNullStreams;
     try {

@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 import { GrindError } from '@/contracts/errors';
+import type { GrindEventBus } from '@/contracts/events';
+import type { CourseId } from '@/contracts/ids';
 import type { CreateBlueprintInput, MapOp } from '@/core/course/tutorOps';
 import { checkBlueprintRevision, ToolFailureGuard } from '@/core/course/tutorOps';
 import type { TutorService } from '@/core/course/TutorService';
@@ -119,6 +121,7 @@ function compactView(view: GoalView): Record<string, unknown> {
 
 export interface TutorToolDeps {
   readonly store: TutorService;
+  readonly events?: GrindEventBus;
   readonly isActive?: (courseId: string) => boolean;
   readonly guard?: ToolFailureGuard;
 }
@@ -126,11 +129,14 @@ export interface TutorToolDeps {
 export function createTutorTools(deps: TutorToolDeps) {
   const guard = deps.guard ?? new ToolFailureGuard();
   const active = deps.isActive ?? (() => true);
+  const updated = (courseId: CourseId): void => {
+    deps.events?.emit('course:updated', { courseId, revision: Date.now(), source: 'tool' });
+  };
 
   const requireLink = async (courseId: string): Promise<SessionLink> => {
     const link = await deps.store.getSessionLink(courseId);
     if (!link || !active(courseId)) {
-      throw new GrindError('permission_denied', 'not-a-learning-session: this conversation has no linked learning goal; do not call tutor_* tools here');
+      throw new GrindError('permission_denied', 'No active learning goal is linked to this course. Follow [Course State] and use course_* tools until the learner links a goal.');
     }
     return link;
   };
@@ -164,6 +170,7 @@ export function createTutorTools(deps: TutorToolDeps) {
           if (value !== undefined) patch[field] = value;
         }
         const { view, recorded } = await deps.store.updateIntake(link.goalId, patch, 'tutor');
+        updated(context.courseId);
         return { ok: true, goalId: link.goalId, recorded, missing: view.missingIntake, phase: view.phase, next: nextHint(view) };
       });
     },
@@ -185,6 +192,7 @@ export function createTutorTools(deps: TutorToolDeps) {
           return { op: item.op, id: item.id };
         });
         const { map, view } = await deps.store.applyMapOps(link.goalId, input.expectedRev, ops);
+        updated(context.courseId);
         const remind = view.phase === 'blueprint-draft' && ops.some(({ op }) => op === 'link' || op === 'unlink' || op === 'archive');
         const next = nextHint(view);
         return {
@@ -213,6 +221,7 @@ export function createTutorTools(deps: TutorToolDeps) {
           ...(input.options === undefined ? {} : { options: input.options.map(normalizeModelText) }),
           intent: input.intent,
         });
+        updated(context.courseId);
         return {
           ok: true,
           probeId: probe.id,
@@ -246,6 +255,7 @@ export function createTutorTools(deps: TutorToolDeps) {
           reason: normalizeModelText(input.reason),
           ...(input.verdict === 'misconception' && misconception ? { misconception: normalizeModelText(misconception.trim()) } : {}),
         });
+        updated(context.courseId);
         const activeConcepts = view.concepts.filter((c) => !c.archived);
         const covered = activeConcepts.filter(isConceptCovered).length;
         return {
@@ -295,6 +305,7 @@ export function createTutorTools(deps: TutorToolDeps) {
             shouldFallback: () => guard.getCount(context.courseId, 'tutor_blueprint') + 1 >= 3,
           }),
         );
+        updated(context.courseId);
         const { latest, warnings, totalMinutes, versions } = saved.blueprint!;
         const { rev, author, modules } = latest;
         const next =
@@ -334,14 +345,13 @@ export function createTutorTools(deps: TutorToolDeps) {
 
 export function registerTutorTools(registry: TeachingToolRegistry, deps: TutorToolDeps): () => void {
   const tools = createTutorTools(deps);
-  const visibleWhen = (ctx: { courseId: string }): boolean => deps.store.isLinked(ctx.courseId) && (deps.isActive?.(ctx.courseId) ?? true);
   const disposers = [
-    registry.register(tools.tutorState, { visibleWhen }),
-    registry.register(tools.tutorIntake, { visibleWhen }),
-    registry.register(tools.tutorMap, { visibleWhen }),
-    registry.register(tools.tutorAsk, { visibleWhen }),
-    registry.register(tools.tutorJudge, { visibleWhen }),
-    registry.register(tools.tutorBlueprint, { visibleWhen }),
+    registry.register(tools.tutorState),
+    registry.register(tools.tutorIntake),
+    registry.register(tools.tutorMap),
+    registry.register(tools.tutorAsk),
+    registry.register(tools.tutorJudge),
+    registry.register(tools.tutorBlueprint),
   ];
   return () => {
     for (const dispose of disposers.splice(0)) dispose();

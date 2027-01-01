@@ -1,9 +1,10 @@
 import { assertACPProtocolV1 } from '@/acp/core';
-import type { ACPInitializeResponse, AgentCapabilities } from '@/contracts/agent';
+import type { ACPInitializeResponse, ACPSession, AgentCapabilities, ModelSelection } from '@/contracts/agent';
 import type { AgentBackendKind, GrindSettings } from '@/contracts/settings';
 
 import { BaseACPAdapter } from './BaseACPAdapter';
-import type { ModelValueStyle } from './modelConfig';
+import { defaultAccountModel, type ModelValueStyle, selectSessionModelAndEffort } from './modelConfig';
+import { hasBackendSecret } from './secrets';
 
 export class DSHAdapter extends BaseACPAdapter {
   override readonly id = 'dsh';
@@ -11,6 +12,15 @@ export class DSHAdapter extends BaseACPAdapter {
   override readonly backend: AgentBackendKind = 'dsh';
   override readonly instructionFileName = 'AGENTS.md';
   override readonly modelValueStyle: ModelValueStyle = 'dsh';
+
+  override async selectModel(session: ACPSession, selection: ModelSelection): Promise<void> {
+    const preferAccount = !hasBackendSecret(this.secretStorage, 'dsh') && !process.env.DEEPSEEK_API_KEY?.trim();
+    // Effort-only changes must leave an explicitly selected route alone.
+    const modelId = preferAccount && !selection.modelId.trim() && selection.thoughtLevel === undefined
+      ? defaultAccountModel(session)
+      : selection.modelId;
+    await selectSessionModelAndEffort(session, { ...selection, modelId }, this.modelValueStyle, this.displayName, preferAccount);
+  }
 
   protected override resolveCommandCandidates(settings: GrindSettings): { binaryNames: readonly string[]; configuredPath: string; isCustomCommand: boolean } {
     return { binaryNames: ['dsh'], configuredPath: settings.cliPath, isCustomCommand: false };

@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { GrindEventBus } from '@/app/GrindEvents';
 import type { CourseId } from '@/contracts/ids';
 import { asRunId } from '@/contracts/ids';
 import { nextHint } from '@/core/model/derive';
+import { TeachingToolRegistry } from '@/core/tools/base/TeachingToolRegistry';
+import { registerTutorTools } from '@/core/tools/course/TutorTools';
 
 import type { CourseHarness } from './testUtils';
 import { createCourseHarness } from './testUtils';
@@ -22,24 +25,59 @@ async function setupDiagnosticCourse(): Promise<CourseId> {
 }
 
 describe('tutor_* MCP tools and diagnostic knowledge graph', () => {
-  it('exposes all 6 tutor tools only for linked sessions and rejects unlinked execution', async () => {
+  it('lists all 6 tutor tools before linking and rejects unlinked execution', async () => {
     harness = await createCourseHarness();
     const plain = await harness.controller.createCourse({ goal: '普通课程', kind: 'short' });
     const linked = await setupDiagnosticCourse();
 
     const plainTools = await harness.listTools(plain.courseId);
-    expect(plainTools).not.toContain('tutor_state');
     const linkedTools = await harness.listTools(linked);
     for (const name of ['tutor_state', 'tutor_intake', 'tutor_map', 'tutor_ask', 'tutor_judge', 'tutor_blueprint']) {
+      expect(plainTools).toContain(name);
       expect(linkedTools).toContain(name);
     }
 
     const denied = await harness.callTool(plain.courseId, 'tutor_state', {});
     expect(denied.isError).toBe(true);
+    expect(JSON.stringify(denied)).toContain('course_*');
     const entry = harness.registry.get('tutor_state')!;
     const direct = await entry.execute({}, { courseId: plain.courseId, runId: asRunId('run-direct-test'), signal: new AbortController().signal });
     expect(direct.kind).toBe('error');
     expect(direct).toMatchObject({ kind: 'error', code: 'permission_denied' });
+  });
+
+  it('emits course updates for all five successful mutations, excluding reads and rejected writes', async () => {
+    harness = await createCourseHarness();
+    const courseId = await setupDiagnosticCourse();
+    const events = new GrindEventBus();
+    const updates: CourseId[] = [];
+    events.subscribe('course:updated', (event) => {
+      if (event.source === 'tool') updates.push(event.courseId);
+    });
+    const registry = new TeachingToolRegistry();
+    const dispose = registerTutorTools(registry, { store: harness.module.tutor, events });
+    const context = { courseId, runId: asRunId('run-tutor-updates'), signal: new AbortController().signal };
+    const call = (name: string, input: unknown) => registry.get(name)!.execute(input, context);
+    expect((await call('tutor_state', {})).kind).toBe('json');
+    expect((await call('tutor_map', { expectedRev: 9, ops: [{ op: 'add', id: 'basis', label: '基向量' }] })).kind).toBe('error');
+    expect(updates).toEqual([]);
+    await call('tutor_intake', { background: '零基础' });
+    await call('tutor_map', { expectedRev: 0, ops: [{ op: 'add', id: 'basis', label: '基向量' }] });
+    const ask = await call('tutor_ask', { conceptIds: ['basis'], kind: 'explain', question: '什么是基向量？', intent: 'check basis' });
+    if (ask.kind !== 'json') throw new Error('Expected a diagnostic question');
+    const probeId = String(ask.data.probeId);
+    await harness.module.course.answerProbe(courseId, probeId, { text: '不知道' });
+    await call('tutor_judge', { probeId, verdict: 'gap', reason: '未能说明基向量' });
+    await harness.module.course.endDiagnosis(courseId);
+    await call('tutor_blueprint', {
+      expectedRev: 0, changeNote: '先讲基向量',
+      modules: [{
+        id: 'mod-basis', title: '向量空间基础',
+        lessons: [{ id: 'lesson-basis', title: '基与维数', minutes: 30, conceptIds: ['basis'], goal: '能说明基向量作用' }],
+      }],
+    });
+    expect(updates).toEqual([courseId, courseId, courseId, courseId, courseId]);
+    dispose();
   });
 
   it('runs map -> probe -> card answer -> judge with downgrades, edges and blockedBy derivation', async () => {

@@ -201,8 +201,11 @@ export class CourseAgentSessionService {
         input.signal,
       );
 
-      const selectedModel = input.model !== undefined ? input.model : (previousBinding?.model ?? settings.model);
-      const selectedEffort = input.effort ?? previousBinding?.effort ?? settings.effort;
+      const selectedModel = input.model ?? (settings.model.trim() || previousBinding?.model || '');
+      const selectedEffort = input.effort ?? (settings.effort !== 'default' ? settings.effort : previousBinding?.effort ?? 'default');
+      if (!selectedModel.trim() && this.adapter.backend === 'dsh') {
+        await this.adapter.selectModel(session, { modelId: '' });
+      }
       if (selectedModel.trim().length > 0 || (selectedEffort && selectedEffort !== 'default')) {
         await this.adapter.selectModel(session, {
           modelId: selectedModel,
@@ -302,6 +305,24 @@ export class CourseAgentSessionService {
       ...(overrides.signal !== undefined ? { signal: overrides.signal } : {}),
     };
     return this.openCourseSession(nextInput);
+  }
+
+  /** Rebuild the active course's instruction file and keep reconnects on the same context. */
+  async refreshWorkspaceInstructions(
+    courseId: CourseId,
+    context: Partial<Pick<InstructionContext, 'locale' | 'protocolText' | 'courseSummary'>>,
+  ): Promise<void> {
+    this.assertNotDisposed();
+    const entry = this.planEntries.get(courseId);
+    const input = this.lastInputs.get(courseId);
+    if (!entry || !input) return;
+    const next: CoursePlanEntry = {
+      workspaceDir: entry.workspaceDir,
+      context: { ...entry.context, ...context, courseId, workspaceDir: entry.workspaceDir },
+    };
+    await this.applyPlanForEntry(next);
+    this.planEntries.set(courseId, next);
+    this.lastInputs.set(courseId, { ...input, ...next.context });
   }
 
   async setModel(courseId: CourseId, selection: ModelSelection): Promise<void> {

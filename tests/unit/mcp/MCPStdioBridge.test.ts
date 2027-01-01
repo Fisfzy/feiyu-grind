@@ -83,6 +83,24 @@ describe('MCPStdioBridge configuration and launch spec (F-P-12)', () => {
     expect(buildStdioBridgeLaunchFromRoute(fakeRoute, mainJsPath).args).toEqual([mainJsPath, MCP_BRIDGE_FLAG]);
   });
 
+  it('runs Electron as Node for the built-in executable and supports explicit overrides', () => {
+    const input = { mainJsPath: '/abs/main.js', url: TEST_URL, token: TEST_TOKEN };
+    const original = Object.getOwnPropertyDescriptor(process.versions, 'electron');
+    Object.defineProperty(process.versions, 'electron', { configurable: true, value: 'test' });
+    try {
+      const launch = buildStdioBridgeLaunch(input);
+      expect(launch.env.ELECTRON_RUN_AS_NODE).toBe('1');
+      expect(launch.mcpServer.env).toContainEqual({ name: 'ELECTRON_RUN_AS_NODE', value: '1' });
+      expect(buildStdioBridgeLaunch({ ...input, runAsNode: false }).env).not.toHaveProperty('ELECTRON_RUN_AS_NODE');
+      const custom = { ...input, nodeCommand: '/abs/node' };
+      expect(buildStdioBridgeLaunch(custom).env).not.toHaveProperty('ELECTRON_RUN_AS_NODE');
+      expect(buildStdioBridgeLaunch({ ...custom, runAsNode: true }).env.ELECTRON_RUN_AS_NODE).toBe('1');
+    } finally {
+      if (original) Object.defineProperty(process.versions, 'electron', original);
+      else Reflect.deleteProperty(process.versions, 'electron');
+    }
+  });
+
   it('runMCPStdioBridgeFromEnv returns exit code 1 on invalid env without leaking token', async () => {
     const stderr = new PassThrough();
     stderr.resume();

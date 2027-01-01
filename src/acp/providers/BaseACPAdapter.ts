@@ -1,7 +1,7 @@
 import type { ACPInitializeResponse, ACPSession,AgentCapabilities, AgentLaunchSpec, InstructionContext, InstructionPlan, ModelSelection } from '@/contracts/agent';
 import type { AgentBackendKind, GrindSettings } from '@/contracts/settings';
 
-import { type CliResolveOptions,resolveCliBinary } from './cliDetection';
+import { cliLaunchPath, type CliResolveOptions, resolveCliBinary } from './cliDetection';
 import { BackendUnavailableError } from './errors';
 import { buildInstructionPlan } from './instructions';
 import { type ModelValueStyle,selectSessionModelAndEffort } from './modelConfig';
@@ -38,8 +38,11 @@ export abstract class BaseACPAdapter implements ProviderAdapter {
 
   protected abstract resolveCommandCandidates(settings: GrindSettings): { readonly binaryNames: readonly string[]; readonly configuredPath: string; readonly isCustomCommand: boolean };
 
-  protected resolveLaunchEnv(_settings: GrindSettings): Record<string, string> {
-    return buildProviderSecretEnv(this.backend, this.secretStorage);
+  protected resolveLaunchEnv(_settings: GrindSettings, command: string): Record<string, string> {
+    return {
+      ...buildProviderSecretEnv(this.backend, this.secretStorage),
+      PATH: cliLaunchPath(command, this.envPath, this.homeDir),
+    };
   }
 
   private makeResolveOptions(settings: GrindSettings): CliResolveOptions {
@@ -91,7 +94,7 @@ export abstract class BaseACPAdapter implements ProviderAdapter {
         detection.issue ?? new BackendUnavailableError(`${this.displayName} 后端不可用`),
       );
     }
-    const env = this.resolveLaunchEnv(settings);
+    const env = this.resolveLaunchEnv(settings, detection.command);
     const spec: AgentLaunchSpec = {
       command: detection.command,
       args: [...this.launchArgs(settings)],

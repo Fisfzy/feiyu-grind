@@ -235,14 +235,14 @@ describe('whiteboard_listen and whiteboard_pictures MCP tools', () => {
     expect(service.requireView('courseT--l1').lecture.retells?.at(-1)?.back?.marks).toHaveLength(1);
   });
 
-  it('only exposes whiteboard_listen in registry when a retell is open', async () => {
+  it('lists whiteboard_listen before a retell opens and hides disabled pictures', async () => {
     const { service, options } = await setup({ pedagogy: false });
     const registry = new TeachingToolRegistry();
     const dispose = registerLectureTools(registry, options);
     const names = () => registry.list({ courseId: COURSE }).map((tool) => tool.name).sort();
-    expect(names()).toEqual(['whiteboard_pictures', 'whiteboard_teach']);
+    expect(names()).toEqual(['whiteboard_listen', 'whiteboard_teach']);
     await service.tell('courseT--l1', [{ text: '讲一遍' }]);
-    expect(names()).toContain('whiteboard_listen');
+    expect(names()).toEqual(['whiteboard_listen', 'whiteboard_teach']);
     dispose();
     expect(registry.list({ courseId: COURSE })).toHaveLength(0);
   });
@@ -259,6 +259,11 @@ describe('whiteboard_listen and whiteboard_pictures MCP tools', () => {
       read: async () => undefined,
     };
     const tool = createPictureTool(fake);
+    const registry = new TeachingToolRegistry();
+    const { options } = await setup({ pictures: fake });
+    const dispose = registerLectureTools(registry, options);
+    expect(registry.list({ courseId: COURSE }).map(({ name }) => name)).toContain('whiteboard_pictures');
+    dispose();
     const ok = await tool.execute({ query: 'snowflake', see: 'The six arms show the underlying symmetry.' }, ctx());
     expect(ok).toMatchObject({ ok: true });
     expect((ok.results as unknown[]).length).toBe(1);

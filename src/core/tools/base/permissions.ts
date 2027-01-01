@@ -76,7 +76,13 @@ export function classifyToolPermission(
   if (options.autoAllowToolNames?.includes(rawName)) {
     return { action: 'auto-allow', reason: 'Tool is explicitly listed as auto-allowed.' };
   }
-  if (options.autoAllowTeachingTools && options.isInternalTeachingTool?.(request)) {
+  // DSH may provide only a server-qualified title. Pass it through the same
+  // server and registry check as a name, without changing the modal request.
+  const candidate = teachingToolCandidate(tool.name, tool.title);
+  const teachingRequest = candidate && tool.name == null
+    ? { ...request, toolCall: { ...tool, name: candidate } }
+    : request;
+  if (options.autoAllowTeachingTools && options.isInternalTeachingTool?.(teachingRequest)) {
     return { action: 'auto-allow', reason: 'Internal teaching tool is covered by the auto-allow policy.' };
   }
   if (options.autoAllowReadOnly !== false && READ_ONLY_KINDS.has(kind)) {
@@ -85,21 +91,24 @@ export function classifyToolPermission(
   return { action: 'ask', reason: 'Tool may modify state and requires learner confirmation.' };
 }
 
-/**
- * Matches ONLY an explicit programmatic tool name (toolCall.name or tracked
- * session tool-call name) against tools actually registered in this course's
- * registry. Never inspects toolCall.title.
- */
+function teachingToolCandidate(name?: string | null, title?: string | null): string | undefined {
+  return name ?? (title?.startsWith('mcp__') ? title : undefined);
+}
+
+/** Only a fully qualified MCP title can stand in for an absent name. */
 export function matchRegisteredTeachingToolName(
-  candidate: string | null | undefined,
+  name: string | null | undefined,
   registry: Pick<TeachingToolRegistry, 'get'>,
   serverNames: readonly string[],
+  title?: string | null,
 ): string | null {
+  const candidate = teachingToolCandidate(name, title);
   if (typeof candidate !== 'string' || candidate.length === 0) return null;
-  if (registry.get(candidate) !== undefined) return candidate;
+  const qualified = candidate.startsWith('mcp__');
+  if (!qualified && registry.get(candidate) !== undefined) return candidate;
   for (const server of serverNames) {
     if (!server) continue;
-    const prefixes = [`mcp__${server}__`, `${server}: `, `${server}/`];
+    const prefixes = qualified ? [`mcp__${server}__`] : [`${server}: `, `${server}/`];
     for (const prefix of prefixes) {
       if (candidate.startsWith(prefix)) {
         const toolName = candidate.slice(prefix.length);

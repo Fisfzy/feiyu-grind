@@ -1,5 +1,4 @@
 import { createRunId } from '../../../contracts/ids';
-import { openRetell } from '../../model/lecture/retell';
 import type { TeachingToolVisibilityContext } from '../base/TeachingToolRegistry';
 import type { TeachingToolRegistry } from '../base/TeachingToolRegistry';
 import { createListenTool } from './listen';
@@ -32,15 +31,8 @@ export function registerLectureTools(
     }) ?? true;
   const disposers = [
     registry.register(teach, { visibleWhen: visible }),
-    registry.register(listen, {
-      visibleWhen: (context) => {
-        if (!visible(context)) return false;
-        const key = options.classroom.activeLessonKey(context.courseId);
-        const view = options.classroom.service.peek(key);
-        return Boolean(view && openRetell(view.lecture));
-      },
-    }),
-    registry.register(pictures, { visibleWhen: visible }),
+    registry.register(listen),
+    registry.register(pictures, { visibleWhen: (context) => Boolean(options.pictures?.on) && visible(context) }),
   ];
   return () => {
     for (const dispose of disposers.splice(0)) dispose();
