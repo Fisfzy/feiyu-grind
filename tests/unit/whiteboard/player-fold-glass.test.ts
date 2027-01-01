@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { Component as MockComponent } from '@test/obsidian/mock';
 import { describe, expect, it } from 'vitest';
 
@@ -9,6 +11,28 @@ import {
 import { createLiquidGlass,edgeAt, solidity } from '@/whiteboard/glass';
 import { LecturePlayer } from '@/whiteboard/player';
 import type { SpeakOptions, Voice } from '@/whiteboard/voice';
+
+describe('bundled classroom styles', () => {
+  it('keeps the board palette shared, chalk controls scoped, and large cards full width', () => {
+    const css = readFileSync('src/style/dsh-board.css', 'utf8');
+    expect(css).not.toMatch(/\.dsh-grind-wb\s+(?:button|input|select|textarea)\b/);
+    expect(css).not.toMatch(/--dt2-(?:accent|text|board|raised)\s*:/);
+    expect(css).toContain('.dsh-grind-root .dt2-chalk :is(button, input, select)');
+    for (const kind of ['physics', 'circuit', 'ask', 'table']) {
+      const rule = css.split('}').find((part) => part.includes(`[data-kind="${kind}"]`));
+      expect(rule).toContain('grid-column: 1 / -1');
+    }
+  });
+
+  it('provides SVG pigments before a bench mounts, including the dark theme', () => {
+    const css = readFileSync('src/style/dsh-labs.css', 'utf8');
+    for (const selector of ['.dsh-grind-root {', 'body.theme-dark .dsh-grind-root {']) {
+      const palette = css.split(selector)[1]?.split('}')[0];
+      for (const pigment of ['print', 'sky', 'ochre', 'wash']) expect(palette).toContain(`--lab-${pigment}:`);
+    }
+    expect(css).not.toMatch(/\.dt2-dc(?:-|\s*\{)(?!note)/);
+  });
+});
 
 class FakeVoice implements Voice {
   readonly silent = false;

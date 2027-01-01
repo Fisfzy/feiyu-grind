@@ -140,20 +140,25 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
   const header = doc.createElement('header');
   const titleWrap = doc.createElement('div');
   const titleStrong = doc.createElement('strong');
+  titleStrong.textContent = zh ? spec.title : spec.en;
   const titleSmall = doc.createElement('small');
+  titleSmall.hidden = !zh;
   titleSmall.lang = 'en';
   titleSmall.textContent = spec.en;
   titleWrap.append(titleStrong, titleSmall);
   const predictBtn = doc.createElement('button');
   predictBtn.type = 'button';
+  predictBtn.className = 'dt2-btn dt2-btn-quiet';
   predictBtn.setAttribute('data-lab-action', 'predict');
   predictBtn.textContent = zh ? '先猜一猜' : 'Predict';
   const compareBtn = doc.createElement('button');
   compareBtn.type = 'button';
+  compareBtn.className = 'dt2-btn dt2-btn-quiet';
   compareBtn.setAttribute('data-lab-action', 'compare');
   compareBtn.textContent = zh ? '对比两组' : 'Compare';
   const resetBtn = doc.createElement('button');
   resetBtn.type = 'button';
+  resetBtn.className = 'dt2-btn dt2-btn-quiet';
   resetBtn.setAttribute('data-lab-action', 'reset');
   resetBtn.textContent = zh ? '重置' : 'Reset';
   header.append(titleWrap);
@@ -178,10 +183,12 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
   predictNumber.className = 'dsh-grind-lab-predict-number';
   const predictRevealBtn = doc.createElement('button');
   predictRevealBtn.type = 'button';
+  predictRevealBtn.className = 'dt2-btn dt2-btn-quiet';
   predictRevealBtn.setAttribute('data-lab-action', 'reveal');
   predictRevealBtn.textContent = zh ? '揭晓对照' : 'Reveal';
   const predictCloseBtn = doc.createElement('button');
   predictCloseBtn.type = 'button';
+  predictCloseBtn.className = 'dt2-btn dt2-btn-quiet';
   predictCloseBtn.setAttribute('data-lab-action', 'predict-close');
   predictCloseBtn.textContent = zh ? '收起预测' : 'Close';
   predictInputRow.append(predictRange, predictNumber, predictRevealBtn, predictCloseBtn);
@@ -191,7 +198,7 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
   predictPanel.append(predictHint, predictInputRow, predictResult);
 
   const stage = doc.createElement('div');
-  stage.className = 'dsh-grind-lab-stage';
+  stage.className = 'dsh-grind-lab-stage dt2-lab-stage';
 
   const pairSummary = doc.createElement('div');
   pairSummary.className = 'dsh-grind-lab-row';
@@ -199,11 +206,12 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
   pairSummary.hidden = true;
 
   const readoutBox = doc.createElement('div');
+  readoutBox.className = 'dt2-lab-notes';
   const tickLine = doc.createElement('div');
   tickLine.className = 'dsh-grind-lab-row';
   tickLine.setAttribute('data-lab-tick', 'true');
   const metricsRow = doc.createElement('div');
-  metricsRow.className = 'dsh-grind-lab-metrics';
+  metricsRow.className = 'dsh-grind-lab-metrics dt2-lab-metrics';
   metricsRow.setAttribute('data-lab-metrics', 'true');
   const formulaBox = doc.createElement('div');
   formulaBox.className = 'dsh-grind-lab-formula';
@@ -216,23 +224,27 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
   tracesBox.hidden = true;
 
   const tools = doc.createElement('div');
-  tools.className = 'dsh-grind-lab-tools';
+  tools.className = 'dsh-grind-lab-tools dt2-lab-tools';
   const toolbar = doc.createElement('div');
   toolbar.className = 'dsh-grind-lab-toolbar';
   const playBtn = doc.createElement('button');
   playBtn.type = 'button';
+  playBtn.className = 'dt2-btn dt2-btn-tint';
   playBtn.setAttribute('data-lab-action', 'play');
   const slowBtn = doc.createElement('button');
   slowBtn.type = 'button';
+  slowBtn.className = 'dt2-btn dt2-btn-quiet';
   slowBtn.setAttribute('data-lab-action', 'slow');
   slowBtn.textContent = '0.25×';
   slowBtn.setAttribute('aria-pressed', 'false');
   const stepBtn = doc.createElement('button');
   stepBtn.type = 'button';
+  stepBtn.className = 'dt2-btn dt2-btn-quiet';
   stepBtn.setAttribute('data-lab-action', 'step');
   stepBtn.textContent = zh ? '下一刻' : 'Next moment';
   const traceBtn = doc.createElement('button');
   traceBtn.type = 'button';
+  traceBtn.className = 'dt2-btn dt2-btn-quiet';
   traceBtn.setAttribute('data-lab-action', 'traces');
   traceBtn.textContent = zh ? '图线' : 'Traces';
   traceBtn.setAttribute('aria-pressed', 'false');
@@ -247,7 +259,7 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
   toolbar.append(playBtn, slowBtn, stepBtn, traceBtn, timeRange);
 
   const momentsRow = doc.createElement('div');
-  momentsRow.className = 'dsh-grind-lab-moments';
+  momentsRow.className = 'dsh-grind-lab-moments dt2-lab-moments';
   const grid = doc.createElement('div');
   grid.className = 'dsh-grind-lab-controls-grid';
   const controlNodes = new Map<string, ControlNodes>();
@@ -444,6 +456,7 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
     for (const h of handles) h.unmount();
     handles = [];
     stage.replaceChildren();
+    stage.toggleAttribute('data-twin', !!pair);
     const marker = markerFor();
     if (pair) {
       const aWrap = doc.createElement('div');
@@ -464,12 +477,14 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
         counterpart: pair, paired: true, still: !running, focus: options.focus,
       });
       bHandle.el.setAttribute('data-setup', 'B');
+      bHandle.el.setAttribute('data-trial', '');
       handles = [aHandle, bHandle];
     } else {
       const handle = mountLabScene(stage, {
         name, p, t: timeFor(p, t), zh, compact: options.compact ?? false, marker, hands,
         still: !running, focus: options.focus, rulers: computeRulers(p),
       });
+      handle.el.setAttribute('data-trial', '');
       handles = [handle];
     }
   }
@@ -492,6 +507,13 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
     }
   }
 
+  function setSlider(slider: HTMLInputElement, value: number): void {
+    slider.value = String(value);
+    const span = Number(slider.max) - Number(slider.min);
+    const fraction = span > 0 ? (slider.valueAsNumber - Number(slider.min)) / span : 0;
+    slider.style.setProperty('--dt2-lab-progress', `${fraction * 100}%`);
+  }
+
   function syncControls(): void {
     const rulers = computeRulers(p);
     for (const r of rulers) {
@@ -501,14 +523,14 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
       nodes.slider.min = String(r.min);
       nodes.slider.max = String(r.max);
       nodes.slider.step = String(r.step);
-      nodes.slider.value = String(val);
+      setSlider(nodes.slider, val);
       nodes.exact.min = String(r.min);
       nodes.exact.max = String(r.max);
       if (doc.activeElement !== nodes.exact) nodes.exact.value = String(Number(val.toPrecision(12)));
       nodes.value.textContent = `${decimal(val, 5)} ${r.unit}`.trim();
     }
     timeRange.max = String(duration());
-    timeRange.value = String(Math.min(t, duration()));
+    setSlider(timeRange, Math.min(t, duration()));
     timeRange.setAttribute('aria-valuetext', tickLabel());
     playBtn.textContent = running ? (zh ? '暂停' : 'Pause') : t >= duration() - 1e-9 ? (zh ? '重播' : 'Replay') : (zh ? '播放' : 'Play');
     slowBtn.setAttribute('aria-pressed', String(slow));
@@ -538,6 +560,7 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
     for (const m of moments(name, p, durationFor(p))) {
       const b = doc.createElement('button');
       b.type = 'button';
+      b.className = 'dt2-btn dt2-btn-quiet';
       b.setAttribute('data-lab-moment', m.key);
       b.textContent = zh ? m.zh : m.en;
       b.addEventListener('click', () => { stop(m.t); }, { signal });
@@ -568,7 +591,7 @@ export function createLabBench(container: HTMLElement, options: LabBenchOptions)
       predictRange.min = String(scale.min);
       predictRange.max = String(scale.max);
       predictRange.step = String(scale.step);
-      predictRange.value = String(prediction.value);
+      setSlider(predictRange, prediction.value);
       if (doc.activeElement !== predictNumber) predictNumber.value = String(prediction.value);
       predictRange.disabled = prediction.phase === 'done';
     }

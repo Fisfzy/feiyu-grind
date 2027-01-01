@@ -2,10 +2,9 @@ import { check } from '@/core/model/lecture/chalk/matter';
 import type { ChalkViewProps } from '@/core/model/lecture/chalk/types';
 import { jsx as _jsx, jsxs as _jsxs } from '@/views/board/native';
 
-import { common } from './matter-common';
-import { energyStyle, EnergyView } from './matter-energy';
-import { Equation, equationStyle } from './matter-equation';
-import { Structure, structureStyle } from './matter-structure';
+import { EnergyView } from './matter-energy';
+import { Equation } from './matter-equation';
+import { Structure } from './matter-structure';
 export function View(props: ChalkViewProps) {
   const errors = check(props.scene);
   if (errors.length)
@@ -19,9 +18,6 @@ export function View(props: ChalkViewProps) {
     {
       className: 'dt2-matter',
       children: [
-        _jsx('style', {
-          children: common + (kind === 'species' ? equationStyle : kind === 'energy' ? energyStyle : structureStyle),
-        }),
         kind === 'species'
           ? _jsx(Equation, { ...props })
           : kind === 'energy'

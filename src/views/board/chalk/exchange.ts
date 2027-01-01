@@ -7,9 +7,9 @@ import type { ChalkViewProps } from '@/core/model/lecture/chalk/types';
 import { jsx as _jsx, jsxs as _jsxs } from '@/views/board/native';
 import { useMemo, useState } from '@/views/board/native';
 
-import { controls, Editor } from './exchange-edit';
+import { Editor } from './exchange-edit';
 import { Ribbon } from './exchange-ribbon';
-import { color, type Props, theme, useWidth } from './exchange-shared';
+import { color, type Props, useWidth } from './exchange-shared';
 import { Matrix, Prediction } from './exchange-table';
 import { Trend } from './exchange-trend';
 function Board({ input, a }: { input: ChalkViewProps; a: Schedule }) {
@@ -78,7 +78,6 @@ function Board({ input, a }: { input: ChalkViewProps; a: Schedule }) {
     ref: host,
     className: 'dt2-exchange',
     children: [
-      _jsx('style', { children: theme + (edit ? controls : '') }),
       !inputs &&
         a.onlySteady &&
         a.result.groups.length > 1 &&

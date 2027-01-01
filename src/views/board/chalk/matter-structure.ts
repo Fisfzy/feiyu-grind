@@ -475,10 +475,3 @@ export function Structure({ scene, zh, hidden, pick, edit, narrow }: Props) {
     ],
   });
 }
-export const structureStyle = `
-.dsh-grind-root .dt2-matter .mm-scroll{overflow-x:auto;overflow-y:hidden;max-width:100%;scrollbar-width:thin;overscroll-behavior:contain}
-.dsh-grind-root .dt2-matter .mm-scroll svg{max-width:none;display:block;overflow:hidden;touch-action:pan-x pan-y;user-select:none}
-.dsh-grind-root .dt2-matter .mm-scroll g[role="button"]{cursor:pointer}
-.dsh-grind-root .dt2-matter .mm-scroll g[role="button"]:focus-visible{outline:2px solid var(--m-blue)}
-.dsh-grind-root .dt2-matter .mm-error{color:var(--m-hot);font-size:13px;text-align:center;padding:6px}
-`;

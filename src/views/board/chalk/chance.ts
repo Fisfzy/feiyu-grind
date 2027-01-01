@@ -9,7 +9,6 @@ import { useState } from '@/views/board/native';
 import { Edit } from './chance-edit';
 import { Guess } from './chance-guess';
 import { Space, type SpaceProps } from './chance-space';
-import { css } from './chance-style';
 import { Zoom } from './chance-zoom';
 function Workbench(props: ChalkViewProps) {
   const { scene, zh, hidden, pick, edit } = props;
@@ -56,7 +55,6 @@ function Workbench(props: ChalkViewProps) {
   return _jsxs('div', {
     className: 'dt2-chance',
     children: [
-      _jsx('style', { children: css }),
       _jsx(Space, { ...p }),
       (!a.draw || at > 0) &&
         (a.mode !== 'uniform' || !a.rows.length) &&

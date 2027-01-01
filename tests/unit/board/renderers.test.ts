@@ -9,7 +9,7 @@ import type { Action, Picture, Segment } from '@/core/model/lecture/types';
 import { activeRootCount } from '@/labs/runtime';
 import { registerBoardMessages } from '@/views/board/i18n';
 import type { LabLocalState, RenderContext } from '@/views/board/render';
-import { renderGroup, renderItem } from '@/views/board/render';
+import { renderGroup, renderInlineMath, renderItem } from '@/views/board/render';
 import { createI18n } from '@/views/shared/i18n';
 import { foldBoard } from '@/whiteboard/fold';
 
@@ -47,6 +47,15 @@ function makeContext(owner: Component, overrides: Partial<RenderContext> = {}): 
 }
 
 describe('native board renderers', () => {
+  it('renders inline and paired dollars once and leaves code literal', () => {
+    const host = document.createElement('div');
+    renderInlineMath(host, '**Read** $x^2$ and $$y^3$$ with `$raw$`');
+    expect(host.querySelectorAll('math')).toHaveLength(2);
+    expect(host.querySelector('.katex-html')).toBeNull();
+    expect(host.querySelector('b')?.textContent).toBe('Read');
+    expect(host.querySelector('code')?.textContent).toBe('$raw$');
+  });
+
   it('renders formulas, cards, diagrams, plots, planes, tables and timelines with native DOM and SVG', () => {
     const owner = new MockComponent() as unknown as Component;
     owner.load();
@@ -80,10 +89,12 @@ describe('native board renderers', () => {
     renderGroup(host, groups[0]!, segment, ctx);
 
     expect(host.querySelectorAll('.katex').length).toBeGreaterThanOrEqual(4);
-    expect(host.querySelectorAll('svg').length).toBeGreaterThanOrEqual(5);
+    expect(host.querySelector('.dsh-grind-wb-brace-svg')).not.toBeNull();
+    expect(host.querySelectorAll('.dt2-wb-bars .dt2-wb-bar-track')).toHaveLength(2);
+    expect(host.querySelector('.katex-html')).toBeNull();
     expect(host.querySelector('.dsh-grind-wb-curve')?.getAttribute('d')).toContain('M');
-    expect(host.querySelectorAll('.dsh-grind-wb-table tr').length).toBe(3);
-    expect(host.querySelector('.dsh-grind-wb-table td.is-lit')?.textContent).toBe('5');
+    expect(host.querySelectorAll('.dt2-wb-table tr').length).toBe(3);
+    expect(host.querySelector('.dt2-wb-table td[data-lit]')?.textContent).toBe('5');
     expect(host.querySelectorAll('text').length).toBeGreaterThan(10);
     const wonder = host.querySelector<HTMLButtonElement>('.dsh-grind-wb-wonder-btn');
     wonder?.click();
@@ -129,6 +140,13 @@ describe('native board renderers', () => {
     renderGroup(host, groups[0]!, segment, ctx);
 
     expect(host.querySelector('img.dsh-grind-wb-pic')?.getAttribute('src')).toBe(picture.src);
+    expect(host.querySelector('[data-kind="molecule"] .dt2-wb-atom')).not.toBeNull();
+    expect(host.querySelector('[data-kind="ray"] .dt2-wb-beam')).not.toBeNull();
+    const bulbs = host.querySelector('[data-kind="circuit"]')!;
+    expect(bulbs.querySelectorAll('svg')).toHaveLength(1);
+    const power = bulbs.querySelector<HTMLButtonElement>('[data-bulb-action="switch"]')!;
+    power.click();
+    expect(bulbs.querySelector('[data-total]')?.getAttribute('data-total')).toBe('0');
     expect(renderExperiment).not.toHaveBeenCalled();
     const physicsItem = host.querySelector<HTMLElement>('[data-kind="physics"]')!;
     expect(physicsItem.getAttribute('data-physics-model')).toBe('pendulum');
@@ -158,6 +176,19 @@ describe('native board renderers', () => {
 });
 
 describe('native board component integration', () => {
+  it('opens the editable schematic directly from the board in one click', () => {
+    const owner = new MockComponent() as unknown as Component;
+    owner.load();
+    const host = document.createElement('div');
+    const segment = segmentWith([{ type: 'schematic', id: 'c', circuit: branchCircuit() }]);
+    const item = foldBoard(orderBeats([segment], new Map(), new Set()))[0]!.items[0]!;
+    renderItem(host, item, makeContext(owner));
+    host.querySelector<HTMLButtonElement>('[data-dc-action="open-workpad"]')!.click();
+    expect(host.querySelector('[data-dc-action="close"]')).not.toBeNull();
+    owner.unload();
+    expect(host.querySelector('.dt2-dc')).toBeNull();
+  });
+
   it('passes the original circuit and full move history into the occluded schematic', () => {
     const owner = new MockComponent() as unknown as Component;
     owner.load();
@@ -176,7 +207,8 @@ describe('native board component integration', () => {
       expect(config.context?.item).toBe(item);
       expect(config.context?.item.moves[0]?.action.change).toEqual({id:'S', closed:false});
       expect(host.querySelector('[data-dc-mode="question"] svg')).not.toBeNull();
-      host.querySelector<HTMLButtonElement>('.dsh-grind-circuit-workbench-toggle')!.click();
+      expect(config.editable).toBe(true);
+      expect(host.querySelector('.dsh-grind-circuit-workbench-toggle')).toBeNull();
       expect(host.querySelector('[data-dc-summary],[data-dc-action="open-workpad"]')).toBeNull();
       expect(host.querySelectorAll('svg')).toHaveLength(1);
     } finally { owner.unload(); spy.mockRestore(); }

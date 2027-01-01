@@ -2,6 +2,9 @@ import type { I18n, MessageCatalog } from '../shared/i18n';
 
 export const BOARD_MESSAGES = {
   zh: {
+    'wb.back': '返回',
+    'wb.tune': '调整',
+    'wb.annotate': '批注',
     'wb.play': '播放',
     'wb.pause': '暂停',
     'wb.nextStep': '下一步',
@@ -93,6 +96,9 @@ export const BOARD_MESSAGES = {
     'wb.panelEmpty': '下课时会在这里整理术语、定义和易错点',
   },
   en: {
+    'wb.back': 'Back',
+    'wb.tune': 'Tune',
+    'wb.annotate': 'Annotate',
     'wb.play': 'Play',
     'wb.pause': 'Pause',
     'wb.nextStep': 'Next step',

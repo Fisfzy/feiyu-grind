@@ -90,7 +90,7 @@ export function renderRetellPanel(container: HTMLElement, options: RetellPanelOp
   container.replaceChildren();
   const doc = container.ownerDocument;
   const box = doc.createElement('div');
-  box.className = 'dsh-grind-wb-panel';
+  box.className = 'dsh-grind-wb-panel dt2-wb-retell dt2-wb-tell';
   box.setAttribute('data-panel', 'retell');
   const title = box.appendChild(doc.createElement('div'));
   title.className = 'dsh-grind-wb-card-title';
@@ -118,7 +118,7 @@ export function renderRetellPanel(container: HTMLElement, options: RetellPanelOp
   options.owner.registerDomEvent(textarea, 'input', () => options.onDraftText(textarea.value));
 
   const addRow = box.appendChild(doc.createElement('div'));
-  addRow.className = 'dsh-grind-wb-toolbar';
+  addRow.className = 'dsh-grind-wb-toolbar dt2-wb-tell-bar';
   addButton(addRow, options.owner, options.t('wb.retellAdd'), () => {
     const text = textarea.value.trim();
     if (!text) return;
@@ -126,7 +126,7 @@ export function renderRetellPanel(container: HTMLElement, options: RetellPanelOp
   }, 'dsh-grind-wb-retell-add');
   const submitBtn = addButton(addRow, options.owner, options.t('wb.retellSubmit'), () => {
     void options.onSubmit().catch(() => undefined);
-  }, 'dsh-grind-wb-retell-submit');
+  }, 'dsh-grind-wb-retell-submit dt2-btn-accent');
   submitBtn.setAttribute('data-role', 'retell-submit');
 
   if (options.draftLines.length > 0) {
@@ -157,7 +157,7 @@ export function renderRetellPanel(container: HTMLElement, options: RetellPanelOp
         const span = doc.createElement('span');
         span.textContent = piece.text;
         if (piece.mark) {
-          span.classList.add(`dsh-grind-wb-mark-${piece.mark.heard}`);
+          span.classList.add('dt2-wb-piece', `dsh-grind-wb-mark-${piece.mark.heard}`);
           span.setAttribute('data-heard', piece.mark.heard);
           if (piece.mark.note) span.title = piece.mark.note;
           const targetAt = piece.mark.shown?.at ?? line.circled?.at;
@@ -186,7 +186,7 @@ export function renderRetellPanel(container: HTMLElement, options: RetellPanelOp
         roundEl.appendChild(note);
       }
       if (retell.back.missed.length > 0) {
-        listSection(roundEl, options.t('wb.missed'), retell.back.missed.map((item) => item.note ? `${item.what}：${item.note}` : item.what));
+        listSection(roundEl, options.t('wb.missed'), retell.back.missed.map((item) => item.note ? `${item.what}：${item.note}` : item.what), true);
       }
       if (retell.back.hard.length > 0) {
         const hard = doc.createElement('div');
@@ -211,7 +211,7 @@ export function renderRetellPanel(container: HTMLElement, options: RetellPanelOp
   container.appendChild(box);
 }
 
-function listSection(parent: HTMLElement, title: string, lines: readonly string[]): void {
+function listSection(parent: HTMLElement, title: string, lines: readonly string[], missed = false): void {
   if (!lines.length) return;
   const doc = parent.ownerDocument;
   const head = doc.createElement('div');
@@ -220,6 +220,10 @@ function listSection(parent: HTMLElement, title: string, lines: readonly string[
   const ul = doc.createElement('ul');
   for (const text of lines) {
     const li = doc.createElement('li');
+    if (missed) {
+      li.className = 'dt2-wb-piece';
+      li.dataset.heard = 'missed';
+    }
     renderInlineMath(li, text);
     ul.appendChild(li);
   }
@@ -231,7 +235,7 @@ function addButton(parent: HTMLElement, owner: Component, text: string, onClick:
   const el = doc.createElement('button');
   el.type = 'button';
   el.textContent = text;
-  if (className) el.className = className;
+  el.className = className ? `dt2-btn ${className}` : 'dt2-btn';
   parent.appendChild(el);
   owner.registerDomEvent(el, 'click', onClick);
   return el;

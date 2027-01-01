@@ -91,6 +91,8 @@ describe('illustrated quiz figures and circuit boards', () => {
   it('bulb board toggles switch and bulb faults with live brightness levels', () => {
     const action = { type: 'circuit' as const, id: 'bulb-board', wiring: 'series' as const, volts: 12, ohms: [4, 6, 12] };
     const board = mountBulbBoard(host, { action, zh: true });
+    expect(board.el.querySelectorAll('svg[data-bulb-drawing]')).toHaveLength(1);
+    expect(board.el.querySelector('[data-spot="sb1"]')?.getAttribute('data-label')).toBe('灯泡 2');
     expect(board.getState().total).toBeGreaterThan(0);
     board.el.querySelector<HTMLButtonElement>('[data-bulb-fault="2"]')!.click();
     expect(board.getState().total).toBe(0);

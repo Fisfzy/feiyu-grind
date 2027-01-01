@@ -12,6 +12,7 @@ import { LectureService } from '@/core/lecture/service';
 import { openRetell } from '@/core/model/lecture/retell';
 import type { LessonSheet } from '@/core/model/lecture/types';
 import { createListenTool } from '@/core/tools/lecture/listen';
+import { FeynmanRetellSession } from '@/core/voice/retellSession';
 import { circledFromRegion, circledFromText } from '@/views/board/circle';
 import type { LessonExportPort, LessonExportRequest, LessonExportResult } from '@/views/board/ports';
 import { createWhiteboardRouteRenderer,WhiteboardClassroomView } from '@/views/board/WhiteboardView';
@@ -19,6 +20,7 @@ import { createShellControls } from '@/views/shared/controls';
 import { createI18n } from '@/views/shared/i18n';
 import type { RouteMountResult } from '@/views/shell/types';
 import type { ShellRouteContext } from '@/views/shell/types';
+import { SpokenRetellComponent } from '@/views/voice/SpokenRetellComponent';
 import type { SpeakOptions, Voice } from '@/whiteboard';
 
 class ControllableVoice implements Voice {
@@ -51,6 +53,7 @@ afterEach(() => {
   for (const owner of boards) owner.unload();
   boards.clear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const settleAsync = async (ms = 15): Promise<void> => {
@@ -112,12 +115,154 @@ async function harness(options: { exportLesson?: LessonExportPort } = {}) {
 }
 
 describe('WhiteboardClassroomView', () => {
+  it('puts player progress, tutor, and three transport zones in one dock with optional drawers', async () => {
+    const { view } = await harness();
+    expect(view.el.matches('.dt2-wb-stage')).toBe(true);
+    expect(view.el.querySelector('.dt2-bar .dt2-bar-title')?.textContent).toBe('牛顿第二定律');
+    expect(view.el.querySelector('.dt2-wb-board-wrap > .dt2-wb-board .dt2-wb-sheet')).not.toBeNull();
+    const dock = view.el.querySelector<HTMLElement>('.dt2-wb-dock')!;
+    expect(dock.querySelector('.dt2-wb-say .dt2-face')).not.toBeNull();
+    expect(dock.querySelector('.dt2-wb-caption[aria-live="polite"]')).not.toBeNull();
+    expect(dock.querySelectorAll('.dt2-wb-bar > div')).toHaveLength(3);
+    expect(dock.querySelectorAll('.dt2-wb-steps i')).toHaveLength(3);
+    const play = dock.querySelector<HTMLButtonElement>('.dt2-wb-main .dt2-btn-accent.dt2-wb-round')!;
+    play.click();
+    expect(play.dataset.dt2WbAct).toBe('pause');
+    expect(dock.querySelectorAll('.dt2-wb-steps i[data-on]')).toHaveLength(1);
+    expect(dock.querySelector('.dt2-wb-count')?.textContent).toBe('1 / 3');
+    play.click();
+    expect(play.dataset.dt2WbAct).toBe('play');
+    const pen = view.el.querySelector<HTMLElement>('.dt2-wb-jotbar')!;
+    const ask = dock.querySelector<HTMLElement>('.dsh-grind-wb-askbar')!;
+    expect(pen.hidden).toBe(true);
+    expect(ask.hidden).toBe(true);
+    const annotate = dock.querySelector<HTMLButtonElement>('[data-dt2-wb-act="jot"]')!;
+    annotate.click();
+    expect(pen.hidden).toBe(false);
+    expect(view.el.dataset.penMode).toBe('true');
+    const hand = dock.querySelector<HTMLButtonElement>('.dsh-grind-wb-raise-hand')!;
+    hand.click();
+    expect(pen.hidden).toBe(true);
+    expect(annotate.getAttribute('aria-pressed')).toBe('false');
+    expect(ask.hidden).toBe(false);
+    expect(document.activeElement).toBe(ask.querySelector('textarea'));
+    hand.click();
+    expect(ask.hidden).toBe(true);
+    const tune = dock.querySelector<HTMLButtonElement>('.dsh-grind-wb-toggle-tune')!;
+    const pop = dock.querySelector<HTMLElement>('.dt2-wb-pop')!;
+    expect(pop.hidden).toBe(true);
+    tune.click();
+    expect(pop.hidden).toBe(false);
+    expect(pop.querySelector('[data-role="rate-select"]')).not.toBeNull();
+    const glass = pop.querySelector<HTMLButtonElement>('.dsh-grind-wb-toggle-glass')!;
+    expect(glass.getAttribute('aria-pressed')).toBe('true');
+    glass.click();
+    expect(view.el.dataset.dt2Back).not.toBe('glass');
+    expect(glass.getAttribute('aria-pressed')).toBe('false');
+    glass.click();
+    expect(view.el.dataset.dt2Back).toBe('glass');
+    pop.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(pop.hidden).toBe(true);
+    expect(document.activeElement).toBe(tune);
+  });
+
+  it('matches high-DPI colored previews to scaled jots and observes sheet resizing until unload', async () => {
+    const watchers = new Map<Element, { run: () => void; disconnect: () => void }>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: () => void) {}
+      disconnect = vi.fn();
+      observe(el: Element): void { watchers.set(el, { run: this.callback, disconnect: this.disconnect }); }
+    });
+    vi.stubGlobal('devicePixelRatio', 2);
+    const { view, owner } = await harness();
+    const sheet = view.el.querySelector<HTMLElement>('.dt2-wb-sheet')!;
+    const pane = view.el.querySelector<HTMLElement>('.dt2-wb-board')!;
+    const svg = sheet.querySelector('svg.dsh-grind-wb-jot-svg')!;
+    const canvas = sheet.querySelector('canvas')!;
+    const observer = watchers.get(sheet)!;
+    Object.defineProperty(sheet, 'clientWidth', { value: 400, configurable: true });
+    Object.defineProperty(sheet, 'clientHeight', { value: 1000 });
+    Object.defineProperty(pane, 'clientHeight', { value: 400 });
+    pane.scrollTop = 300;
+    observer.run();
+    expect(svg.getAttribute('viewBox')).toBe('0 0 400 1000');
+    view.el.querySelector<HTMLButtonElement>('.dt2-wb-note-open')!.click();
+    const color = view.el.querySelector<HTMLSelectElement>('.dt2-wb-jotbar select')!;
+    color.value = 'red';
+    color.dispatchEvent(new Event('change'));
+    view.setPenTool('mark');
+    const ctx = canvas.getContext('2d')!;
+    vi.spyOn(canvas, 'getContext').mockReturnValue(ctx);
+    sheet.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 10, clientY: 20 }));
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 30, clientY: 40 }));
+    expect([canvas.width, canvas.height]).toEqual([800, 2000]);
+    expect(ctx.lineTo).toHaveBeenLastCalledWith(60, 80);
+    expect(ctx.globalAlpha).toBe(0.35);
+    expect(ctx.lineWidth).toBe(14);
+    expect(ctx.strokeStyle).toBe('#dc4c4c');
+    window.dispatchEvent(new MouseEvent('pointerup'));
+    const mark = svg.querySelector('polyline')!;
+    expect(mark.getAttribute('stroke')).toBe(ctx.strokeStyle);
+    expect(mark.getAttribute('stroke-width')).toBe('7');
+    expect(mark.getAttribute('stroke-opacity')).toBe('0.35');
+    view.setPenTool('text');
+    const input = view.el.querySelector<HTMLInputElement>('[data-role="jot-text-input"]')!;
+    input.value = 'Center';
+    input.dispatchEvent(new Event('input'));
+    view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-jot-add')!.click();
+    expect(svg.querySelector('text')?.getAttribute('x')).toBe('200');
+    expect(svg.querySelector('text')?.getAttribute('y')).toBe('500');
+    Object.defineProperty(sheet, 'clientWidth', { value: 800 });
+    observer.run();
+    expect(svg.getAttribute('viewBox')).toBe('0 0 800 1000');
+    expect(svg.querySelector('polyline')?.getAttribute('stroke-width')).toBe('14');
+    owner.unload();
+    expect(observer.disconnect).toHaveBeenCalledOnce();
+  });
+
+  it('keeps spoken retell feedback grouped and preserves the editor while typing', async () => {
+    const { view, container, owner } = await harness();
+    const initial = view.view!;
+    const session = new FeynmanRetellSession({
+      initialView: {
+        ...initial,
+        lecture: {
+          ...initial.lecture,
+          retells: [{
+            no: 1, toldAt: '2026-01-01', lines: [{ text: 'Force' }, { text: 'Speed' }, { text: 'Energy' }],
+            back: {
+              marks: [{ line: 1, heard: 'right' }, { line: 2, heard: 'wrong' }, { line: 3, heard: 'unclear' }],
+              hard: [], missed: [{ what: 'Mass', note: 'Use kilograms' }], say: 'Try again',
+            },
+          }],
+        },
+      },
+      tell: vi.fn(), speak: () => () => undefined, getEars: vi.fn(),
+    });
+    const panel = new SpokenRetellComponent({ containerEl: container, session, locale: 'en' });
+    (owner as unknown as ObsidianComponent).addChild(panel);
+    session.show();
+    const feedback = container.querySelector('.dt2-wb-retell .dt2-wb-tell .dt2-wb-told')!;
+    for (const heard of ['right', 'wrong', 'unclear', 'missed']) {
+      expect(feedback.querySelector(`.dt2-wb-piece[data-heard="${heard}"]`)).not.toBeNull();
+    }
+    session.start();
+    session.type(true);
+    const area = container.querySelector<HTMLTextAreaElement>('.dt2-wb-tell [data-input="draft"]')!;
+    area.focus();
+    area.value = 'Acceleration';
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(document.activeElement).toBe(area);
+    expect(session.state.draft.text).toBe(area.value);
+    expect(container.querySelector('.dt2-wb-tell-bar [data-action="finish"]')).not.toBeNull();
+  });
+
   it('mounts native whiteboard, renders KaTeX and SVG plots as playback advances, and persists rate', async () => {
     const { view, voice, container, service, sessionKey } = await harness();
     expect(view.player.getView().phase).toBe('ready');
     expect(container.querySelector('canvas.dsh-grind-wb-jot-canvas')).not.toBeNull();
     expect(container.querySelector('.dsh-grind-wb-askbar [data-dt2-wb-act="symbols"]')).not.toBeNull();
-    expect(container.querySelector('svg.dsh-grind-glass-defs')).not.toBeNull();
+    expect(view.el.dataset.dt2Back).toBe('glass');
 
     view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-play')!.click();
     expect(view.player.getView().phase).toBe('playing');
@@ -295,16 +440,17 @@ describe('WhiteboardClassroomView', () => {
     expect(view.el.querySelector('[data-role="retell-say"]')?.textContent).toContain('不太准确');
   });
 
-  it('cleans up styles, glass SVG, timers and DOM listeners on component unload and flushes pending jots', async () => {
+  it('cleans up the backdrop, timers and DOM listeners on component unload and flushes pending jots', async () => {
     const { view, owner, persistence, sessionKey } = await harness();
-    expect(document.querySelectorAll('[data-dsh-grind-board-style]').length).toBe(1);
-    expect(view.el.querySelector('svg.dsh-grind-glass-defs')).not.toBeNull();
+    expect(document.querySelector('[data-dsh-grind-board-style]')).toBeNull();
+    expect(view.el.dataset.dt2Back).toBe('glass');
     view.applyJotEdit({ put: [{ kind: 'text', id: 'lastJot', at: 's1:0', color: 'ink', unit: 800, x: 5, y: 5, text: '卸载前的最后一笔' }], drop: [] });
     owner.unload();
     await settleAsync(20);
     const storedJots = await persistence.loadJots(sessionKey);
     expect(storedJots?.value.jots.some((jot) => jot.id === 'lastJot')).toBe(true);
     expect(view.el.isConnected).toBe(false);
+    expect(view.el.dataset.dt2Back).toBeUndefined();
     expect(document.querySelectorAll('[data-dsh-grind-board-style]').length).toBe(0);
     const state = (owner as unknown as MockComponent).debugState();
     expect(state.domListeners).toBe(0);
@@ -331,13 +477,15 @@ describe('WhiteboardClassroomView', () => {
       route: { kind: 'whiteboard', courseId: 'courseR' as CourseId, lessonId: 'l1' },
       lastStudy: undefined,
       navigate: () => undefined,
-      back: () => undefined,
+      back: vi.fn(),
       refresh: async () => undefined,
       updateChrome: vi.fn(),
     } as unknown as ShellRouteContext;
     const renderer = createWhiteboardRouteRenderer({ classroom });
     const result = await renderer(ctx);
     expect(container.querySelector('.dsh-grind-wb')).not.toBeNull();
+    container.querySelector<HTMLButtonElement>('.dt2-bar .dsh-grind-wb-exit')!.click();
+    expect(ctx.back).toHaveBeenCalledOnce();
     const mounted: RouteMountResult = result && 'dispose' in result ? result : {};
     await mounted.refresh?.();
     await mounted.dispose?.();

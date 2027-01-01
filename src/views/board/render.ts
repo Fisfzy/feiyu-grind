@@ -5,21 +5,19 @@ import type { LecturePlayer, PlayerView } from '@/whiteboard/player';
 
 import { mountBulbBoard, mountSchematicBoard } from '../../circuit/board';
 import { judged, rightOf } from '../../core/model/lecture/ask';
-import { circuitStart, levelOf,solve } from '../../core/model/lecture/circuit';
 import type { Unit } from '../../core/model/lecture/ink';
 import { bareTex, findSnippet, parseInk, plainMath, unitsOf } from '../../core/model/lecture/ink';
-import { MOLECULES, placed,RADII } from '../../core/model/lecture/molecule';
 import { modelOf, settings, stopTime } from '../../core/model/lecture/physics/registry';
 import { LOST_SAY } from '../../core/model/lecture/pointing';
-import { bend,INDEX, MEDIA } from '../../core/model/lecture/ray';
 import type {
-  CircuitAction, Locale, PhysicsAction, PointAction, RayAction,
+  CircuitAction, Locale, PhysicsAction, PointAction,
 } from '../../core/model/lecture/types';
 import type { Segment } from '../../core/model/lecture/types';
 import {
-  liveActionOf, physicsActionOf, tableState,
+  liveActionOf, physicsActionOf,
 } from '../../whiteboard/boardModel';
 import type { Group, Item } from '../../whiteboard/fold';
+import { createLine } from '../design/words';
 import type { TranslateFn } from '../shared/i18n';
 import { mountBoardCard, mountChalkBoard } from './mount';
 import type { DocumentRenderPort, ExperimentRenderPort } from './ports';
@@ -146,7 +144,8 @@ export function renderItem(parent: HTMLElement, item: Item, ctx: RenderContext):
       case 'term': renderTerm(el, item, ctx); break;
       case 'brace': renderBrace(el, item, ctx); break;
       case 'versus': renderVersus(el, item, ctx); break;
-      case 'diagram': case 'plot': case 'plane': case 'chalk': case 'scene': {
+      case 'diagram': case 'plot': case 'plane': case 'chalk': case 'scene':
+      case 'molecule': case 'ray': case 'bars': case 'table': {
         const props = {
           locale: ctx.locale, player: ctx.player, progressOf: ctx.progressOf, activeBeat: ctx.activeBeat,
           pointOverrides: ctx.pointOverrides, onPointMove: ctx.onPointMove,
@@ -156,15 +155,11 @@ export function renderItem(parent: HTMLElement, item: Item, ctx: RenderContext):
         ctx.owner.register(item.kind === 'chalk' ? mountChalkBoard(el, { ...props, item }) : mountBoardCard(el, { ...props, item }));
         break;
       }
-      case 'table': renderTable(el, item, ctx); break;
-      case 'bars': renderBars(el, item, ctx); break;
       case 'timeline': renderTimeline(el, item, ctx); break;
       case 'picture': renderPicture(el, item, ctx); break;
       case 'page': case 'exam': case 'clip': renderDocumentItem(el, item, ctx); break;
-      case 'molecule': renderMolecule(el, item, ctx); break;
       case 'circuit': renderCircuit(el, item, ctx); break;
       case 'schematic': renderSchematic(el, item, ctx); break;
-      case 'ray': renderRay(el, item, ctx); break;
       case 'physics': renderPhysics(el, item, ctx); break;
       case 'said': renderInlineMath(el, item.action.text); break;
       case 'ask': renderAsk(el, item, ctx); break;
@@ -299,7 +294,7 @@ function renderBrace(el: HTMLElement, item: Extract<Item, { kind: 'brace' }>, ct
   title.textContent = item.action.title;
   const wrap = el.appendChild(doc.createElement('div'));
   wrap.className = 'dsh-grind-wb-brace-wrap';
-  const svg = createSvg(wrap, 'svg', { viewBox: '0 0 24 120', width: 24, height: 120, class: 'dsh-grind-wb-svg' });
+  const svg = createSvg(wrap, 'svg', { viewBox: '0 0 24 120', width: 24, height: 120, class: 'dsh-grind-wb-brace-svg' });
 
   createSvg(svg, 'path', { d: 'M20 4 C10 4 10 30 10 52 C10 58 3 60 3 60 C3 60 10 62 10 68 C10 90 10 116 20 116', fill: 'none', stroke: 'currentColor', 'stroke-width': 2 });
   const list = wrap.appendChild(doc.createElement('div'));
@@ -332,57 +327,6 @@ function renderVersus(el: HTMLElement, item: Extract<Item, { kind: 'versus' }>, 
       renderInlineMath(row, point);
     });
   }
-}
-
-function renderTable(el: HTMLElement, item: Extract<Item, { kind: 'table' }>, ctx: RenderContext): void {
-  const doc = el.ownerDocument;
-  const state = tableState(item);
-  if (item.action.label) {
-    const label = el.appendChild(doc.createElement('div'));
-    label.className = 'dsh-grind-wb-card-title';
-    label.textContent = item.action.label;
-  }
-  const table = el.appendChild(doc.createElement('table'));
-  table.className = 'dsh-grind-wb-table';
-  table.setAttribute('data-style', state.style);
-  const header = state.style === 'table' ? 1 : 0;
-  state.rows.forEach((row, r) => {
-    const tr = el.ownerDocument.createElement('tr');
-    row.forEach((cell, c) => {
-      const cellEl = doc.createElement(r < header ? 'th' : 'td');
-      if (r < header) cellEl.setAttribute('data-spot', `sh${c}`);
-      else cellEl.setAttribute('data-spot', `sd${r - header}-${c}`);
-      cellEl.setAttribute('data-label', plainMath(cell));
-      const lit = state.lit;
-      const isLit = lit && (lit.row !== undefined && lit.col !== undefined
-        ? lit.row === r && lit.col === c
-        : lit.row === r || lit.col === c);
-      if (isLit) cellEl.classList.add('is-lit');
-      renderInlineMath(cellEl, cell);
-      tr.appendChild(cellEl);
-    });
-    table.appendChild(tr);
-  });
-  void ctx;
-}
-
-function renderBars(el: HTMLElement, item: Extract<Item, { kind: 'bars' }>, ctx: RenderContext): void {
-  const { items } = item.action;
-  const max = Math.max(1, ...items.map(({ value }) => Math.max(0, value)));
-  const rowH = 40;
-  const height = items.length * rowH + 40;
-  const svg = createSvg(el, 'svg', { viewBox: `0 0 620 ${height}`, class: 'dsh-grind-wb-svg' });
-  svg.setAttribute('data-label', item.action.label ?? item.action.id);
-  if (item.action.label) svgText(svg, 10, 18, item.action.label, 'start', 14);
-  items.forEach((bar, index) => {
-    const group = createSvg(svg, 'g', { 'data-spot': `sb${index}`, 'data-label': bar.label });
-    const y = 30 + index * rowH;
-    svgText(group, 8, y + 21, bar.label, 'start', 12);
-    const width = Math.max(0, bar.value) / max * 390;
-    createSvg(group, 'rect', { x: 170, y: y + 4, width, height: 26, rx: 5, fill: 'var(--interactive-accent)', 'fill-opacity': 0.78 });
-    svgText(group, 176 + width, y + 22, `${bar.value}${item.action.unit ? ` ${item.action.unit}` : ''}`, 'start', 12);
-  });
-  void ctx;
 }
 
 function renderTimeline(el: HTMLElement, item: Extract<Item, { kind: 'timeline' }>, _ctx: RenderContext): void {
@@ -461,177 +405,20 @@ function renderDocumentItem(el: HTMLElement, item: Extract<Item, { kind: 'page' 
   }
 }
 
-function renderMolecule(el: HTMLElement, item: Extract<Item, { kind: 'molecule' }>, ctx: RenderContext): void {
-  const action = item.action.type === 'molecule' ? (liveActionOf(item) as typeof item.action) : item.action;
-  const molecule = MOLECULES[action.formula];
-  const show = action.show ?? ['angle'];
-  const svg = createSvg(el, 'svg', { viewBox: '0 0 360 230', class: 'dsh-grind-wb-svg' });
-  svg.setAttribute('data-label', action.label ?? molecule.name[ctx.locale]);
-  const center = { x: 180, y: 110 };
-  const [degA, degB] = placed(molecule, 90);
-  const bond = molecule.length * 0.62;
-  const outer = [degA, degB].map((deg) => ({ x: center.x + Math.cos(deg * Math.PI / 180) * bond, y: center.y + Math.sin(deg * Math.PI / 180) * bond }));
-  for (const tip of outer) {
-    if (molecule.order === 2 || molecule.order === 1.5) {
-      const dx = tip.x - center.x, dy = tip.y - center.y, len = Math.hypot(dx, dy) || 1;
-      const ox = (-dy / len) * 3, oy = (dx / len) * 3;
-      createSvg(svg, 'line', { x1: center.x + ox, y1: center.y + oy, x2: tip.x + ox, y2: tip.y + oy, stroke: 'currentColor', 'stroke-width': 2 });
-      createSvg(svg, 'line', {
-        x1: center.x - ox, y1: center.y - oy, x2: tip.x - ox, y2: tip.y - oy, stroke: 'currentColor', 'stroke-width': 2,
-        ...(molecule.order === 1.5 ? { 'stroke-dasharray': '4 3' } : {}),
-      });
-    } else {
-      createSvg(svg, 'line', { x1: center.x, y1: center.y, x2: tip.x, y2: tip.y, stroke: 'currentColor', 'stroke-width': 2.4 });
-    }
-  }
-  if (show.includes('angle') && molecule.angle < 180) {
-    svgText(svg, center.x, center.y + 42, `${molecule.angle}°`, 'middle', 13);
-  }
-  const atoms = [{ atom: molecule.center, at: center }, { atom: molecule.outer, at: outer[0]! }, { atom: molecule.outer, at: outer[1]! }];
-  for (const [index, { atom, at }] of atoms.entries()) {
-    const radius = RADII[atom] / 5.2;
-    const group = createSvg(svg, 'g', { 'data-spot': `sb${index}`, 'data-label': atom });
-    createSvg(group, 'circle', { cx: at.x, cy: at.y, r: radius, fill: atom === molecule.center ? 'var(--color-red, #d14b4b)' : 'var(--background-primary)', stroke: 'currentColor', 'stroke-width': 1.6 });
-    svgText(group, at.x, at.y + 4, atom, 'middle', 12);
-  }
-  if (show.includes('pairs')) {
-    molecule.spare.forEach((count, pairIndex) => {
-      const angle = ((pairIndex === 0 ? 180 : 0) + degB) * Math.PI / 180;
-      const cx = center.x + Math.cos(angle) * (bond * 0.42), cy = center.y + Math.sin(angle) * (bond * 0.42);
-      for (let i = 0; i < count; i += 1) createSvg(svg, 'circle', { cx: cx + (i - (count - 1) / 2) * 6, cy, r: 2.4, fill: 'currentColor' });
-    });
-  }
-  if (show.includes('charge')) {
-    svgText(svg, center.x - 22, center.y - 22, molecule.negative === 'center' ? 'δ−' : 'δ+', 'middle', 13);
-    for (const tip of outer) svgText(svg, tip.x, tip.y - 22, molecule.negative === 'outer' ? 'δ−' : 'δ+', 'middle', 13);
-  }
-  if (action.label) svgText(svg, 12, 218, action.label, 'start', 12);
-}
-
 function renderCircuit(el: HTMLElement, item: Extract<Item, { kind: 'circuit' }>, ctx: RenderContext): void {
-  const action = liveActionOf(item) as CircuitAction;
-  const solved = solve(action.ohms, circuitStart(action));
-  const svg = createSvg(el, 'svg', { viewBox: '0 0 560 210', class: 'dsh-grind-wb-svg' });
-  svg.setAttribute('data-label', action.label ?? 'circuit');
-  const w = 520, h = 120, left = 20, top = 40;
-  createSvg(svg, 'line', { x1: left, y1: top, x2: left + w, y2: top, stroke: 'currentColor', 'stroke-width': 2 });
-  createSvg(svg, 'line', { x1: left, y1: top + h, x2: left + w, y2: top + h, stroke: 'currentColor', 'stroke-width': 2 });
-  createSvg(svg, 'line', { x1: left, y1: top, x2: left, y2: top + 40, stroke: 'currentColor', 'stroke-width': 2 });
-  createSvg(svg, 'line', { x1: left, y1: top + 70, x2: left, y2: top + h, stroke: 'currentColor', 'stroke-width': 2 });
-  createSvg(svg, 'line', { x1: left - 10, y1: top + 40, x2: left + 10, y2: top + 40, stroke: 'currentColor', 'stroke-width': 3 });
-  createSvg(svg, 'line', { x1: left - 5, y1: top + 50, x2: left + 5, y2: top + 50, stroke: 'currentColor', 'stroke-width': 2 });
-  svgText(svg, left - 4, top + 72, `${action.volts}V`, 'end', 12);
-
-  const positions: { x: number; y: number }[] = [];
-  if (action.wiring === 'series') {
-    action.ohms.forEach((_, i) => positions.push({ x: 110 + i * ((w - 120) / Math.max(1, action.ohms.length - 1 || 1)), y: top }));
-  } else {
-    createSvg(svg, 'line', { x1: left, y1: top + h, x2: left, y2: top, stroke: 'none' });
-    action.ohms.forEach((_, i) => {
-      const x = 140 + i * 130;
-      positions.push({ x, y: top + h / 2 });
-      createSvg(svg, 'line', { x1: x, y1: top, x2: x, y2: top + 22, stroke: 'currentColor', 'stroke-width': 2 });
-      createSvg(svg, 'line', { x1: x, y1: top + h - 22, x2: x, y2: top + h, stroke: 'currentColor', 'stroke-width': 2 });
-    });
-  }
-  positions.forEach((pos, i) => {
-    const lamp = solved.lamps[i]!;
-    const level = levelOf(lamp);
-    const isOut = action.out?.includes(i + 1) ?? false;
-    const group = createSvg(svg, 'g', { 'data-spot': `sb${i}`, 'data-label': `bulb ${i + 1}`, transform: `translate(${pos.x}, ${pos.y})` });
-    createSvg(group, 'path', {
-      d: 'M-8.5 -11C-8.5 -19 -21 -23 -21 -38A21 21 0 1 1 21 -38C21 -23 8.5 -19 8.5 -11Z',
-      fill: level === 0 ? 'var(--background-secondary)' : '#ffd23f',
-      'fill-opacity': level === 0 ? 1 : level === 1 ? 0.55 : 0.95,
-      stroke: isOut ? 'var(--color-red, #d14b4b)' : 'currentColor',
-      'stroke-width': 1.8,
-      ...(isOut ? { 'stroke-dasharray': '4 3' } : {}),
-    });
-    createSvg(group, 'rect', { x: -9, y: -12, width: 18, height: 8, rx: 2, fill: 'var(--background-modifier-border)' });
-    svgText(group, 0, 20, `#${i + 1} ${Number(lamp.amps.toFixed(2))}A`, 'middle', 11);
+  const board = mountBulbBoard(el, {
+    action: liveActionOf(item) as CircuitAction, zh: ctx.locale === 'zh', interactive: true,
   });
-  svgText(svg, left + w, top + h + 24, `total ${Number(solved.total.toFixed(3))} A · ${action.wiring}`, 'end', 12);
-  if (action.label) svgText(svg, left, 20, action.label, 'start', 12);
-
-  const doc = el.ownerDocument;
-  const toggleLabel = ctx.locale === 'zh' ? '电路工作台（开关 / 灯泡故障）' : 'Circuit workbench (switch / bulb faults)';
-  const slot = doc.createElement('div');
-  slot.className = 'dsh-grind-circuit-workbench-slot';
-  let mounted: { destroy(): void } | undefined;
-  const toggle = button(el, ctx.owner, toggleLabel, () => {
-    if (mounted) {
-      mounted.destroy();
-      mounted = undefined;
-      slot.replaceChildren();
-      slot.removeAttribute('data-circuit-board-mounted');
-      toggle.setAttribute('aria-pressed', 'false');
-      return;
-    }
-    mounted = mountBulbBoard(slot, { action: liveActionOf(item) as CircuitAction, zh: ctx.locale === 'zh', interactive: true });
-    slot.setAttribute('data-circuit-board-mounted', 'bulb');
-    toggle.setAttribute('aria-pressed', 'true');
-  }, 'dsh-grind-circuit-workbench-toggle');
-  toggle.setAttribute('aria-pressed', 'false');
-  el.appendChild(slot);
-  ctx.owner.register(() => {
-    mounted?.destroy();
-    mounted = undefined;
-  });
+  ctx.owner.register(() => board.destroy());
 }
 
 function renderSchematic(el: HTMLElement, item: Extract<Item, { kind: 'schematic' }>, ctx: RenderContext): void {
   const view = ctx.view ?? ctx.player?.getView() ?? { beats: [], active: ctx.activeBeat };
-  const slot = el.appendChild(el.ownerDocument.createElement('div'));
-  slot.className = 'dsh-grind-circuit-workbench-slot';
-  const mount = (editable: boolean) => mountSchematicBoard(slot, {
-    schematic: item.action, context: { item, view }, zh: ctx.locale === 'zh', editable,
+  const board = mountSchematicBoard(el, {
+    schematic: item.action, context: { item, view }, zh: ctx.locale === 'zh', editable: true,
     ...(ctx.player ? { guess: ctx.player.heldAt(item.beat) } : {}),
   });
-  let mounted = mount(false);
-  const toggle = button(el, ctx.owner, ctx.locale === 'zh' ? '改接线与测量工作台' : 'Rewire and measure workbench', () => {
-    const editable = toggle.getAttribute('aria-pressed') !== 'true';
-    mounted.destroy();
-    mounted = mount(editable);
-    if (editable) slot.setAttribute('data-circuit-board-mounted', 'schematic');
-    else slot.removeAttribute('data-circuit-board-mounted');
-    toggle.setAttribute('aria-pressed', String(editable));
-  }, 'dsh-grind-circuit-workbench-toggle');
-  toggle.setAttribute('aria-pressed', 'false');
-  ctx.owner.register(() => mounted.destroy());
-}
-
-function renderRay(el: HTMLElement, item: Extract<Item, { kind: 'ray' }>, ctx: RenderContext): void {
-  const action = liveActionOf(item) as RayAction;
-  const ray = bend(action);
-  const svg = createSvg(el, 'svg', { viewBox: '0 0 420 260', class: 'dsh-grind-wb-svg' });
-  svg.setAttribute('data-label', action.label ?? 'ray');
-  const cx = 210, cy = 130, len = 105;
-  createSvg(svg, 'rect', { x: 0, y: cy, width: 420, height: 130, fill: 'var(--color-blue, #4a90e2)', 'fill-opacity': action.to === 'air' ? 0.06 : 0.14, stroke: 'none' });
-  createSvg(svg, 'line', { x1: 10, y1: cy, x2: 410, y2: cy, stroke: 'currentColor', 'stroke-width': 2 });
-  createSvg(svg, 'line', { x1: cx, y1: 14, x2: cx, y2: 246, stroke: 'var(--text-muted)', 'stroke-dasharray': '5 4', 'stroke-width': 1.2 });
-  const radIn = action.angle * Math.PI / 180;
-  createSvg(svg, 'line', {
-    x1: cx - Math.sin(radIn) * len, y1: cy - Math.cos(radIn) * len, x2: cx, y2: cy,
-    stroke: '#f2b705', 'stroke-width': 3.2, 'data-spot': 'ray-in',
-  });
-  createSvg(svg, 'line', {
-    x1: cx, y1: cy, x2: cx + Math.sin(radIn) * len, y2: cy - Math.cos(radIn) * len,
-    stroke: '#f2b705', 'stroke-width': 1.6, 'stroke-opacity': Math.max(0.18, Math.min(1, ray.back * 3)), 'stroke-dasharray': '4 3',
-  });
-  if (ray.out !== null) {
-    const radOut = ray.out * Math.PI / 180;
-    createSvg(svg, 'line', {
-      x1: cx, y1: cy, x2: cx + Math.sin(radOut) * len, y2: cy + Math.cos(radOut) * len,
-      stroke: '#f2b705', 'stroke-width': 3, 'data-spot': 'ray-out',
-    });
-    svgText(svg, cx + 12, cy + 42, `${Number(ray.out.toFixed(1))}°`, 'start', 12);
-  } else {
-    svgText(svg, cx + 12, cy + 24, ctx.locale === 'zh' ? '全反射' : 'Total reflection', 'start', 12);
-  }
-  svgText(svg, cx - Math.sin(radIn) * len * 0.6, cy - Math.cos(radIn) * len * 0.6 - 8, `${action.angle}°`, 'end', 12);
-  svgText(svg, 12, 22, `${MEDIA[action.from][ctx.locale]} n=${INDEX[action.from]}`, 'start', 12);
-  svgText(svg, 12, 246, `${MEDIA[action.to][ctx.locale]} n=${INDEX[action.to]}`, 'start', 12);
-  if (action.label) svgText(svg, 300, 22, action.label, 'start', 12);
+  ctx.owner.register(() => board.destroy());
 }
 
 function renderPhysics(el: HTMLElement, item: Extract<Item, { kind: 'physics' }>, ctx: RenderContext): void {
@@ -817,22 +604,14 @@ function renderAsk(el: HTMLElement, item: Extract<Item, { kind: 'ask' }>, ctx: R
 
 function renderMathInto(parent: HTMLElement, tex: string, display: boolean): void {
   try {
-    katex.render(tex, parent, { displayMode: display, throwOnError: false, trust: false, strict: 'ignore' });
+    katex.render(tex, parent, { displayMode: display, output: 'mathml', throwOnError: false, trust: false, strict: 'ignore' });
   } catch {
     parent.textContent = tex;
   }
 }
 
 export function renderInlineMath(parent: HTMLElement, text: string): void {
-  const doc = parent.ownerDocument;
-  const parts = text.split(/\$([^$\n]+)\$/g);
-  parts.forEach((part, index) => {
-    if (!part) return;
-    if (index % 2 === 1) {
-      const span = parent.appendChild(doc.createElement('span'));
-      renderMathInto(span, part, false);
-    } else parent.appendChild(doc.createTextNode(part));
-  });
+  parent.appendChild(createLine(parent.ownerDocument, text));
 }
 
 function button(parent: HTMLElement, owner: Component, text: string, onClick: () => void, className?: string): HTMLButtonElement {
@@ -840,7 +619,7 @@ function button(parent: HTMLElement, owner: Component, text: string, onClick: ()
   const el = doc.createElement('button');
   el.type = 'button';
   el.textContent = text;
-  if (className) el.className = className;
+  el.className = className ? `dt2-btn ${className}` : 'dt2-btn';
   parent.appendChild(el);
   owner.registerDomEvent(el, 'click', onClick);
   return el;
@@ -864,12 +643,6 @@ function createSvg<K extends keyof SVGElementTagNameMap>(
   const el = svg(parent.ownerDocument, tag, attrs);
   parent.appendChild(el);
   return el;
-}
-
-function svgText(parent: Element, x: number, y: number, text: string, anchor: 'start' | 'middle' | 'end', size: number): void {
-  createSvg(parent, 'text', {
-    x, y, 'text-anchor': anchor, 'font-size': size, fill: 'currentColor',
-  }).textContent = text;
 }
 
 function plainUnits(units: readonly Unit[]): string {
