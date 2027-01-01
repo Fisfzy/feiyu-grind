@@ -180,11 +180,6 @@ export class GrindView extends ItemView {
     const chromeScope = this.addChild(new ObsidianComponent());
     this.chromeScope = chromeScope;
     this.topbarEl = root.appendChild(createDiv({ className: grindClass('topbar') }, root.ownerDocument));
-    this.breadcrumbEl = this.topbarEl.appendChild(
-      createDiv({ className: grindClass('breadcrumbs'), attrs: { role: 'navigation' } }, root.ownerDocument),
-    );
-    this.bodyEl = root.appendChild(createDiv({ className: grindClass('route-body') }, root.ownerDocument));
-
     this.backButton = this.controls.button(this.topbarEl, chromeScope, {
       text: this.i18n.t('nav.back'),
       ariaLabel: this.i18n.t('nav.back'),
@@ -193,6 +188,10 @@ export class GrindView extends ItemView {
         this.back();
       },
     });
+    this.breadcrumbEl = this.topbarEl.appendChild(
+      createDiv({ className: grindClass('breadcrumbs'), attrs: { role: 'navigation' } }, root.ownerDocument),
+    );
+    this.bodyEl = root.appendChild(createDiv({ className: grindClass('route-body') }, root.ownerDocument));
 
     const homeAction = (this as unknown as { addAction?: (icon: string, title: string, cb: () => void) => HTMLElement }).addAction;
     if (typeof homeAction === 'function') {

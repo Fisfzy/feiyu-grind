@@ -145,7 +145,6 @@ export class SampleCard extends Component {
     const frame = this.frames[this.stepIndex]!;
     const wrap = make(doc, 'div');
     wrap.setAttribute('data-peek-step', String(this.stepIndex));
-    wrap.appendChild(make(doc, 'p', undefined, this.copy.sampleTitle));
     for (const line of frame.board) {
       const item = make(doc, 'p');
       item.appendChild(this.design.createLine(doc, line));

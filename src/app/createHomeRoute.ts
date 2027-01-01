@@ -12,6 +12,7 @@ import type { LibraryBook, LibraryShelf } from '../core/library';
 import type { Chapter, Span } from '../core/model/book/types';
 import type { Course } from '../core/model/course/types';
 import type { ActivityDay } from '../core/model/study';
+import { parseVoiceChoice } from '../core/model/tts-types';
 import type { VoiceSuite } from '../core/voice/suite';
 import type { TextbookService, WebCourseService } from '../core/web';
 import type { VaultRepositories } from '../platform/vault';
@@ -74,6 +75,31 @@ function formatModelLabel(settings: GrindSettings): string {
     }
   }
   return settings.locale === 'zh' ? `模型：${display}` : `Model: ${display}`;
+}
+
+function voiceSummary(suite: VoiceSuite | undefined, locale: GrindSettings['locale']): HomeVoiceSummary {
+  const choice = parseVoiceChoice(suite?.prefs.voice ?? 'system');
+  const zh = locale === 'zh';
+  let name: string | undefined;
+  switch (choice.provider) {
+    case 'system':
+    case 'sapi':
+      name = choice.name;
+      break;
+    case 'deepseek':
+      name = choice.voice === 'stella' ? (zh ? '海星' : 'Stella') : (zh ? '暗潮' : 'Tide');
+      break;
+    case 'gptsovits':
+      name = suite?.store.config.gptsovits.voices.find((voice) => voice.id === choice.voiceId)?.name || 'GPT-SoVITS';
+      break;
+    case 'openai': {
+      const endpoint = suite?.store.config.openai.find((item) => item.id === choice.endpointId);
+      name = endpoint?.voices.find((voice) => voice.id === choice.voiceId)?.name || endpoint?.name || (zh ? '自定义' : 'Custom');
+      break;
+    }
+  }
+  if (!name) return { label: zh ? '声音：系统' : 'Voice: System', active: false };
+  return { label: zh ? `声音：${name}` : `Voice: ${name}`, active: true };
 }
 
 function openObsidianPluginSettings(app: App): void {
@@ -160,22 +186,12 @@ export function createDshHomeRouteRenderer(options: CreateHomeRouteOptions): Rou
       };
     };
 
-    const getVoiceSummary = (): HomeVoiceSummary => {
-      const settings = options.getSettings();
-      const prefs = options.voiceSuite?.prefs;
-      const isZh = settings.locale === 'zh';
-      if (!prefs || prefs.voice === 'system') {
-        return { label: isZh ? '声音：系统' : 'Voice: System', active: false };
-      }
-      return { label: isZh ? `声音：${prefs.voice}` : `Voice: ${prefs.voice}`, active: true };
-    };
-
     const provider: HomeDataProvider = {
       listTopics: (signal) => options.module.course.listStudyTopics(signal),
       loadActivity,
       loadRecall: (signal) => options.module.course.recall.view(undefined, signal),
       getModelSummary,
-      getVoiceSummary,
+      getVoiceSummary: () => voiceSummary(options.voiceSuite, options.getSettings().locale),
       openModelPicker: () => {
         new HomeModelModal({
           app: options.app,
@@ -184,14 +200,20 @@ export function createDshHomeRouteRenderer(options: CreateHomeRouteOptions): Rou
           onOpenPluginSettings: () => openObsidianPluginSettings(options.app),
         }).open();
       },
-      openVoiceSettings: () => {
-        new HomeVoiceModal({
+      openVoiceSettings: () => new Promise<void>((resolve) => {
+        class VoicePicker extends HomeVoiceModal {
+          override onClose(): void {
+            super.onClose();
+            resolve();
+          }
+        }
+        new VoicePicker({
           app: options.app,
           suite: options.voiceSuite,
           locale: options.getSettings().locale,
           onOpenPluginSettings: () => openObsidianPluginSettings(options.app),
         }).open();
-      },
+      }),
       openSettings: () => {
         openObsidianPluginSettings(options.app);
       },
@@ -313,7 +335,7 @@ export function createDshHomeRouteRenderer(options: CreateHomeRouteOptions): Rou
         const panel = new WebCoursesComponent(host, {
           service: options.webCourses,
           locale: options.getSettings().locale,
-          startOpen: true,
+          embedded: true,
           controls: ctx.controls,
           onAdopt: (result) => {
             const id = result.libraryBookId ?? result.book.id;

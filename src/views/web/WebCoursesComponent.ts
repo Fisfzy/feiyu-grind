@@ -4,8 +4,8 @@ import type { CourseOffer, CourseOffers, SearchHitSummary, WebAdoption, WebLocal
 import type { WebCourseService } from '../../core/web/service';
 import type { ButtonControl, ShellControlFactory } from '../shared/controls';
 import { createShellControls } from '../shared/controls';
-import { clearChildren, createDiv, createEl, createSpan, grindClass } from '../shared/dom';
-import { type WebCopy,webCopy } from './webText';
+import { clearChildren, createDiv, createEl, createSpan } from '../shared/dom';
+import { type WebCopy, webCopy } from './webText';
 
 /** Like a URL, not a bare subject such as "C++", "node.js" or "6.824". */
 export const isLink = (text: string): boolean =>
@@ -33,6 +33,8 @@ export interface WebCoursesOptions {
   readonly locale?: WebLocale | undefined;
   readonly topic?: string | undefined;
   readonly startOpen?: boolean | undefined;
+  /** The composer supplies the toggle and the panel. */
+  readonly embedded?: boolean | undefined;
   readonly controls?: ShellControlFactory | undefined;
   readonly onAdopt?: ((result: WebAdoption) => Promise<void> | void) | undefined;
 }
@@ -80,8 +82,8 @@ export class WebCoursesComponent extends ObsidianComponent {
     this.controls = options.controls ?? createShellControls();
     this.locale = options.locale ?? 'zh';
     this.copy = webCopy(this.locale);
-    this.open = options.startOpen ?? false;
-    this.el = parentEl.appendChild(createDiv({ className: grindClass('web') }, parentEl.ownerDocument));
+    this.open = options.embedded || (options.startOpen ?? false);
+    this.el = parentEl.appendChild(createDiv({ className: options.embedded ? 'dt2-web-embedded' : 'dt2-web' }, parentEl.ownerDocument));
   }
 
   get topicText(): string {
@@ -134,25 +136,27 @@ export class WebCoursesComponent extends ObsidianComponent {
     clearChildren(this.el);
     this.contentEl = undefined;
     this.readButton = undefined;
-    const header = createDiv({ className: grindClass('web-header') }, this.el.ownerDocument);
-    this.el.appendChild(header);
-    this.controls.button(header, this, {
-      text: this.copy.open,
-      className: grindClass('web-toggle'),
-      onClick: () => {
-        this.open = !this.open;
-        this.offer = undefined;
-        this.renderShell();
-        if (this.open) this.scheduleOffers(0);
-      },
-    });
-    header.querySelector('button')?.setAttribute('data-action', 'web-open');
-    header.querySelector('button')?.setAttribute('aria-expanded', String(this.open));
-
-    if (!this.open) return;
-    const panel = createDiv({ className: grindClass('web-panel'), attrs: { 'data-dsh-web': '' } }, this.el.ownerDocument);
-    this.el.appendChild(panel);
-    const askRow = createDiv({ className: grindClass('web-ask') }, this.el.ownerDocument);
+    const doc = this.el.ownerDocument;
+    let panel = this.el;
+    if (!this.options.embedded) {
+      const toggle = this.controls.button(this.el, this, {
+        text: this.copy.open,
+        className: 'dt2-btn dt2-btn-quiet',
+        onClick: () => {
+          this.open = !this.open;
+          this.offer = undefined;
+          this.renderShell();
+          if (this.open) this.scheduleOffers(0);
+        },
+      });
+      toggle.el.setAttribute('data-action', 'web-open');
+      toggle.el.setAttribute('aria-expanded', String(this.open));
+      this.el.toggleAttribute('data-open', this.open);
+      if (!this.open) return;
+      panel = this.el.appendChild(createDiv({ className: 'dt2-web-panel', attrs: { 'data-dt2-web': '' } }, doc));
+    }
+    panel.setAttribute('data-dsh-web', '');
+    const askRow = createDiv({ className: 'dt2-web-ask' }, doc);
     panel.appendChild(askRow);
     const input = this.controls.text(askRow, this, {
       value: this.topicText,
@@ -170,17 +174,19 @@ export class WebCoursesComponent extends ObsidianComponent {
       },
     });
     input.el.maxLength = 400;
+    input.el.inputMode = 'search';
+    input.el.classList.add('dt2-input');
     input.el.setAttribute('data-input', 'web');
+    input.el.setAttribute('data-dt2-input', 'web');
 
     const readButton = this.controls.button(askRow, this, {
       text: this.copy.read,
-      cta: true,
-      className: grindClass('web-read'),
+      className: 'dt2-btn dt2-btn-accent',
       onClick: () => this.startUrlRead(this.topicText),
     });
     readButton.el.setAttribute('data-action', 'web-read');
     this.readButton = readButton;
-    this.contentEl = createDiv({ className: grindClass('web-content') }, this.el.ownerDocument);
+    this.contentEl = createDiv({ className: 'dt2-web-content' }, doc);
     panel.appendChild(this.contentEl);
     this.renderContent();
   }
@@ -232,12 +238,14 @@ export class WebCoursesComponent extends ObsidianComponent {
     const link = extracted !== undefined;
     const offer = this.matchingOffer();
 
-    if (this.readButton) this.readButton.el.hidden = !link;
+    if (this.readButton) {
+      this.readButton.el.hidden = !link;
+      this.readButton.setDisabled(!link || this.busy === 'add');
+    }
+    content.appendChild(createEl('small', { text: this.copy.free }, doc));
     if (link) {
-      content.appendChild(createEl('small', { text: this.copy.free }, doc));
-      if (this.directChecked && !this.directKnown) content.appendChild(createEl('small', { className: grindClass('web-offline'), text: ` ${this.copy.offline}` }, doc));
+      if (this.directChecked && !this.directKnown) content.appendChild(createEl('small', { text: this.copy.offline }, doc));
     } else {
-      content.appendChild(createEl('small', { text: this.copy.free }, doc));
       if (offer && offer.courses.length > 0) this.renderGuideCourses(content, offer.courses);
       if (offer && offer.query !== undefined) {
         if (offer.direct) this.renderPaidSearchBox(content, offer.query);
@@ -250,7 +258,7 @@ export class WebCoursesComponent extends ObsidianComponent {
 
     if (this.errorCode) {
       const said = this.errorCode === 'ds-refused' ? this.copy.refused : this.copy.trouble[this.errorCode] ?? this.copy.trouble['ds-failed']!;
-      const alert = createEl('p', { className: `dsh-grind-error ${grindClass('web-error')}`, text: said, attrs: { role: 'alert' } }, doc);
+      const alert = createEl('p', { className: 'dt2-error', text: said, attrs: { role: 'alert' } }, doc);
       content.appendChild(alert);
     }
 
@@ -258,7 +266,7 @@ export class WebCoursesComponent extends ObsidianComponent {
 
     if (this.adopted.length > 0) {
       const last = this.adopted[this.adopted.length - 1]!;
-      const summary = createDiv({ className: grindClass('web-adopted'), attrs: { 'data-source': '' } }, doc);
+      const summary = createDiv({ className: 'dt2-web-adopted', attrs: { 'data-source': '' } }, doc);
       summary.appendChild(
         createSpan({
           text: `${this.copy.pages(last.site.parts.length)}${last.site.by === 'deepseek' ? ` · ${this.copy.paid}` : ` · ${this.copy.directBy}`} · ${last.book.pages} ${this.locale === 'zh' ? '段' : 'parts'}`,
@@ -274,7 +282,7 @@ export class WebCoursesComponent extends ObsidianComponent {
 
   private renderGuideCourses(parent: HTMLElement, courses: readonly CourseOffer[]): void {
     const doc = this.el.ownerDocument;
-    const section = createEl('section', { className: grindClass('web-guide') }, doc);
+    const section = createEl('section', {}, doc);
     const heading = createEl('h4', { text: `${this.copy.guide} ` }, doc);
     heading.appendChild(createEl('a', { text: `${this.copy.guideFrom} ↗`, attrs: { href: 'https://csdiy.wiki', target: '_blank', rel: 'noopener noreferrer' } }, doc));
     section.appendChild(heading);
@@ -294,17 +302,17 @@ export class WebCoursesComponent extends ObsidianComponent {
 
   private renderPaidSearchBox(parent: HTMLElement, query: string): void {
     const doc = this.el.ownerDocument;
-    const box = createDiv({ className: grindClass('web-paid-box') }, doc);
+    const box = createDiv({ className: 'dt2-web-paid' }, doc);
     const hits = this.found && this.found.query === query ? this.found.hits : undefined;
     const searching = this.busy === 'search';
     const button = this.controls.button(box, this, {
       text: searching ? this.copy.searching : this.copy.search,
-      className: grindClass('web-search'),
+      className: 'dt2-btn',
       disabled: searching || hits !== undefined,
       onClick: () => this.startPaidSearch(),
     });
     button.el.setAttribute('data-action', 'web-search');
-    const cost = createEl('p', { className: grindClass('web-cost'), attrs: { 'data-cost': '' } }, doc);
+    const cost = createEl('p', { attrs: { 'data-cost': '' } }, doc);
     cost.appendChild(createEl('b', { text: this.copy.cost }, doc));
     cost.appendChild(doc.createTextNode(` ${this.copy.sends} `));
     cost.appendChild(createEl('bdi', { text: query }, doc));
@@ -314,7 +322,7 @@ export class WebCoursesComponent extends ObsidianComponent {
 
   private renderHits(parent: HTMLElement, hits: readonly SearchHitSummary[]): void {
     const doc = this.el.ownerDocument;
-    const section = createEl('section', { className: grindClass('web-hits'), attrs: { 'aria-live': 'polite' } }, doc);
+    const section = createEl('section', { attrs: { 'aria-live': 'polite' } }, doc);
     section.appendChild(createEl('h4', { text: hits.length > 0 ? this.copy.hits : this.copy.empty }, doc));
     const list = createEl('ul', {}, doc);
     for (const hit of hits) {
@@ -335,7 +343,7 @@ export class WebCoursesComponent extends ObsidianComponent {
     item: { title: string; facts: string; about?: string | undefined; url: string; onTake?: (() => void) | undefined },
   ): void {
     const doc = this.el.ownerDocument;
-    const li = createEl('li', { className: grindClass('web-item') }, doc);
+    const li = createEl('li', { className: 'dt2-web-item' }, doc);
     const info = createDiv({}, doc);
     info.appendChild(createEl('b', { text: item.title }, doc));
     if (item.facts) info.appendChild(createEl('small', { text: item.facts }, doc));
@@ -348,7 +356,7 @@ export class WebCoursesComponent extends ObsidianComponent {
       this.controls
         .button(actions, this, {
           text: already ? this.copy.taken : this.copy.take,
-          className: grindClass('web-take'),
+          className: 'dt2-btn',
           disabled: already || this.busy === 'add',
           onClick: item.onTake,
         })
@@ -361,13 +369,13 @@ export class WebCoursesComponent extends ObsidianComponent {
   private renderTroubleRetry(parent: HTMLElement, trouble: PendingTrouble): void {
     if (trouble.code !== 'web-thin' && trouble.code !== 'web-closed' && trouble.code !== 'web-pdf' && !trouble.code.startsWith('ds-')) return;
     const doc = this.el.ownerDocument;
-    const wrap = createDiv({ className: grindClass('web-retry') }, doc);
+    const wrap = createDiv({ className: 'dt2-web-retry' }, doc);
     wrap.appendChild(createSpan({ text: `${this.copy.pdf} ` }, doc));
     if (!trouble.paidTried && trouble.direct) {
       this.controls
         .button(wrap, this, {
           text: this.copy.again,
-          className: grindClass('web-paid'),
+          className: 'dt2-btn-link',
           disabled: this.busy !== 'idle',
           onClick: () => this.startPaidRead(trouble.url),
         })

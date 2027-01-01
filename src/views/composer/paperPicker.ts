@@ -263,9 +263,8 @@ class PaperCard {
   private readonly doc: Document;
   private readonly kit: DesignKit;
   private frontKey = '';
-  private progressEl: HTMLParagraphElement | undefined;
-  private hintEl: HTMLParagraphElement | undefined;
-  private scanBtn: HTMLButtonElement | undefined;
+  private progress: { el: HTMLParagraphElement; label: HTMLSpanElement; fill: HTMLElement } | undefined;
+  private scan: { el: HTMLDivElement; hint: HTMLParagraphElement; button: HTMLButtonElement } | undefined;
   private segEl: HTMLDivElement | undefined;
   private segKey = '';
   private toc: TocView | undefined;
@@ -357,42 +356,57 @@ class PaperCard {
       }
     }
 
-    const running = typeof book.progress === 'number' && (phase === 'reading' || phase === 'scanning');
-    if (running) {
-      this.progressEl ??= createEl('p', {}, this.doc);
-      if (this.progressEl.parentElement !== this.head) this.statusEl.after(this.progressEl);
-      this.progressEl.setAttribute('data-dt2-progress', phase);
-      this.progressEl.replaceChildren(createSpan({ attrs: { role: 'status' }, text: `${Math.round(Math.min(1, Math.max(0, book.progress ?? 0)) * 100)}%` }, this.doc));
-    } else {
-      this.progressEl?.remove();
-      this.progressEl = undefined;
+    this.drawScan(book, phase, copy);
+    this.drawProgress(book, phase);
+  }
+
+  private drawScan(book: ComposerBookItem, phase: Phase, copy: ComposerCopy): void {
+    if (phase !== 'unread' && phase !== 'scanning') {
+      this.scan?.el.remove();
+      this.scan = undefined;
+      return;
     }
-    // A scan nobody has read yet: offer local offline OCR and say what it costs
-    if (phase === 'unread' || phase === 'scanning') {
-      if (phase === 'unread') {
-        this.hintEl ??= createEl('p', {}, this.doc);
-        if (this.hintEl.parentElement !== this.head) (this.progressEl ?? this.statusEl).after(this.hintEl);
-        this.hintEl.textContent = book.error
-          ? `${books.scan.whole(book.pages ?? 0, book.kind === 'photos')} ${book.error}`
-          : books.scan.whole(book.pages ?? 0, book.kind === 'photos');
-        this.scanBtn ??= createEl('button', { className: 'dt2-btn dt2-btn-quiet', attrs: { type: 'button', 'data-dt2-action': 'read-scan' } }, this.doc);
-        this.scanBtn.textContent = books.scan.read(book.pages ?? 0);
-        this.scanBtn.disabled = typeof book.progress === 'number';
-        if (!this.scanBtn.parentElement) (this.hintEl ?? this.statusEl).after(this.scanBtn);
-      } else {
-        this.hintEl?.remove();
-        this.hintEl = undefined;
-        this.scanBtn ??= createEl('button', { className: 'dt2-btn dt2-btn-quiet', attrs: { type: 'button', 'data-dt2-action': 'read-scan' } }, this.doc);
-        this.scanBtn.textContent = books.scan.reading;
-        this.scanBtn.disabled = true;
-        if (!this.scanBtn.parentElement) this.statusEl.after(this.scanBtn);
-      }
-    } else {
-      this.hintEl?.remove();
-      this.hintEl = undefined;
-      this.scanBtn?.remove();
-      this.scanBtn = undefined;
+    if (!this.scan) {
+      const el = createDiv({ className: 'dt2-scan', attrs: { 'data-whole': '' } }, this.doc);
+      const hint = createEl('p', {}, this.doc);
+      const ways = createDiv({ className: 'dt2-scan-ways' }, this.doc);
+      const button = createEl('button', { className: 'dt2-btn dt2-btn-accent', attrs: { type: 'button', 'data-dt2-action': 'read-scan' } }, this.doc);
+      ways.appendChild(button);
+      el.append(hint, ways);
+      this.el.appendChild(el);
+      this.scan = { el, hint, button };
     }
+    const { el, hint, button } = this.scan;
+    hint.textContent = copy.books.scan.whole(book.pages ?? 0, book.kind === 'photos');
+    const error = el.querySelector('[role="alert"]');
+    if (!book.error) error?.remove();
+    else if (!error) hint.after(createEl('p', { attrs: { role: 'alert' }, text: book.error }, this.doc));
+    else if (error.textContent !== book.error) error.textContent = book.error;
+    button.textContent = phase === 'scanning' ? copy.books.scan.reading : copy.books.scan.read(book.pages ?? 0);
+    button.disabled = typeof book.progress === 'number';
+  }
+
+  private drawProgress(book: ComposerBookItem, phase: Phase): void {
+    if (typeof book.progress !== 'number' || (phase !== 'reading' && phase !== 'scanning')) {
+      this.progress?.el.remove();
+      this.progress = undefined;
+      return;
+    }
+    if (!this.progress) {
+      const el = createEl('p', {}, this.doc);
+      const label = createSpan({ attrs: { role: 'status' } }, this.doc);
+      const bar = createSpan({ className: 'dt2-paper-bar', attrs: { 'aria-hidden': 'true' } }, this.doc);
+      const fill = bar.appendChild(createEl('i', {}, this.doc));
+      el.append(label, bar);
+      this.progress = { el, label, fill };
+    }
+    const { el, label, fill } = this.progress;
+    const host = this.scan?.el ?? this.head;
+    if (el.parentElement !== host) host.appendChild(el);
+    el.setAttribute('data-dt2-progress', phase);
+    const percent = `${Math.round(Math.min(1, Math.max(0, book.progress)) * 100)}%`;
+    if (label.textContent !== percent) label.textContent = percent;
+    fill.style.setProperty('width', percent);
   }
 
   /** `error` is what the host said; a bare trouble code is said in the learner's own words. */
@@ -452,9 +466,7 @@ class PaperCard {
       const ask = lax === 'exam' ? books.exam.which : lax === 'article' ? books.article.lookup : book.kind === 'web' ? books.whichWeb : books.which;
       this.toc.update(book.toc ?? [], ask, book.kind, copy, locale);
     } else if (key === 'pages') {
-      // No contents found: it is learned by the sheets, said as a range
-      const spans = selectedPagesOf(book);
-      body.replaceChildren(createSpan({ text: spans.length === 0 ? books.noChapters : spans.map(([from, to]) => pageName({ kind: book.kind }, from, to, locale)).join(locale === 'zh' ? '、' : ', ') }, this.doc));
+      this.drawPages(body, book, ctx);
     } else if (key === 'exam') {
       body.querySelector(':scope > small')?.remove();
       body.replaceChildren(createEl('p', { text: books.exam.later }, this.doc));
@@ -462,6 +474,38 @@ class PaperCard {
     } else {
       body.replaceChildren(createEl('small', { text: books.article.next }, this.doc));
     }
+  }
+
+  private drawPages(body: HTMLElement, book: ComposerBookItem, { copy, locale }: CardContext): void {
+    const spans = selectedPagesOf(book);
+    const pages = book.pages ?? 0;
+    if (!pages || !spans.length) {
+      body.textContent = spans.map(([from, to]) => pageName(book, from, to, locale)).join(locale === 'zh' ? '、' : ', ');
+      return;
+    }
+    const { books } = copy;
+    // Keep the actual controls in place during draft edits and when tabbing between bounds.
+    if (body.lang !== locale || body.querySelectorAll('input').length !== spans.length * 2) {
+      body.lang = locale;
+      body.replaceChildren(createSpan({ text: books.noChapters }, this.doc));
+      for (const [index] of spans.entries()) {
+        const field = (edge: 'from' | 'to') => createEl('input', {
+          className: 'dt2-input',
+          attrs: { type: 'number', min: '1', 'aria-label': books[edge], 'data-range': String(index), 'data-edge': edge },
+        }, this.doc);
+        if (index > 0) body.append(locale === 'zh' ? '、' : ', ');
+        body.append(field('from'), createSpan({ text: books.until }, this.doc), field('to'));
+      }
+    }
+    const bounds = spans.flat();
+    body.querySelectorAll('input').forEach((input, index) => {
+      input.max = String(pages);
+      const value = String(bounds[index]);
+      if (input.defaultValue !== value) {
+        input.defaultValue = value;
+        input.value = value;
+      }
+    });
   }
 }
 
@@ -584,6 +628,13 @@ export class PaperPickerComponent extends ObsidianComponent {
     this.register(this.store.subscribe(() => this.render()));
     this.registerDomEvent(this.el, 'click', (event) => this.onClick(event));
     this.registerDomEvent(this.el, 'change', (event) => this.onChange(event));
+    this.registerDomEvent(this.el, 'keydown', (event) => {
+      const field = elementOf(event)?.closest<HTMLInputElement>('.dt2-toc-pages > input');
+      if (field && event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        field.blur();
+      }
+    });
     this.render();
   }
 
@@ -944,7 +995,7 @@ export class PaperPickerComponent extends ObsidianComponent {
   private entry(option: ComposerVaultNoteOption, copy: ComposerCopy): HTMLLIElement {
     const doc = this.el.ownerDocument;
     const li = createEl('li', {}, doc);
-    const label = createSpan({ text: option.title }, doc);
+    const label = createSpan({ text: option.title, title: option.path }, doc);
     if (option.kind === 'folder') {
       const button = createEl('button', { className: 'dt2-obsidian-entry', attrs: { type: 'button', 'data-dt2-action': 'obsidian-folder', 'data-dt2-path': option.path, title: copy.obsidian.importFolder } }, doc);
       button.append(this.kit.createIcon(doc, 'folder', 16), label, createEl('small', { text: copy.obsidian.folderHint }, doc));
@@ -1113,6 +1164,23 @@ export class PaperPickerComponent extends ObsidianComponent {
       const [file] = [...(target.files ?? [])];
       target.value = '';
       if (file && this.importCourse) void this.importCourse(file);
+      return;
+    }
+    if (target.matches('.dt2-toc-pages > input[type="number"]')) {
+      const id = this.cardOf(target)?.id;
+      const book = this.store.getSnapshot().books.find((one) => one.id === id);
+      if (!book?.pages || book.toc?.length) return;
+      const spans = selectedPagesOf(book);
+      const index = Number(target.dataset.range);
+      const range = spans[index];
+      if (!range) return;
+      const start = target.dataset.edge === 'from';
+      const value = Number.isFinite(target.valueAsNumber)
+        ? Math.min(book.pages, Math.max(1, Math.round(target.valueAsNumber)))
+        : range[start ? 0 : 1];
+      target.value = String(value);
+      spans[index] = start ? [value, Math.max(value, range[1])] : [Math.min(range[0], value), value];
+      this.store.updateBook({ ...book, selectedPages: spans });
       return;
     }
     // Notes ticked in the vault panel

@@ -6,8 +6,8 @@ import type { WebLocale } from '../../core/web/service';
 import type { OnlineBookResult, TextbookService } from '../../core/web/textbook-service';
 import type { ShellControlFactory } from '../shared/controls';
 import { createShellControls } from '../shared/controls';
-import { clearChildren, createDiv, createEl, grindClass } from '../shared/dom';
-import { BOOK_ACCESS_LABELS, BOOK_LEVEL_LABELS, BOOK_PACE_LABELS, type TextbookCopy,textbookCopy } from './webText';
+import { clearChildren, createDiv, createEl } from '../shared/dom';
+import { BOOK_ACCESS_LABELS, BOOK_LEVEL_LABELS, BOOK_PACE_LABELS, type TextbookCopy, textbookCopy } from './webText';
 
 export interface TextbookRecommendOptions {
   readonly service: TextbookService;
@@ -39,7 +39,7 @@ export class TextbookRecommendComponent extends ObsidianComponent {
     this.controls = options.controls ?? createShellControls();
     this.locale = options.locale ?? options.course.locale;
     this.copy = textbookCopy(this.locale);
-    this.el = parentEl.appendChild(createDiv({ className: grindClass('textbook-recommend') }, parentEl.ownerDocument));
+    this.el = parentEl.appendChild(createDiv({ className: 'dt2-book-desk' }, parentEl.ownerDocument));
   }
 
   override onload(): void {
@@ -67,15 +67,17 @@ export class TextbookRecommendComponent extends ObsidianComponent {
     const cards = selection.cards ?? [];
     const localeIndex = this.locale === 'zh' ? 0 : 1;
 
+    this.el.appendChild(createEl('h2', { className: 'dt2-book-heading', text: this.copy.heading }, doc));
     if (cards.length === 0) {
-      this.el.appendChild(createEl('p', { className: grindClass('biblio-empty'), text: this.copy.localEmpty }, doc));
+      this.el.appendChild(createEl('p', { className: 'dt2-muted', text: this.copy.localEmpty }, doc));
+    } else {
+      const list = this.el.appendChild(createDiv({ className: 'dt2-biblios' }, doc));
+      for (const [index, book] of cards.entries()) {
+        list.appendChild(this.cardEl(book, index === 0, topic, selection.pace ?? 'start', localeIndex));
+      }
     }
 
-    for (const [index, book] of cards.entries()) {
-      this.el.appendChild(this.cardEl(book, index === 0, topic, selection.pace ?? 'start', localeIndex));
-    }
-
-    this.el.appendChild(createEl('p', { className: grindClass('biblio-privacy'), text: this.copy.noAutoDownload }, doc));
+    this.el.appendChild(createEl('p', { className: 'dt2-muted', text: this.copy.noAutoDownload }, doc));
 
     const preview = this.options.service.previewOnline(this.options.course);
     if (preview) this.renderOnlineSearch(preview.query);
@@ -83,7 +85,7 @@ export class TextbookRecommendComponent extends ObsidianComponent {
 
   private renderOnlineSearch(query: string): void {
     const doc = this.el.ownerDocument;
-    const section = createDiv({ className: grindClass('biblio-search') }, doc);
+    const section = this.el.appendChild(createDiv({ className: 'dt2-book-search' }, doc));
     const label = createEl('p', {}, doc);
     label.appendChild(doc.createTextNode(`${this.copy.searchUse} `));
     label.appendChild(createEl('bdi', { text: query }, doc));
@@ -91,27 +93,27 @@ export class TextbookRecommendComponent extends ObsidianComponent {
 
     const button = this.controls.button(section, this, {
       text: this.busy ? this.copy.searchingOnline : this.copy.searchOnline,
-      className: grindClass('find-online'),
+      className: 'dt2-btn',
       disabled: this.busy,
       onClick: () => this.runOnlineSearch(),
     });
     button.el.setAttribute('data-action', 'find-online');
 
     if (this.online) {
-      section.appendChild(
+      this.el.appendChild(
         createEl('p', {
-          className: grindClass('biblio-search-status'),
+          className: this.online.status === 'failed' ? 'dt2-error' : 'dt2-muted',
           text: this.copy.statuses[this.online.status] ?? this.copy.statuses['failed']!,
           attrs: { role: 'status', 'data-search': this.online.status },
         }, doc),
       );
-      const list = createDiv({ className: grindClass('biblio-online-results') }, doc);
+      if (this.online.books.length === 0) return;
+      const list = createDiv({ className: 'dt2-biblios', attrs: { 'data-online': '' } }, doc);
       for (const book of this.online.books) {
         list.appendChild(this.cardEl(book, false, '', 'start', this.locale === 'zh' ? 0 : 1));
       }
-      section.appendChild(list);
+      this.el.appendChild(list);
     }
-    this.el.appendChild(section);
   }
 
   private runOnlineSearch(): void {
@@ -149,7 +151,7 @@ export class TextbookRecommendComponent extends ObsidianComponent {
     const paces = BOOK_PACE_LABELS[this.locale];
     const chapter = topic ? book.chapters[topic]?.[i] : undefined;
 
-    const card = createEl('article', { className: grindClass('biblio'), attrs: { 'data-title-id': book.id } }, doc);
+    const card = createEl('article', { className: 'dt2-biblio', attrs: { 'data-title-id': book.id } }, doc);
     if (first) card.setAttribute('data-first', 'true');
     const accessText =
       book.access === 'download'
@@ -161,25 +163,23 @@ export class TextbookRecommendComponent extends ObsidianComponent {
           : book.access === 'online'
             ? zh ? '免费在线阅读' : 'Free online'
             : zh ? '未确认可下载' : 'Download unconfirmed';
-    card.appendChild(
-      createDiv({
-        className: grindClass('biblio-meta'),
-        text: `${first ? `${this.copy.best} · ` : ''}${zh ? (book.language === 'zh' ? '中文' : '英文') : (book.language === 'zh' ? 'Chinese' : 'English')} · ${levels[book.level] ?? book.level} · ${accessText}`,
-      }, doc),
-    );
+    const meta = card.appendChild(createDiv({ className: 'dt2-biblio-meta' }, doc));
+    if (first) meta.appendChild(createEl('strong', { text: this.copy.best }, doc));
+    const language = zh ? (book.language === 'zh' ? '中文' : '英文') : (book.language === 'zh' ? 'Chinese' : 'English');
+    meta.append(`${language} · ${levels[book.level] ?? book.level} · ${accessText}`);
     card.appendChild(createEl('h3', { text: book.title }, doc));
     card.appendChild(createEl('p', { text: book.why[i] ?? '' }, doc));
     if (first && book.level !== 'unspecified') {
-      card.appendChild(createEl('p', { className: `${grindClass('muted')} ${grindClass('biblio-needs')}`, text: `${this.copy.before} · ${book.needs[i] ?? ''}` }, doc));
+      card.appendChild(createEl('p', { className: 'dt2-biblio-needs', text: `${this.copy.before} · ${book.needs[i] ?? ''}` }, doc));
     }
     if (chapter) {
-      card.appendChild(createEl('p', { className: grindClass('biblio-start'), text: `${paces[pace] ?? pace} · ${chapter}` }, doc));
+      card.appendChild(createEl('p', { className: 'dt2-biblio-start', text: `${paces[pace] ?? pace} · ${chapter}` }, doc));
     }
 
-    const actions = createDiv({ className: grindClass('biblio-actions') }, doc);
+    const actions = createDiv({ className: 'dt2-biblio-actions' }, doc);
     actions.appendChild(
       createEl('a', {
-        className: first ? 'mod-cta' : '',
+        className: first ? 'dt2-btn dt2-btn-accent' : 'dt2-btn',
         text: `${labels[book.access] ?? this.copy.missing} ↗`,
         attrs: { href: book.url, target: '_blank', rel: 'noopener noreferrer' },
       }, doc),
@@ -189,18 +189,18 @@ export class TextbookRecommendComponent extends ObsidianComponent {
       const pdfLabel = book.pdfChapter
         ? zh ? `第 ${book.pdfChapter} 章 PDF` : `Ch. ${book.pdfChapter} PDF`
         : 'PDF';
-      actions.appendChild(createEl('a', { text: `${pdfLabel}${size}`, attrs: { href: book.pdf, target: '_blank', rel: 'noopener noreferrer' } }, doc));
+      actions.appendChild(createEl('a', { className: 'dt2-btn', text: `${pdfLabel}${size}`, attrs: { href: book.pdf, target: '_blank', rel: 'noopener noreferrer' } }, doc));
     }
     card.appendChild(actions);
 
     if (this.options.onUseBook) {
       this.controls.button(actions, this, {
         text: zh ? '用这本书' : 'Use this book',
-        className: grindClass('use-book'),
+        className: 'dt2-btn',
         onClick: () => {
           void Promise.resolve(this.options.onUseBook?.(book));
         },
-      });
+      }).el.setAttribute('data-action', 'use-book');
     }
 
     const details = createEl('details', {}, doc);

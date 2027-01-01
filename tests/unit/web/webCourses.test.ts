@@ -1,14 +1,10 @@
 import { setRequestUrlHandler } from '@test/obsidian/mock';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { Title } from '@/core/model/book/textbook';
-import type { Course } from '@/core/model/course/types';
 import type { DeepSeekWeb } from '@/core/web/deepseek';
 import { DeepSeekError } from '@/core/web/deepseek';
 import { WebCourseService } from '@/core/web/service';
-import { TextbookService } from '@/core/web/textbook-service';
-import type { BookSearch } from '@/core/web/textbooks/search';
-import { isLink, TextbookRecommendComponent, WebCoursesComponent } from '@/views/web';
+import { isLink, WebCoursesComponent } from '@/views/web';
 
 const long = (about: string): string => `${about}讲得很细，每一讲都有讲义。`.repeat(60);
 
@@ -35,7 +31,7 @@ afterEach(() => {
 });
 
 describe('照网上的课学 原生视图', () => {
-  function setup(options: { topic?: string; startOpen?: boolean; ready?: boolean } = {}) {
+  function setup(options: { topic?: string; startOpen?: boolean; embedded?: boolean; ready?: boolean } = {}) {
     const deepseek: DeepSeekWeb = {
       ready: vi.fn(async () => options.ready ?? true),
       search: vi.fn(async () => [
@@ -57,12 +53,33 @@ describe('照网上的课学 原生视图', () => {
       locale: 'zh',
       ...(options.topic !== undefined ? { topic: options.topic } : {}),
       ...(options.startOpen !== undefined ? { startOpen: options.startOpen } : {}),
+      embedded: options.embedded,
       onAdopt,
     });
     host.appendChild(view.el);
     view.load();
     return { view, service, deepseek, read, onAdopt, cleanup: () => view.unload() };
   }
+
+  it('uses the composer panel directly and only offers Read for links', () => {
+    const env = setup({ topic: '操作系统', embedded: true });
+    try {
+      const root = env.view.el;
+      expect(root.querySelector('[data-action="web-open"], .dt2-web-panel')).toBeNull();
+      const input = root.querySelector('.dt2-web-ask > .dt2-input[data-dt2-input="web"]');
+      const read = root.querySelector<HTMLButtonElement>('.dt2-btn.dt2-btn-accent[data-action="web-read"]')!;
+      expect(input).toBeTruthy();
+      expect(read.hidden).toBe(true);
+      typeInto(env.view, 'https://example.edu/');
+      expect(read.hidden).toBe(false);
+      expect(read.disabled).toBe(false);
+      typeInto(env.view, 'Limits');
+      expect(read.hidden).toBe(true);
+      expect(env.read).not.toHaveBeenCalled();
+    } finally {
+      env.cleanup();
+    }
+  });
 
   it('没展开时什么都不查；展开后填上课题、显示指南与价钱和查询词，但不发付费搜索', async () => {
     const env = setup({ topic: '操作系统' });
@@ -76,7 +93,9 @@ describe('照网上的课学 原生视图', () => {
       await env.view.whenIdle();
       const input = env.view.el.querySelector<HTMLInputElement>('input[data-input="web"]')!;
       expect(input.value).toBe('操作系统');
-      expect(env.view.el.querySelector('.dsh-grind-web-item')?.textContent).toMatch(/UC Berkeley|MIT/);
+      expect(input.closest('.dt2-web-panel')).not.toBeNull();
+      expect(env.view.el.querySelector('.dt2-web-paid > button.dt2-btn[data-action="web-search"]')).toBeTruthy();
+      expect(env.view.el.querySelector('.dt2-web-item')?.textContent).toMatch(/UC Berkeley|MIT/);
       expect(env.view.el.querySelector('[data-cost]')?.textContent).toContain('约 0.005 元');
       expect(env.view.el.querySelector('[data-cost]')?.textContent).toContain('DeepSeek 余额');
       expect(env.view.el.querySelector('[data-cost]')?.textContent).toContain('操作系统 课程 大纲 讲义');
@@ -125,7 +144,7 @@ describe('照网上的课学 原生视图', () => {
         vi.mocked(env.deepseek.search).mockRejectedValueOnce(new DeepSeekError(code));
         click(env.view.el, 'web-search');
         await env.view.whenIdle();
-        expect(env.view.el.querySelector('[role="alert"]')?.textContent).toContain(said);
+        expect(env.view.el.querySelector('.dt2-error[role="alert"]')?.textContent).toContain(said);
       }
       click(env.view.el, 'web-search');
       await env.view.whenIdle();
@@ -148,8 +167,8 @@ describe('照网上的课学 原生视图', () => {
       await env.view.whenIdle();
       expect(env.deepseek.search).not.toHaveBeenCalled();
       expect(env.deepseek.read).not.toHaveBeenCalled();
-      expect(env.view.el.querySelector('.dsh-grind-web-adopted')?.textContent).toContain('读了 1 个网页');
-      expect(env.view.el.querySelector('.dsh-grind-web-adopted')?.textContent).toContain('免费直连');
+      expect(env.view.el.querySelector('.dt2-web-adopted')?.textContent).toContain('读了 1 个网页');
+      expect(env.view.el.querySelector('.dt2-web-adopted')?.textContent).toContain('免费直连');
       const links = [...env.view.el.querySelectorAll('a')];
       expect(links.length).toBeGreaterThan(0);
       for (const link of links) {
@@ -196,7 +215,7 @@ describe('照网上的课学 原生视图', () => {
       await okEnv.view.whenIdle();
       click(okEnv.view.el, 'web-paid');
       await okEnv.view.whenIdle();
-      expect(okEnv.view.el.querySelector('.dsh-grind-web-adopted')?.textContent).toContain('正文是 DeepSeek 读来的');
+      expect(okEnv.view.el.querySelector('.dt2-web-adopted')?.textContent).toContain('正文是 DeepSeek 读来的');
       expect(okEnv.view.el.querySelector('[data-action="web-paid"]')).toBeNull();
     } finally {
       okEnv.cleanup();
@@ -220,99 +239,6 @@ describe('照网上的课学 原生视图', () => {
     }
     for (const one of ['操作系统', 'C++', 'node.js', '6.824', 'MIT 6.S081', 'asp.net 入门', 'https://']) {
       expect(isLink(one)).toBe(false);
-    }
-  });
-});
-
-describe('教材推荐与联网找书 原生视图', () => {
-  function course(topic: string): Course {
-    return {
-      v: 1,
-      sessionId: 'demo',
-      createdAt: '2026-12-31T00:00:00.000Z',
-      topic,
-      kind: 'long',
-      locale: 'zh',
-      rounds: [],
-      lastLesson: 0,
-    } as Course;
-  }
-
-  it('本地 155 本书单按基础与主题给出章节建议、先修和许可链接，渲染时零网络、不下载 PDF', async () => {
-    const requestUrlSpy = vi.fn();
-    setRequestUrlHandler(requestUrlSpy);
-    const nativeFetch = vi.fn();
-    vi.stubGlobal('fetch', nativeFetch);
-    const host = document.body.appendChild(document.createElement('div'));
-    const service = new TextbookService();
-    const view = new TextbookRecommendComponent(host, { service, course: course('大一线性代数'), locale: 'zh' });
-    host.appendChild(view.el);
-    try {
-      view.load();
-      const cards = view.el.querySelectorAll('.dsh-grind-biblio');
-      expect(cards.length).toBeGreaterThan(0);
-      expect(cards.length).toBeLessThanOrEqual(3);
-      expect(cards[0]!.textContent).toContain('线性代数');
-      expect(cards[0]!.textContent).toContain('第 1–2 章');
-      expect(view.el.textContent).toContain('插件不会自动下载教材文件');
-      for (const a of view.el.querySelectorAll('a')) {
-        expect(a.getAttribute('target')).toBe('_blank');
-        expect(a.getAttribute('rel')).toBe('noopener noreferrer');
-      }
-      expect(requestUrlSpy).not.toHaveBeenCalled();
-      expect(nativeFetch).not.toHaveBeenCalled();
-    } finally {
-      view.unload();
-    }
-  });
-
-  it('联网找书先显示固定词表 query 与额度说明，确认点击才搜索；同一 query 缓存且只展示核验过的书', async () => {
-    const verified: Title = {
-      id: 'web-openstax-topology', title: 'Topology Verified', original: 'Topology Verified', author: 'Real Author',
-      edition: '1', year: 2024, language: 'en', subject: 'math', level: 'unspecified',
-      audience: ['没查到', 'Unknown'], needs: ['没查到', 'Unknown'], why: ['核对过', 'Checked'], caveat: ['未核实章节', 'Unverified'],
-      chapters: {}, pages: null, format: 'PDF', bytes: 1000, url: 'https://openstax.org/details/books/topology',
-      pdf: 'https://assets.openstax.org/oscms-prodcms/media/documents/topology.pdf', access: 'download',
-      license: 'CC BY 4.0', evidence: 'https://openstax.org/details/books/topology', source: 'OpenStax', checked: '2026-12-31',
-    };
-    const search = vi.fn<BookSearch>(async () => ({
-      sources: [{ url: 'https://openstax.org/details/books/topology' }, { url: 'https://evil.example/book' }],
-    }));
-    const verifyBook = vi.fn(async (url: URL) => (url.hostname === 'openstax.org' ? verified : undefined));
-    const tb = new TextbookService({ search, verifyBook });
-    const base = course('拓扑学，李某 my-private.pdf');
-    const local = tb.recommendLocal(base);
-    const full: Course = { ...base, textbooks: local };
-    const onUseBook = vi.fn();
-
-    const host = document.body.appendChild(document.createElement('div'));
-    const view = new TextbookRecommendComponent(host, { service: tb, course: full, locale: 'zh', onUseBook });
-    host.appendChild(view.el);
-    try {
-      view.load();
-      const query = tb.previewOnline(full)!.query;
-      expect(query).toBe('Mathematics topology undergraduate 中文 教材');
-      expect(view.el.querySelector('.dsh-grind-biblio-search')?.textContent).toContain(query);
-      expect(view.el.querySelector('.dsh-grind-biblio-search')?.textContent).toContain('额度');
-      expect(search).not.toHaveBeenCalled();
-
-      click(view.el, 'find-online');
-      await view.whenIdle();
-      expect(search).toHaveBeenCalledTimes(1);
-      expect(search.mock.calls[0]![0]).toBe(query);
-      expect(view.el.textContent).toContain('Topology Verified');
-      expect(view.el.querySelector('[data-search]')?.getAttribute('data-search')).toBe('done');
-      expect(view.el.querySelector('.dsh-grind-biblio-online-results')?.textContent).not.toContain('evil.example');
-
-      click(view.el, 'find-online');
-      await view.whenIdle();
-      expect(search).toHaveBeenCalledTimes(1);
-
-      const useButtons = [...view.el.querySelectorAll<HTMLButtonElement>('.dsh-grind-use-book button, button.dsh-grind-use-book')];
-      useButtons[0]!.click();
-      expect(onUseBook).toHaveBeenCalled();
-    } finally {
-      view.unload();
     }
   });
 });

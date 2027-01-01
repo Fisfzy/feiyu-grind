@@ -103,8 +103,8 @@ describe('the words of the composer, in both languages', () => {
     expect(en.books.title(['Calculus'], undefined)).toBe('Calculus');
     expect(zh.books.examTitle(['高数'], 2, true)).toBe('《高数》和 2 张往年卷子');
     expect(zh.books.examTitle(['卷'], 3, false)).toBe('《卷》等 3 张往年卷子');
-    expect(zh.books.scan.whole(4, false)).toBe('这一份是扫描的，4 页都是图。先请模型看一遍，把字认出来。');
-    expect(en.books.scan.whole(1, true)).toBe('1 photo is in. Ask a model to read the words first.');
+    expect(zh.books.scan.whole(4, false)).toBe('这一份是扫描的，4 页都是图。先在本机识别文字。');
+    expect(en.books.scan.whole(1, true)).toBe('1 photo added. Recognize the text on this Mac first.');
     expect(zh.obsidian.importPicked(2)).toBe('放进选中的 2 篇');
     expect(en.obsidian.importPicked(2)).toBe('Import 2 selected');
   });

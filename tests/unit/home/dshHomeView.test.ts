@@ -120,9 +120,9 @@ describe('DshHomeView container orchestration', () => {
     const body = view.el.querySelector('.dt2-home-body');
     expect(body?.getAttribute('data-first')).toBe('true');
     expect(sawFirst).toBe(true);
+    expect(body?.querySelector('.dt2-today > .dt2-today-top + .dt2-home-new + .dt2-today-log')).toBeTruthy();
     expect(Array.from(body?.children ?? []).map(markerOf)).toEqual([
       'dt2-about-open',
-      'dt2-home-new',
       'dt2-today',
       'dt2-sample',
       'dt2-home-credit',
@@ -153,7 +153,7 @@ describe('DshHomeView container orchestration', () => {
     expect(fake.spies.arrangeTopic).toHaveBeenCalledWith('only', { away: true });
     expect(body.querySelector('.dt2-resume')).toBeNull();
     expect(body.querySelector('.dt2-shelf[data-dt2-shelf="away"]')).toBeTruthy();
-    expect(body.querySelector('.dt2-home-new + .dt2-today .dt2-today-log')).toBeTruthy();
+    expect(body.querySelector('.dt2-today > .dt2-today-top + .dt2-home-new + .dt2-today-log')).toBeTruthy();
     expect(setFirst).toHaveBeenLastCalledWith(true);
 
     archive('.dt2-shelf');

@@ -293,8 +293,7 @@ export class DshHomeView extends ObsidianComponent {
     const nodes: HTMLElement[] = [this.aboutBar.el];
     const openDialog = this.aboutBar.openDialogElement;
     if (openDialog) nodes.push(openDialog);
-    // Wait for the course list before placing the calendar so it never jumps over the draft.
-    if (first && this.composerHost) nodes.push(this.composerHost);
+    if (first && this.composerHost) this.todaySection.insertComposer(this.composerHost);
     if (settled) nodes.push(this.todaySection.el);
     if (this.failed) nodes.push(this.failedEl);
 

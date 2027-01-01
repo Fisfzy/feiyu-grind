@@ -134,6 +134,10 @@ export class Today extends Component {
     this.renderActivity();
   }
 
+  insertComposer(composer: HTMLElement): void {
+    if (this.logEl.previousElementSibling !== composer) this.logEl.before(composer);
+  }
+
   setActivity(activity: HomeActivitySnapshot | null): void {
     this.activity = activity;
     this.renderActivity();
@@ -145,8 +149,7 @@ export class Today extends Component {
 
   private renderQuote(): void {
     const quote = this.currentQuote();
-    const box = this.el.querySelector('blockquote');
-    if (box) box.textContent = quote.text;
+    this.el.querySelector('.dt2-bubble blockquote')?.replaceWith(make(this.doc, 'blockquote', undefined, quote.text));
     this.quoteFrom.textContent = quote.from;
   }
 
