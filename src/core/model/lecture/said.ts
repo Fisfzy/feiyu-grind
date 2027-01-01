@@ -6,20 +6,56 @@
 import { struck } from '../text.js'
 import { CAPPED, readTex } from './aloud.js'
 import { casesOf, tellCases } from './cases.js'
+import { chemicalWords, spelled } from './chem.js'
 import { dollared, wholeRuns } from './loose.js'
 import { mathWords, plainWords, ratioWords } from './numbers.js'
+import { namesInText } from './quantity-names.js'
+import { leftover } from './signs.js'
 import { withSymbols } from './symbols.js'
 import { sentencesOf } from './timing.js'
-import { inChinese, typedMath } from './typed.js'
-import { unitsInText } from './units.js'
+import { FACTORIAL, inChinese, typedMath } from './typed.js'
+import { CLOSE, unitsInText } from './units.js'
+
+/**
+ * 「1～3」念「1 到 3」。波浪号、短横交给语音，有的停一下就过去，听着像「一，三」。
+ *
+ * 波浪号还有别的意思：`X～B(n, p)` 是服从，「～5 天」是大约，「好～」是语气。两头说不准的不动。
+ */
+const WAVE = '[~～〜]'
+const COUNTED = '个|天|步|章|节|页|题|次|人|年|月|周|小时|分钟|秒|岁|倍|层|行|列|段|条|种|位|点|级|阶|维|组|元|度|道|堂|课|门|本|遍|句|字|万|亿|[%％℃]'
+/** 「图 1-3」「例 2–1」是编号。「第 1-3 章」不是。 */
+const LABELLED = /(?:图|表|例|式|公式|习题|练习|定理|引理|定义|命题|推论|性质|figure|fig\.?|table|example|equation|section)\s*$/i
+/** 波浪号两头能是什么：数、单位、「周一」「3 月」「甲」。 */
+const LEFT = `[\\d%％℃°${CLOSE}]|(?<=\\d\\s*[a-zA-Zμ/]{0,4})[a-zA-Z]|(?<=[\\d一二三四五六七八九十百千万几]\\s*)[日月年号点天周岁度级章节页题步层维阶时秒分个]|(?<=周|星期|第|初|高|大)[一二三四五六]|[甲乙丙丁]|(?<![a-zA-Z])[A-H]`
+const RIGHT = `[-−]?\\d|第\\s*\\d|(?:周|星期|初|高|大|第)[一二三四五六日天]|[甲乙丙丁]|[一二三四五六七八九十百千万几]+\\s*[日月年号点天周岁度级章节页题步层维阶时秒分个]|[A-H](?![a-zA-Z(（])`
+// eslint-disable-next-line no-misleading-character-class -- 这里允许变量末尾的组合音标 U+0302–U+0305。
+const DISTRIBUTED = new RegExp(`(?<=[\\p{L}\\d²)）\\u0302-\\u0305])\\s*${WAVE}\\s*(?=(?:[A-Zχt]|Exp|Poisson|Bernoulli|Gamma|Beta|Geom?|Bin)[²a-zA-Z]{0,3}\\s*[(（])`, 'gu')
+const YEARS = new RegExp(`(?<![\\d.])(\\d{4})\\s*(?:${WAVE}|[-–—])\\s*(\\d{4})(?=\\s*年(?!级))`, 'g')
+const BETWEEN_ENDS = new RegExp(`(?<=${LEFT})\\s*${WAVE}\\s*(?=${RIGHT})`, 'g')
+const ABOUT = new RegExp(`((?:大约|大概|差不多|约)\\s*)?(?<![\\w~～〜])${WAVE}\\s*(?=\\d)`, 'g')
+const DASHED = new RegExp(`(?<![\\w.\\-–—=+*/×÷]\\s*)(\\d+(?:\\.\\d+)?)\\s*([-–—])\\s*(\\d+(?:\\.\\d+)?)(?![\\d.\\-–—]|\\s*[=+*/×÷])(?=(\\s*(?:${COUNTED}))?)`, 'g')
+
+function rangeWords(text: string, zh: boolean): string {
+  if (!/[~～〜–—-]/.test(text)) return text
+  const to = zh ? ' 到 ' : ' to '
+  return text.replace(DISTRIBUTED, zh ? ' 服从 ' : ' follows ')
+    .replace(YEARS, (_, a: string, b: string) => (zh ? `${a} 年到 ${b} ` : `${a} to ${b}`))
+    .replace(BETWEEN_ENDS, to)
+    .replace(DASHED, (all, a: string, dash: string, b: string, counted: string | undefined, at: number) => {
+      // 减号常被打成短横：后面数得出来的、或者用的是连接号，才当成范围
+      if (LABELLED.test(text.slice(0, at)) || Number(a) >= Number(b) || /^0\d/.test(a) || a.length > 7) return all
+      return dash === '-' && counted === undefined ? all : `${a}${to}${b}`
+    })
+    .replace(ABOUT, (_, said: string | undefined) => said ?? (zh ? '大约 ' : 'about '))
+}
 
 export interface Sentence { readonly text: string; readonly aloud: string }
 
 /** 一条写在一行里的公式。「$5 和 $10」是钱：$ 里侧不能是空格，后面不能紧跟数字。 */
 const MATH = /\$(?!\s)([^$\r\n]*[^$\s])\$(?!\d)/g
 const isChinese = (text: string): boolean => /[\u3400-\u9fff]/.test(text)
-/** 说的是代码：`x == 5`、`x += 1`。 */
-const CODE = /`|==|[-+*!]=|=>|->|::|\(\)/
+/** 说的是代码：`x == 5`、`x += 1`。公式里的 `\delta^*=E` 不是。 */
+const CODE = { test: (text: string): boolean => /`|==|[-+*!]=|=>|->|::|\(\)/.test(text.replace(MATH, '')) }
 /** 没写 $、直接打出来的式子：`x = 2`。 */
 const TYPED = /[a-zA-Z\d)]\s*[=≠≈≤≥×÷]|\^|[²³]|\d⁻?[⁰¹⁴-⁹]/
 
@@ -28,8 +64,10 @@ const NUMBER = '零〇一二两三四五六七八九十百千万点半\\da-zA-Z'
 const SPELLED = new RegExp(`(?<=[${NUMBER}])\\s*逗号\\s*(?=[正负${NUMBER}])`, 'g')
 
 /** 表情交给语音，会念成「表情符号，困惑」。算式里的 ➕➖➗ 和 ©、♀ 这些字留着。 */
-  // eslint-disable-next-line no-misleading-character-class -- TTS 清洗刻意匹配 Emoji 变体选择符与修饰符组合序列
+// eslint-disable-next-line no-misleading-character-class -- 匹配 Emoji 修饰符和变体选择符。
 const FACES = /(?![➕➖➗])(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\ufe0f|[☹☺])[\p{Emoji_Modifier}\ufe0f\u200d]*|[\p{Emoji_Modifier}\u200d\ufe0f\u20e3]/gu
+/** 颜文字：`（⊙﹏⊙）`、`(≧∇≦)`。 */
+const DRAWN_FACES = /[（(](?=[^()（）]*[⊙∇▽∀∩≧≦﹏￣°^])[^\p{L}\p{N}()（）$\\]{2,10}[)）]/gu
 const hasWords = (text: string): boolean => /[\p{L}\p{N}]/u.test(text)
 
 const LETTER = '[dΔ]?[a-zA-Zα-ωΑ-Ω]'
@@ -61,46 +99,86 @@ function quiet(text: string, zh: boolean, code: boolean): string {
   return hasWords(out) ? out.replace(/ {2,}/g, ' ').trim() : text
 }
 
+/** `30°13′20″` 是几度几分几秒。 */
+const degrees = (say: string): string => say.replace(/(\d)\s*°\s*(\d{1,2})\s*[′'](?!')(?:\s*(\d{1,2}(?:\.\d+)?)\s*(?:″|"|''))?/g, (_, whole: string, minutes: string, seconds?: string) => `${whole} 度 ${minutes} 分${seconds ? ` ${seconds} 秒` : ''}`)
+
 /** 直接打出来的式子包成公式。单位先换成话，「v=5 m/s」的 m/s 不是除法。没有式子的一个字不动。 */
 function wrapped(say: string): string {
-  const units = unitsInText(say)
+  // 一整条的先认出来：「v_t=v_0+at」「P=UI_m」不能拆开，也不能把下划线交给语音
+  const plain = unitsInText(degrees(say))
+  const units = wholeRuns(plain)
   let [out, at] = ['', 0]
   for (const found of units.matchAll(MATH)) { out += typedMath(units.slice(at, found.index)) + found[0]; at = found.index + found[0].length }
   out += typedMath(units.slice(at))
-  return out === units ? say : out
+  return out === plain && degrees(say) === say ? say : out
 }
 
-/** 念出来是什么，还没管大小写。`formula`：公式念成的话再改一改。`whole`：这句话所在的整步。 */
-function spokenOf(say: string, zh: boolean, whole = say, formula = (read: string): string => read): string {
+/** 「新参数 = 旧参数 − 学习率」：夹在汉字中间的算式记号。 */
+const BETWEEN_WORDS = /(?<=[\u3400-\u9fff）)]\s*)(?:([=+＝＋])|(?<=\s)([-−])(?=\s))(?=\s*[\u3400-\u9fff（(\d])/g
+const between = (text: string): string => text.replace(BETWEEN_WORDS, (sign) => (/[=＝]/.test(sign) ? ' 等于 ' : /[+＋]/.test(sign) ? ' 加 ' : ' 减 ')).replace(/(?<=[\u3400-\u9fff]) +(?=[\u3400-\u9fff])/g, '')
+
+/** 公式开头就是前面刚说过的词，只说一遍：「集合 $\{x \mid x > 0\}$」「求和 $\sum$」「铀 $^{235}U$」「二进制数 $(101)_2$」。 */
+const AGAIN = /(求和|连乘|求并集|求交集|集合|行列式|[二八]进制|十六进制|[氢氦锂碳氮氧氟钠镁铝硅磷硫氯钾钙铁钴镍铜锌锶锝碘铯钡铅铋钋氡镭钍铀钚镅])数?\s*$/
+/** 「磁场的散度 $\nabla \cdot B$」：公式念出来又有这个词的，隔开一下，听着才不像说重了。 */
+const NAMED = /(?:条件期望|行列式|协方差|绝对值|反函数|导数|散度|旋度|梯度|期望|方差|转置|极限|内积|阶乘|补集|积分|区间|[秩迹模逆核])\s*$/
+function besideWords(before: string, read: string, after: string): string {
+  const again = AGAIN.exec(before)?.[1]
+  if (again && read.startsWith(again)) return read.slice(again.length).replace(/^，/, '')
+  // 「有 $C_5^2$ 种选法」
+  if (/^\s*[种个]/.test(after)) return read.replace(/的(?:组合|排列)数$/, '')
+  const word = NAMED.exec(before)?.[0].trim()
+  return word && read.includes(word) ? `，${read}` : read
+}
+
+/**
+ * 「w 等于 2 时」：「时」和「十」一个音，听着是「等于 20」，还有的念成钟点「两时」。说「的时候」。
+ * 「下午 3 时」「3 时 20 分」真是钟点，不动。
+ */
+const WHEN = /((?:等于|大于|小于|趋近于|趋于|取|变成|达到|[为是到])(?:(?!上午|下午|中午|早上|晚上|凌晨|[，。；！？]).){0,24}?[\d零一二三四五六七八九十百千万亿])\s*时(?![间刻钟段区速分代期常长差效候序域滞空整许]|\s*(?:\d{1,2}\s*分(?!之)|到\s*\d))/g
+
+/** 念出来是什么，还没管大小写。`formula`：公式念成的话再改一改。`whole`：这句话所在的整步。`about`：在讲什么，同一个记号在不同的课里念法不一样。 */
+function spokenOf(say: string, zh: boolean, whole = say, about = whole, formula = (read: string): string => read): string {
   const binary = /二进制|补码|反码/.test(whole)
   const known = zh && !CODE.test(whole) ? wrapped(say) : say
   const typed = zh && !CODE.test(say) && TYPED.test(known.replace(MATH, '')) ? withSymbols(known) : known
-  const written = zh ? unitsInText(typed) : typed
-  const spoken = written.replace(MATH, (all, tex: string, at: number) => { const read = formula(readTex(tex, zh)); return ` ${zh ? mathWords(read, written.slice(at + all.length), binary) : read} ` }).replace(CAPPED, (one) => ` ${formula(readTex(one, zh))} `)
+  const units = zh ? unitsInText(typed) : typed
+  const code = CODE.test(whole)
+  // 没写成公式的 CaCO3、5‰
+  const written = code ? units : units.split(/(\$(?!\s)[^$\r\n]*[^$\s]\$(?!\d))/).map((piece, i) => (i % 2 === 1 ? piece : chemicalWords(piece, zh).replace(/(\d+(?:\.\d+)?)\s*‰/g, zh ? '千分之 $1' : '$1 per thousand'))).join('')
+  const spoken = written.replace(MATH, (all, tex: string, at: number) => { const own = formula(readTex(tex, zh, about)); const read = zh ? besideWords(written.slice(0, at), own, written.slice(at + all.length)) : own; return ` ${zh ? mathWords(read, written.slice(at + all.length), binary) : read} ` }).replace(CAPPED, (one) => ` ${formula(readTex(one, zh))} `)
     .replace(/ {2,}/g, ' ').replace(/ (?=[，。！？；：、,.!?;:）」])|(?<=[，。！？；：、（「]) |(?<=[\u3400-\u9fff]) (?=[\u3400-\u9fff])/g, '').replace(SPELLED, '，').trim()
-  const plain = spoken.replace(FACES, '')
-  return quiet(zh ? plainWords(slashless(plain), binary) : ratioWords(plain, zh), zh, CODE.test(say))
+  // 「对 ∀x」：不说两遍「对」
+  const faced = rangeWords(spoken.replace(FACES, '').replace(DRAWN_FACES, '').replace(/对\s*对所有/g, '对所有').replace(/(当[^，。；]{1,24}?时)，\s*\1，/g, '$1，'), zh)
+  const plain = code ? faced : leftover(zh ? between(faced).replace(WHEN, '$1 的时候') : faced, zh)
+  // 矩阵的 "row 1: 2, 3" 里，行号和第一个数之间不是比例。
+  const words = zh ? plainWords(slashless(plain), binary)
+    : plain.split(/(\brow\s+\d+\s*:)/i).map((part, i) => i % 2 ? part : ratioWords(part, false)).join('')
+  return quiet(words, zh, CODE.test(say))
 }
 
 /** 念出来是什么。`whole`：这句话所在的整步。`around`：这一段导师说的话，听得出 `pp` 是不是在说基因型。 */
 export function aloudOf(say: string, zh = isChinese(say), whole = say, around = whole): string {
-  if (CODE.test(whole)) return spokenOf(say, zh, whole)
-  if (zh) return inChinese(tellCases(spokenOf(say, zh, whole), casesOf(spokenOf(whole, zh), around), zh))
-  const cases = casesOf([...whole.matchAll(MATH)].map(([, tex]) => readTex(tex!, zh)).join(' . '), around)
-  return tellCases(spokenOf(say, zh, whole, (read) => tellCases(read, cases, zh)), cases, zh, false)
+  if (CODE.test(whole)) return spelled(spokenOf(say, zh, whole))
+  const about = around.includes(whole) ? around : `${whole} ${around}`
+  if (zh) return spelled(inChinese(tellCases(spokenOf(say, zh, whole, about), casesOf(spokenOf(whole, zh, whole, about), around), zh)))
+  const cases = casesOf([...whole.matchAll(MATH)].map(([, tex]) => readTex(tex!, zh, about)).join(' . '), around)
+  return spelled(tellCases(spokenOf(say, zh, whole, about, (read) => tellCases(read, cases, zh)), cases, zh, false))
 }
 
 /** 字幕上怎么写。里面有代码的不动。 */
-export const shownOf = (say: string, zh = isChinese(say)): string => (zh && !CODE.test(say) ? withSymbols(wholeRuns(say)) : say)
+export const shownOf = (say: string, zh = isChinese(say)): string => (zh && !CODE.test(say) ? withSymbols(namesInText(wholeRuns(say))) : say)
 
+const ENDLESS = new RegExp(`${FACTORIAL}|!(?==)`, 'g')
 /** 按句切开，每句两个样子。公式里的小数点、逗号不断句。`around` 见 `aloudOf`。 */
 export function linesOf(written: string, around = written): Sentence[] {
   const say = struck(written)
-  const zh = isChinese(say)
+  // 光一条公式的，看前后说的是哪种话
+  const zh = isChinese(say) || (!/[a-zA-Z]{2}/.test(say.replace(MATH, '').replace(/arc|sin|cos|tan|cot|log|ln|lim/g, '')) && isChinese(around))
   const kept: string[] = []
   // 公式先换成一个私用区的字，切完再换回来
   const safe = say.replace(MATH, (all) => { kept.push(all); return String.fromCharCode(0xe000 + kept.length - 1) })
-  return sentencesOf(safe).map((piece) => piece.replace(/[\ue000-\uf8ff]/g, (ch) => kept[ch.charCodeAt(0) - 0xe000] ?? ''))
+  // `x^2/2!+x^3/3!` 的感叹号是阶乘，不是一句说完了
+  return sentencesOf(safe.replace(ENDLESS, '\uf900')).map((piece) => piece.replace(/\uf900/g, '!').replace(/[\ue000-\uf8ff]/g, (ch) => kept[ch.charCodeAt(0) - 0xe000] ?? ''))
     .map((piece) => ({ text: shownOf(piece, zh), aloud: aloudOf(piece, zh, say, around) }))
     // 单独一个表情、一串标点不算一句：光念它有的声音不出声，会被当成坏了。字幕上跟着前一句
     .reduce<Sentence[]>((lines, line) => {
