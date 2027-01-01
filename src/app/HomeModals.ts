@@ -1,12 +1,12 @@
 import type { App } from 'obsidian';
-import { Modal, Setting } from 'obsidian';
+import { Modal } from 'obsidian';
 
 import type { AgentBackendKind, GrindLocale, GrindSettings, ReasoningEffort } from '../contracts/settings';
 import { AGENT_BACKEND_KINDS } from '../contracts/settings';
 import type { VoiceSuite } from '../core/voice/suite';
 import type { DesignKit } from '../views/design/contracts';
 import { createDiv, createEl, createSpan } from '../views/shared/dom';
-import { VoiceSettingsComponent } from '../views/voice';
+import { VoiceSettingsComponent } from '../views/voice/VoiceSettingsComponent';
 
 const BACKEND_LABELS: Record<AgentBackendKind, Record<GrindLocale, string>> = {
   dsh: { zh: 'DSH (DeepSeek Harness)', en: 'DSH (DeepSeek Harness)' },
@@ -17,10 +17,18 @@ const BACKEND_LABELS: Record<AgentBackendKind, Record<GrindLocale, string>> = {
 
 const EFFORT_LABELS: Record<ReasoningEffort, Record<GrindLocale, string>> = {
   default: { zh: '默认', en: 'Default' },
-  low: { zh: '低（回复更快）', en: 'Low (faster)' },
-  medium: { zh: '中（均衡）', en: 'Medium (balanced)' },
-  high: { zh: '高（思考更久）', en: 'High (deeper)' },
+  low: { zh: '低', en: 'Low' },
+  medium: { zh: '中', en: 'Medium' },
+  high: { zh: '高', en: 'High' },
 };
+
+function action(parent: HTMLElement, text: string, run: () => void, primary = false): HTMLButtonElement {
+  const button = parent.appendChild(createEl('button', {
+    text, className: primary ? 'dt2-btn dt2-btn-accent' : 'dt2-btn', attrs: { type: 'button' },
+  }, parent.ownerDocument));
+  button.addEventListener('click', run);
+  return button;
+}
 
 export interface HomeModelModalOptions {
   readonly app: App;
@@ -39,83 +47,95 @@ export class HomeModelModal extends Modal {
 
   override onOpen(): void {
     const { contentEl } = this;
-    contentEl.empty();
+    const doc = contentEl.ownerDocument;
     const settings = this.options.getSettings();
-    const locale: GrindLocale = settings.locale;
-    const isZh = locale === 'zh';
-    this.setTitle(isZh ? '上课用哪个模型' : 'Model for your courses');
+    const { locale } = settings;
+    const zh = locale === 'zh';
+    this.modalEl.classList.add('dsh-grind-root', 'dsh-grind-modal', 'dsh-grind-model-modal', 'dt2-set-dialog');
+    this.setTitle(zh ? '上课用哪个模型' : 'Model for your courses');
+    contentEl.replaceChildren();
 
-    let backend: AgentBackendKind = settings.backend;
-    let model = settings.model;
-    let effort: ReasoningEffort = settings.effort;
+    const body = contentEl.appendChild(createDiv({ className: 'dt2-set-body dt2-model' }, doc));
+    const tray = body.appendChild(createDiv({ className: 'dt2-tray' }, doc));
+    const inner = tray.appendChild(createDiv({ className: 'dt2-tray-in' }, doc));
+    const backendLabel = inner.appendChild(createEl('label', { className: 'dt2-tts-field' }, doc));
+    backendLabel.appendChild(createSpan({ text: zh ? 'Agent 后端' : 'Agent backend' }, doc));
+    const backend = backendLabel.appendChild(createEl('select', { attrs: { 'data-field': 'backend' } }, doc));
+    for (const kind of AGENT_BACKEND_KINDS) {
+      backend.appendChild(createEl('option', { text: BACKEND_LABELS[kind][locale], attrs: { value: kind } }, doc));
+    }
+    backend.value = settings.backend;
+    const warning = inner.appendChild(createDiv({
+      className: 'dt2-tts-warn', attrs: { role: 'status' },
+      text: zh ? '请先在插件设置中填写自定义启动命令。' : 'Enter a custom launch command in plugin settings first.',
+    }, doc));
 
-    new Setting(contentEl)
-      .setName(isZh ? 'Agent 后端' : 'Agent backend')
-      .setDesc(isZh ? '选择新课程与课堂交互使用的 ACP 后端' : 'Choose which ACP backend powers new courses')
-      .addDropdown((dropdown) => {
-        for (const kind of AGENT_BACKEND_KINDS) {
-          dropdown.addOption(kind, BACKEND_LABELS[kind][locale]);
-        }
-        dropdown.setValue(backend);
-        dropdown.onChange((value) => {
-          if (AGENT_BACKEND_KINDS.includes(value as AgentBackendKind)) {
-            backend = value as AgentBackendKind;
-          }
-        });
+    const group = body.appendChild(createDiv({ className: 'dt2-set-group' }, doc));
+    const modelLabel = group.appendChild(createEl('label', { className: 'dt2-set-row' }, doc));
+    const label = modelLabel.appendChild(createSpan({ className: 'dt2-set-row-label' }, doc));
+    label.appendChild(createSpan({ text: zh ? '模型标识' : 'Model identifier' }, doc));
+    label.appendChild(createEl('small', { text: zh ? '留空则使用后端默认模型' : 'Leave blank to use the backend default.' }, doc));
+    const model = modelLabel.appendChild(createEl('input', {
+      attrs: { type: 'text', 'data-field': 'model', placeholder: zh ? '例如 deepseek-flash' : 'e.g. deepseek-flash' },
+    }, doc));
+    model.value = settings.model;
+
+    const effortRow = group.appendChild(createDiv({ className: 'dt2-set-row' }, doc));
+    const effortLabel = effortRow.appendChild(createSpan({ className: 'dt2-set-row-label' }, doc));
+    const title = zh ? '推理等级' : 'Reasoning effort';
+    effortLabel.appendChild(createSpan({ text: title }, doc));
+    effortLabel.appendChild(createEl('small', {
+      text: zh ? '等级越高，模型思考的时间越长' : 'Higher levels give the model more time to think.',
+    }, doc));
+    const picker = effortRow.appendChild(createDiv({
+      className: 'dt2-set-effort', attrs: { role: 'group', 'aria-label': title },
+    }, doc));
+    let effort = settings.effort;
+    for (const level of ['default', 'low', 'medium', 'high'] as const) {
+      const button = action(picker, EFFORT_LABELS[level][locale], () => {
+        effort = level;
+        for (const peer of picker.children) peer.setAttribute('aria-pressed', String(peer === button));
       });
+      button.dataset.effort = level;
+      button.setAttribute('aria-pressed', String(effort === level));
+    }
 
-    new Setting(contentEl)
-      .setName(isZh ? '模型标识' : 'Model identifier')
-      .setDesc(isZh ? '留空则跟随当前后端默认模型' : 'Leave empty to follow the backend default model')
-      .addText((text) => {
-        text
-          .setPlaceholder(isZh ? '例如 deepseek-flash / claude-sonnet' : 'e.g. deepseek-flash / claude-sonnet')
-          .setValue(model)
-          .onChange((value) => {
-            model = value.trim();
-          });
-      });
-
-    new Setting(contentEl)
-      .setName(isZh ? '推理等级' : 'Reasoning effort')
-      .setDesc(isZh ? '等级高想得久，等级低回复更快' : 'Higher thinks longer; lower replies sooner')
-      .addDropdown((dropdown) => {
-        for (const level of ['default', 'low', 'medium', 'high'] as const) {
-          dropdown.addOption(level, EFFORT_LABELS[level][locale]);
-        }
-        dropdown.setValue(effort);
-        dropdown.onChange((value) => {
-          if (value === 'default' || value === 'low' || value === 'medium' || value === 'high') {
-            effort = value;
-          }
-        });
-      });
-
-    const footer = new Setting(contentEl);
-    if (this.options.onOpenPluginSettings) {
-      footer.addButton((btn) => {
-        btn.setButtonText(isZh ? '打开完整设置' : 'Open full settings').onClick(() => {
-          this.close();
-          this.options.onOpenPluginSettings?.();
-        });
+    const error = body.appendChild(createDiv({ className: 'dt2-tts-err', attrs: { role: 'alert' } }, doc));
+    const footer = body.appendChild(createDiv({ className: 'dsh-grind-modal-actions' }, doc));
+    const openSettings = this.options.onOpenPluginSettings;
+    if (openSettings) {
+      action(footer, zh ? '打开完整设置' : 'Open full settings', () => {
+        this.close();
+        openSettings();
       });
     }
-    footer.addButton((btn) => {
-      btn
-        .setButtonText(isZh ? '保存' : 'Save')
-        .setCta()
-        .onClick(() => {
-          if (!this.options.updateSettings) {
-            this.close();
-            return;
-          }
-          void this.options.updateSettings({ backend, model, effort }).finally(() => this.close());
-        });
-    });
+    let saving = false;
+    const validate = (): void => {
+      warning.hidden = backend.value !== 'custom' || !!settings.customCommand.trim();
+      save.disabled = saving || !warning.hidden || !this.options.updateSettings;
+    };
+    const persist = async (): Promise<void> => {
+      const kind = AGENT_BACKEND_KINDS.find((id) => id === backend.value);
+      if (!kind || !this.options.updateSettings || save.disabled) return;
+      saving = true;
+      save.disabled = true;
+      error.textContent = '';
+      try {
+        await this.options.updateSettings({ backend: kind, model: model.value.trim(), effort });
+        this.close();
+      } catch {
+        saving = false;
+        error.textContent = zh ? '保存失败，请检查设置后重试。' : 'Could not save. Check your settings and try again.';
+        validate();
+      }
+    };
+    const save = action(footer, zh ? '保存' : 'Save', () => { void persist(); }, true);
+    backend.addEventListener('change', validate);
+    validate();
   }
 
   override onClose(): void {
-    this.contentEl.empty();
+    this.contentEl.replaceChildren();
   }
 }
 
@@ -139,14 +159,15 @@ export class HomeVoiceModal extends Modal {
 
   override onOpen(): void {
     const { contentEl } = this;
-    contentEl.empty();
+    contentEl.replaceChildren();
     const isZh = this.locale === 'zh';
+    this.modalEl.classList.add('dsh-grind-root', 'dsh-grind-modal', 'dsh-grind-voice-modal', 'dt2-set-dialog');
     this.setTitle(isZh ? '讲课语音设置' : 'Voice settings');
 
     if (this.suite) {
-      const host = contentEl.appendChild(createDiv({ className: 'dsh-grind-root' }, contentEl.ownerDocument));
       this.voiceComponent = new VoiceSettingsComponent({
-        containerEl: host,
+        containerEl: contentEl,
+        showTitle: false,
         suite: this.suite,
         locale: this.locale,
       });
@@ -158,6 +179,7 @@ export class HomeVoiceModal extends Modal {
       createEl(
         'p',
         {
+          className: 'dt2-tts-notice',
           text: isZh
             ? '当前 Vault 使用系统默认语音播放；如需配置云端 TTS 或 GPT-SoVITS，请打开插件设置。'
             : 'Using system default speech playback. Open plugin settings to configure cloud TTS or GPT-SoVITS.',
@@ -166,15 +188,11 @@ export class HomeVoiceModal extends Modal {
       ),
     );
     if (this.onOpenPluginSettings) {
-      new Setting(contentEl).addButton((btn) => {
-        btn
-          .setButtonText(isZh ? '打开插件设置' : 'Open plugin settings')
-          .setCta()
-          .onClick(() => {
-            this.close();
-            this.onOpenPluginSettings?.();
-          });
-      });
+      const footer = contentEl.appendChild(createDiv({ className: 'dsh-grind-modal-actions' }, contentEl.ownerDocument));
+      action(footer, isZh ? '打开插件设置' : 'Open plugin settings', () => {
+        this.close();
+        this.onOpenPluginSettings?.();
+      }, true);
     }
   }
 
@@ -183,7 +201,7 @@ export class HomeVoiceModal extends Modal {
       this.voiceComponent.dispose();
       this.voiceComponent = null;
     }
-    this.contentEl.empty();
+    this.contentEl.replaceChildren();
   }
 }
 
@@ -252,25 +270,25 @@ export class SampleLessonModal extends Modal {
   }
 
   override onOpen(): void {
+    this.modalEl.classList.add('dsh-grind-root', 'dsh-grind-modal', 'dsh-grind-sample-modal');
     this.stepIndex = 0;
     this.renderStep();
   }
 
   override onClose(): void {
-    this.contentEl.empty();
+    this.contentEl.replaceChildren();
   }
 
   private renderStep(): void {
     const { contentEl } = this;
-    contentEl.empty();
+    contentEl.replaceChildren();
     const doc = contentEl.ownerDocument;
     const isZh = this.locale === 'zh';
     const steps = SAMPLE_STEPS[this.locale];
     const current = steps[this.stepIndex] ?? steps[0]!;
     this.setTitle(isZh ? '试听课：看看导师怎么上课' : 'Sample lesson: see how the tutor teaches');
 
-    const root = contentEl.appendChild(createDiv({ className: 'dsh-grind-root' }, doc));
-    const card = root.appendChild(createDiv({ className: 'dt2-sample-body' }, doc));
+    const card = contentEl.appendChild(createDiv({ className: 'dt2-sample-body' }, doc));
     card.appendChild(createEl('h3', { className: 'dt2-sample-title', text: current.title }, doc));
 
     const board = card.appendChild(createDiv({ className: 'dt2-peek' }, doc));
@@ -288,33 +306,18 @@ export class SampleLessonModal extends Modal {
     caption.appendChild(this.kit.createLine(doc, current.say));
     say.appendChild(caption);
 
-    const actions = new Setting(contentEl);
-    actions.addButton((btn) => {
-      btn
-        .setButtonText(isZh ? '上一步' : 'Previous')
-        .setDisabled(this.stepIndex === 0)
-        .onClick(() => {
-          this.stepIndex = Math.max(0, this.stepIndex - 1);
-          this.renderStep();
-        });
-    });
+    const actions = contentEl.appendChild(createDiv({ className: 'dsh-grind-modal-actions' }, doc));
+    action(actions, isZh ? '上一步' : 'Previous', () => {
+      this.stepIndex -= 1;
+      this.renderStep();
+    }).disabled = this.stepIndex === 0;
     if (this.stepIndex < steps.length - 1) {
-      actions.addButton((btn) => {
-        btn
-          .setButtonText(isZh ? '下一步' : 'Next')
-          .setCta()
-          .onClick(() => {
-            this.stepIndex = Math.min(steps.length - 1, this.stepIndex + 1);
-            this.renderStep();
-          });
-      });
+      action(actions, isZh ? '下一步' : 'Next', () => {
+        this.stepIndex += 1;
+        this.renderStep();
+      }, true);
     } else {
-      actions.addButton((btn) => {
-        btn
-          .setButtonText(isZh ? '回到主页开始学习' : 'Back home to start')
-          .setCta()
-          .onClick(() => this.close());
-      });
+      action(actions, isZh ? '回到主页开始学习' : 'Back home to start', () => this.close(), true);
     }
   }
 }

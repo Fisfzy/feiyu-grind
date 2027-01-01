@@ -6,6 +6,8 @@ import { normalizeVaultRoot } from '../contracts/paths';
 import type { GrindLocale } from '../contracts/settings';
 import { GRIND_VIEW_ICON } from '../views/shell/routes';
 import type { GrindPlugin } from './GrindPlugin';
+import { HomeVoiceModal } from './HomeModals';
+import { registerPermissionLocale } from './PermissionConfirmModal';
 
 const SETTING_KEYS = new Set<string>([
   'backend',
@@ -94,7 +96,7 @@ const SETTING_COPY: Record<GrindLocale, SettingCopy> = {
     picturesDesc: '允许白板检索并展示带授权来源的真实照片',
     storageDirName: '外部桌面存储目录',
     storageDirDesc: '可选的 Vault 外绝对目录，用于 GPT-SoVITS 模型、语音缓存等大文件；留空使用系统应用支持目录',
-    storageDirPlaceholder: '/Library/Application Support/feiyu-grind（默认自动选择）',
+    storageDirPlaceholder: '~/Library/Application Support/feiyu-grind',
     storageDirInvalid: '请填写绝对路径，或留空使用默认目录',
     localeName: '界面语言',
     localeDesc: '原生界面与提示词使用的语言',
@@ -133,7 +135,7 @@ const SETTING_COPY: Record<GrindLocale, SettingCopy> = {
     picturesDesc: 'Allow lessons to fetch and display attributed Wikimedia Commons photographs.',
     storageDirName: 'External desktop storage folder',
     storageDirDesc: 'Optional absolute folder outside your vault for large TTS caches and local voice models.',
-    storageDirPlaceholder: '/Library/Application Support/feiyu-grind (automatic default)',
+    storageDirPlaceholder: '~/Library/Application Support/feiyu-grind',
     storageDirInvalid: 'Enter an absolute directory path, or leave blank for the default.',
     localeName: 'Interface language',
     localeDesc: 'Language used by the native study interface and tutoring prompts.',
@@ -149,6 +151,7 @@ export class GrindSettingTab extends PluginSettingTab {
     super(app, plugin);
     this.pluginHost = plugin;
     this.icon = GRIND_VIEW_ICON;
+    plugin.register(registerPermissionLocale(app, () => plugin.settings.locale));
   }
 
   private copy(): SettingCopy {
@@ -156,8 +159,17 @@ export class GrindSettingTab extends PluginSettingTab {
   }
 
   override getSettingDefinitions(): SettingDefinitionItem[] {
+    this.containerEl.classList.add('dsh-grind-root', 'dsh-grind-settings-root');
     const copy = this.copy();
+    const zh = this.pluginHost.settings.locale === 'zh';
+    // Keep controls at the top level so Obsidian can address each setting directly.
+    const heading = (name: string): SettingDefinitionItem => ({
+      name,
+      searchable: false,
+      render: (setting) => { setting.setHeading().setClass('dsh-grind-settings-heading'); },
+    });
     return [
+      heading(zh ? 'Agent 后端与模型' : 'Agent backend & model'),
       {
         name: copy.backendName,
         desc: copy.backendDesc,
@@ -174,6 +186,7 @@ export class GrindSettingTab extends PluginSettingTab {
       },
       {
         name: copy.cliPathName,
+        visible: () => this.pluginHost.settings.backend !== 'custom',
         desc: copy.cliPathDesc,
         control: {
           type: 'text',
@@ -226,6 +239,7 @@ export class GrindSettingTab extends PluginSettingTab {
           },
         },
       },
+      heading(zh ? '课程与 Vault' : 'Course & vault'),
       {
         name: copy.vaultRootName,
         desc: copy.vaultRootDesc,
@@ -263,6 +277,7 @@ export class GrindSettingTab extends PluginSettingTab {
           key: 'picturesEnabled',
         },
       },
+      heading(zh ? '存储与界面' : 'Storage & interface'),
       {
         name: copy.storageDirName,
         desc: copy.storageDirDesc,
@@ -286,6 +301,17 @@ export class GrindSettingTab extends PluginSettingTab {
             zh: '中文',
             en: 'English',
           },
+        },
+      },
+      {
+        name: zh ? '语音与配音' : 'Voice settings',
+        desc: zh ? '选择讲课声音、语速和配音服务' : 'Choose a reading voice, speed and speech service.',
+        action: () => {
+          new HomeVoiceModal({
+            app: this.app,
+            locale: this.pluginHost.settings.locale,
+            suite: this.pluginHost.runtime?.voiceSuite,
+          }).open();
         },
       },
     ];
@@ -312,6 +338,7 @@ export class GrindSettingTab extends PluginSettingTab {
       return;
     }
     await this.pluginHost.updateSettings({ [key]: value });
-    this.refreshDomState();
+    if (key === 'locale') this.update();
+    else this.refreshDomState();
   }
 }

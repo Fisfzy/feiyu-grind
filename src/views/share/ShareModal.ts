@@ -1,10 +1,9 @@
 import type { App } from 'obsidian';
 import { Modal } from 'obsidian';
 
-import { grindClass } from '@/views/shared/dom';
-
 import type { SharePanelOptions } from './SharePanel';
 import { SharePanel } from './SharePanel';
+import { shareText } from './text';
 
 export class ShareModal extends Modal {
   private panel: SharePanel | null = null;
@@ -16,14 +15,15 @@ export class ShareModal extends Modal {
   }
 
   override onOpen(): void {
-    this.containerEl.classList.add(grindClass('share-modal'));
+    (this.modalEl ?? this.containerEl).classList.add('dsh-grind-root', 'dsh-grind-modal', 'dsh-grind-share-modal');
+    this.setTitle?.(shareText(this.options.locale).title);
     this.contentEl.replaceChildren();
     this.panel = new SharePanel(this.contentEl, this.options);
     this.panel.load();
   }
 
   override onClose(): void {
-    this.panel?.dispose();
+    this.panel?.unload();
     this.panel = null;
     this.contentEl.replaceChildren();
   }

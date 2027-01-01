@@ -1,3 +1,7 @@
+import { statfs } from 'node:fs/promises';
+import { totalmem } from 'node:os';
+import { dirname } from 'node:path';
+
 import { Component, Platform } from 'obsidian';
 
 import type { Locale } from '../../core/model/lecture/types';
@@ -18,6 +22,7 @@ import { troubleMessageForKey, VOICE_SETTINGS_COPY } from './copy';
 export interface VoiceSettingsOptions {
   readonly containerEl: HTMLElement;
   readonly suite: VoiceSuite;
+  readonly showTitle?: boolean;
   readonly locale?: Locale | undefined;
   readonly playClip?: PlayClipFn | undefined;
   readonly createAudio?: ((url: string) => HTMLAudioElement) | undefined;
@@ -26,6 +31,14 @@ export interface VoiceSettingsOptions {
 
 type Copy = (typeof VOICE_SETTINGS_COPY)[keyof typeof VOICE_SETTINGS_COPY];
 type ServiceGroup = 'all' | 'cn' | 'abroad' | 'home' | 'any';
+
+const TABS = [
+  { id: 'openai', zh: '配音服务', en: 'Voice services' },
+  { id: 'gptsovits', zh: 'GPT-SoVITS', en: 'GPT-SoVITS' },
+  { id: 'community', zh: '社区音色', en: 'Community voices' },
+] as const;
+type VoiceTab = (typeof TABS)[number]['id'];
+let instanceCount = 0;
 
 interface DraftVoiceRow {
   readonly id?: string | undefined;
@@ -58,6 +71,10 @@ function blankRow(): DraftVoiceRow {
 }
 
 export class VoiceSettingsComponent extends Component {
+  private readonly prefix = `dsh-voice-${++instanceCount}`;
+  private tab: VoiceTab = 'openai';
+  private exportedJson = '';
+  private readonly expanded = new Set<string>();
   private readonly copy: Copy;
   private readonly locale: Locale;
   private root: HTMLDivElement | undefined;
@@ -65,6 +82,7 @@ export class VoiceSettingsComponent extends Component {
   private notice = '';
   private error = '';
   private testing = false;
+  private saving = false;
   private previewChoice: string | null = null;
   private previewVoice: Voice | undefined;
   private previewToken = 0;
@@ -98,7 +116,7 @@ export class VoiceSettingsComponent extends Component {
   override onload(): void {
     this.isLoaded = true;
     const doc = this.options.containerEl.ownerDocument;
-    this.root = createDiv({ className: 'dsh-grind-voice-settings', attrs: { 'data-voice-settings': '1' } }, doc);
+    this.root = createDiv({ className: 'dsh-grind-voice-settings dt2-set-body', attrs: { 'data-voice-settings': '1' } }, doc);
     this.options.containerEl.appendChild(this.root);
     this.registerDomEvent(this.root, 'click', (ev) => {
       void this.onClick(ev);
@@ -106,18 +124,16 @@ export class VoiceSettingsComponent extends Component {
     this.registerDomEvent(this.root, 'change', (ev) => {
       void this.onChange(ev);
     });
-    this.registerDomEvent(this.root, 'input', (ev) => {
-      const target = ev.target as HTMLInputElement | HTMLTextAreaElement | null;
-      const key = target?.getAttribute('data-field');
-      if (key && target) this.fieldValues.set(key, target.value);
+    this.registerDomEvent(this.root, 'input', () => this.syncDrafts());
+    this.registerDomEvent(this.root, 'keydown', (event) => {
+      if (!(event.target as HTMLElement).matches('[role="tab"]')) return;
+      const index = TABS.findIndex(({ id }) => this.tab === id);
+      const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: TABS.length - 1 };
+      if (!Object.hasOwn(next, event.key)) return;
+      event.preventDefault();
+      this.switchTab(TABS[(next[event.key as keyof typeof next] + TABS.length) % TABS.length]!.id);
     });
     this.register(() => {
-      this.isLoaded = false;
-      this.stopPreview();
-      this.testAbort?.abort();
-      this.voicesAbort?.abort();
-      this.voicesToken += 1;
-      this.serviceDraft.apiKey = '';
       this.fieldValues.clear();
       this.root?.remove();
       this.root = undefined;
@@ -133,6 +149,9 @@ export class VoiceSettingsComponent extends Component {
     this.voicesAbort?.abort();
     this.voicesToken += 1;
     this.serviceDraft.apiKey = '';
+    for (const key of Object.keys(this.serviceDraft.extra)) {
+      if (isSecretExtraField(key)) delete this.serviceDraft.extra[key];
+    }
   }
 
   dispose(): void {
@@ -141,8 +160,13 @@ export class VoiceSettingsComponent extends Component {
   }
 
   private async initialLoad(): Promise<void> {
-    await this.options.suite.load();
-    this.systemVoices = await listVoices(this.locale).catch(() => []);
+    try {
+      await this.options.suite.load();
+      if (!this.isLoaded) return;
+      this.systemVoices = await listVoices(this.locale).catch(() => []);
+    } catch (err) {
+      this.error = this.describeError(err);
+    }
     this.render();
   }
 
@@ -196,6 +220,8 @@ export class VoiceSettingsComponent extends Component {
     const next = kindOf(id);
     if (!next) return;
     this.serviceKindId = next.id;
+    this.error = '';
+    this.notice = '';
     if (group) this.serviceGroup = group;
     else if (this.serviceGroup !== 'all' && next.where !== this.serviceGroup) this.serviceGroup = next.where;
     this.serviceDraft = this.draftForKind(next);
@@ -220,7 +246,12 @@ export class VoiceSettingsComponent extends Component {
     }
     this.editingServiceId = endpoint.id;
     this.editingHasKey = this.options.suite.store.mainKeyFor(endpoint.kind, endpoint.id) !== null;
-    if (clearFound) this.foundVoices = null;
+    if (clearFound) {
+      this.voicesAbort?.abort();
+      this.voicesToken += 1;
+      this.fetchingVoices = false;
+      this.foundVoices = null;
+    }
     this.error = '';
   }
 
@@ -257,18 +288,24 @@ export class VoiceSettingsComponent extends Component {
     }
   }
 
-  private syncLegacyFromDom(): void {
-    const root = this.root;
-    if (!root) return;
-    for (const el of root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('[data-field]')) {
-      const key = el.getAttribute('data-field');
-      if (!key || key.startsWith('svc-')) continue;
-      if (el instanceof HTMLInputElement && el.type === 'checkbox') continue;
-      if (key === 'voice-choice' || key === 'rate') continue;
-      this.fieldValues.set(key, el.value);
+  private syncDrafts(): void {
+    if (!this.root) return;
+    this.syncServiceFormFromDom();
+    for (const el of this.root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-field]')) {
+      const key = el.dataset.field;
+      if (!key || !(key.startsWith('gs-') || key.startsWith('cm-') || key === 'deepseek-key')) continue;
+      this.fieldValues.set(key, el.type === 'checkbox' ? (el.checked ? '1' : '0') : el.value);
     }
-    const box = root.querySelector<HTMLInputElement>('[data-field="cm-consent"]');
-    if (box) this.consentChecked = box.checked;
+    this.consentChecked = this.fieldValues.get('cm-consent') === '1';
+  }
+
+  private switchTab(id: VoiceTab): void {
+    this.syncDrafts();
+    this.tab = id;
+    this.notice = '';
+    this.error = '';
+    this.render();
+    this.root?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
   }
 
   private async onClick(ev: MouseEvent): Promise<void> {
@@ -278,38 +315,40 @@ export class VoiceSettingsComponent extends Component {
     if (button.getAttribute('data-action') === 'open-voice-form') ev.preventDefault();
     const action = button.getAttribute('data-action');
     const id = button.getAttribute('data-id') ?? '';
-    this.syncLegacyFromDom();
-    this.syncServiceFormFromDom();
+    if (action === 'voice-tab') {
+      const tab = TABS.find((item) => item.id === id);
+      if (tab) this.switchTab(tab.id);
+      return;
+    }
+    this.syncDrafts();
+    this.notice = '';
+    this.error = '';
     try {
       switch (action) {
-        case 'preview':
-          await this.preview(this.options.suite.prefs.voice);
-          break;
         case 'preview-choice': {
           const choice = this.field('voice-choice') || this.options.suite.prefs.voice;
           await this.preview(choice);
-          break;
+          return;
         }
         case 'preview-service-voice':
           await this.preview(id);
-          break;
+          return;
         case 'use-service-voice':
+          this.stopPreview();
           await this.options.suite.updatePrefs({ voice: id });
           this.notice = this.locale === 'zh' ? '已选用该声音' : 'Voice selected';
           this.error = '';
           break;
         case 'service-group': {
-          const group = (id || 'all') as ServiceGroup;
-          this.serviceGroup = group;
-          if (group !== 'all') {
-            const first = VOICE_KINDS.find((one) => one.where === group);
-            if (first) this.chooseServiceKind(first.id, group);
+          const group = SERVICE_GROUPS.find((item) => item.id === id);
+          if (!group || group.id === this.serviceGroup) return;
+          this.serviceGroup = group.id;
+          if (group.id !== 'all' && kindOf(this.serviceKindId)?.where !== group.id) {
+            const first = VOICE_KINDS.find((one) => one.where === group.id);
+            if (first) this.chooseServiceKind(first.id);
           }
           break;
         }
-        case 'choose-service-kind':
-          this.chooseServiceKind(id);
-          break;
         case 'toggle-ready-voice': {
           const next = new Set(this.serviceDraft.picked);
           if (!next.delete(id)) next.add(id);
@@ -333,7 +372,14 @@ export class VoiceSettingsComponent extends Component {
           await this.fetchServiceVoices();
           break;
         case 'save-service':
-          await this.saveService();
+          if (this.saving) return;
+          this.saving = true;
+          button.setAttribute('disabled', '');
+          try {
+            await this.saveService();
+          } finally {
+            this.saving = false;
+          }
           break;
         case 'edit-service': {
           const ep = this.options.suite.store.toOpenAiViews().find((one) => one.id === id);
@@ -349,7 +395,6 @@ export class VoiceSettingsComponent extends Component {
         }
         case 'stop-preview':
           this.stopPreview();
-          this.render();
           break;
         case 'save-deepseek-key': {
           const value = this.field('deepseek-key');
@@ -359,14 +404,11 @@ export class VoiceSettingsComponent extends Component {
           this.error = '';
           break;
         }
-        case 'add-openai': {
-          await this.addOpenAi();
-          break;
-        }
         case 'delete-openai':
           await this.options.suite.store.deleteOpenAiEndpoint(id);
           if (this.editingServiceId === id) this.chooseServiceKind(this.serviceKindId, this.serviceGroup);
-          this.notice = 'Deleted';
+          this.exportedJson = '';
+          this.notice = this.locale === 'zh' ? '服务已删除' : 'Service deleted';
           break;
         case 'test-openai':
           await this.testOpenAi(id);
@@ -388,7 +430,7 @@ export class VoiceSettingsComponent extends Component {
           break;
         case 'cancel-community':
           this.options.suite.community.cancel();
-          this.notice = 'Cancelled';
+          this.notice = this.locale === 'zh' ? '下载已取消' : 'Download cancelled';
           break;
         case 'open-voice-form':
           window.open(VOICE_FORM_URL, '_blank', 'noopener,noreferrer');
@@ -398,21 +440,13 @@ export class VoiceSettingsComponent extends Component {
           this.notice = this.copy.cacheCleared;
           break;
         case 'run-preflight':
-          this.preflightResult = this.options.preflightRunner?.() ?? checkGptSovitsSetup({
-            platform: (Platform.isMacOS ? 'darwin' : Platform.isWin ? 'win32' : 'linux'),
-            arch: process.arch,
-            memoryGb: 16,
-            freeDiskGb: 64,
-            hasGit: true,
-            pythonVersion: '3.11',
-            hasCompiler: true,
-          });
-          this.notice = this.preflightResult.notes.join(' ');
+          this.preflightResult = this.options.preflightRunner?.() ?? await this.hardwareCheck();
           break;
         default:
           return;
       }
     } catch (err) {
+      if (action === 'preview-choice' || action === 'preview-service-voice') this.stopPreview();
       this.error = this.describeError(err);
     }
     this.render();
@@ -420,10 +454,13 @@ export class VoiceSettingsComponent extends Component {
 
   private describeError(err: unknown): string {
     const isZh = this.locale === 'zh';
-    if (err instanceof SpeechError) return troubleMessageForKey(this.locale, err.code, err.detail);
-    const raw = err instanceof Error ? err.message : String(err);
+    const raw = err instanceof SpeechError
+      ? troubleMessageForKey(this.locale, err.code, err.detail)
+      : err instanceof Error ? err.message : String(err);
     const secrets = [
       this.serviceDraft.apiKey,
+      this.fieldValues.get('deepseek-key') ?? '',
+      this.fieldValues.get('gs-key') ?? '',
       ...Object.entries(this.serviceDraft.extra).filter(([k]) => isSecretExtraField(k)).map(([, v]) => v),
     ].filter((one) => one.length >= 4);
     let safe = raw;
@@ -435,19 +472,12 @@ export class VoiceSettingsComponent extends Component {
     const target = ev.target as HTMLInputElement | HTMLSelectElement | null;
     if (!target) return;
     const inputKind = target.getAttribute('data-input');
-    this.syncLegacyFromDom();
-    this.syncServiceFormFromDom();
+    this.syncDrafts();
     try {
       if (inputKind === 'service-kind') {
         this.chooseServiceKind(target.value);
-      } else if (inputKind === 'service-group') {
-        const group = (target.value || 'all') as ServiceGroup;
-        this.serviceGroup = group;
-        if (group !== 'all') {
-          const first = VOICE_KINDS.find((one) => one.where === group);
-          if (first) this.chooseServiceKind(first.id, group);
-        }
       } else if (inputKind === 'voice-choice') {
+        this.stopPreview();
         await this.options.suite.updatePrefs({ voice: target.value });
       } else if (inputKind === 'rate') {
         await this.options.suite.updatePrefs({ rate: Number(target.value) });
@@ -455,8 +485,9 @@ export class VoiceSettingsComponent extends Component {
         await this.options.suite.updatePrefs({ diskCache: (target as HTMLInputElement).checked });
         this.notice = '';
       } else if (inputKind === 'cm-consent-toggle') {
-        this.consentChecked = (target as HTMLInputElement).checked;
-        this.fieldValues.set('cm-consent', this.consentChecked ? '1' : '0');
+        const button = this.root?.querySelector<HTMLButtonElement>('[data-action="import-community"]');
+        if (button) button.disabled = !this.consentChecked || this.options.suite.community.job().state === 'running';
+        return;
       } else if (inputKind === 'ref-file') {
         const file = (target as HTMLInputElement).files?.[0];
         if (file) {
@@ -467,6 +498,8 @@ export class VoiceSettingsComponent extends Component {
           this.fieldValues.set('gs-ref', saved.refAudio);
           this.notice = `${this.copy.refFile}: ${saved.mime}`;
         }
+      } else {
+        return;
       }
     } catch (err) {
       this.error = this.describeError(err);
@@ -550,7 +583,6 @@ export class VoiceSettingsComponent extends Component {
     if (missing) {
       this.error = missing;
       this.notice = '';
-      this.render();
       return;
     }
     this.fetchingVoices = true;
@@ -587,7 +619,6 @@ export class VoiceSettingsComponent extends Component {
     } finally {
       if (token === this.voicesToken) this.fetchingVoices = false;
     }
-    if (this.isLoaded) this.render();
   }
 
   private async saveService(): Promise<void> {
@@ -599,7 +630,6 @@ export class VoiceSettingsComponent extends Component {
     if (missing) {
       this.error = missing;
       this.notice = '';
-      this.render();
       return;
     }
     const voices = [
@@ -616,7 +646,9 @@ export class VoiceSettingsComponent extends Component {
         ...(row.model.trim() ? { model: row.model.trim() } : {}),
       })),
     ].slice(0, 64);
-    const baseUrl = this.serviceDraft.baseUrl.trim();
+    const draft = this.serviceDraft;
+    const baseUrl = draft.baseUrl.trim();
+    const key = draft.apiKey.trim();
     const saved = await this.options.suite.store.upsertOpenAiEndpoint({
       ...(this.editingServiceId ? { id: this.editingServiceId } : {}),
       kind: kind.id,
@@ -627,36 +659,14 @@ export class VoiceSettingsComponent extends Component {
       responseFormat: this.serviceDraft.format,
       voices,
     });
-    const key = this.serviceDraft.apiKey.trim();
     if (key) this.options.suite.secrets.setOpenAiKey(key, saved.id);
+    this.exportedJson = '';
+    if (!this.isLoaded || draft !== this.serviceDraft) return;
     const view = this.options.suite.store.toOpenAiViews().find((one) => one.id === saved.id) ?? { ...saved, hasKey: Boolean(key) };
     this.loadEndpointIntoForm(view, false);
-    this.fieldValues.delete('svc-key');
     this.notice = this.locale === 'zh'
       ? '配音服务已保存（API Key 只存 SecretStorage）。可试听或点「选用」。'
       : 'Service saved (API key in SecretStorage only). Preview or choose a voice.';
-    this.error = '';
-  }
-
-  private async addOpenAi(): Promise<void> {
-    const baseUrl = this.field('oa-base');
-    if (!TtsUrlSchema.safeParse(baseUrl).success) {
-      this.error = this.locale === 'zh' ? '地址不合法：请使用 HTTPS，或本机/局域网 HTTP。' : 'Invalid URL: HTTPS or local/LAN HTTP only.';
-      return;
-    }
-    const formatRaw = this.field('oa-format') || 'wav';
-    const responseFormat = (OPENAI_FORMATS as readonly string[]).includes(formatRaw) ? (formatRaw as OpenAiAudioFormat) : 'wav';
-    const endpoint = await this.options.suite.store.upsertOpenAiEndpoint({
-      name: this.field('oa-name') || 'OpenAI TTS',
-      baseUrl,
-      model: this.field('oa-model') || 'tts-1',
-      responseFormat,
-      voices: [{ id: 'v1', name: this.field('oa-vname') || this.field('oa-voice') || 'alloy', voice: this.field('oa-voice') || 'alloy' }],
-    });
-    const key = this.field('oa-key');
-    if (key) this.options.suite.secrets.setOpenAiKey(key, endpoint.id);
-    this.fieldValues.clear();
-    this.notice = this.locale === 'zh' ? 'OpenAI 端点已保存（密钥仅存 SecretStorage）' : 'Endpoint saved (key in SecretStorage only)';
     this.error = '';
   }
 
@@ -672,7 +682,10 @@ export class VoiceSettingsComponent extends Component {
       this.notice = result.ok
         ? `${this.copy.testOk} (${result.ms} ms, ${result.bytes ?? 0} B)`
         : `${this.copy.testFail}: ${troubleMessageForKey(this.locale, result.code ?? 'failed', result.detail)}`;
-      this.error = result.ok ? '' : this.notice;
+      if (!result.ok) {
+        this.error = this.notice;
+        this.notice = '';
+      }
     } finally {
       this.testing = false;
     }
@@ -689,9 +702,31 @@ export class VoiceSettingsComponent extends Component {
         hasKey: this.options.suite.store.mainKeyFor(ep.kind, ep.id) !== null,
       })),
     };
-    const pre = this.root?.querySelector<HTMLElement>('[data-role="exported-json"]');
-    if (pre) pre.textContent = JSON.stringify(without, null, 2);
-    this.fieldValues.set('exported-json', JSON.stringify(without));
+    this.exportedJson = JSON.stringify(without, null, 2);
+  }
+
+  private async hardwareCheck(): Promise<GptSovitsSetupCheck> {
+    // Only inspect hardware. The host does not probe developer tools or run installers.
+    // A new profile may not have created its voice directory yet.
+    let dir = this.options.suite.paths.gptSovitsDir;
+    let volume;
+    for (;;) {
+      try {
+        volume = await statfs(dir);
+        break;
+      } catch (error) {
+        const parent = dirname(dir);
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === dir) throw error;
+        dir = parent;
+      }
+    }
+    return checkGptSovitsSetup({
+      platform: Platform.isMacOS ? 'darwin' : Platform.isWin ? 'win32' : 'linux',
+      arch: process.arch,
+      memoryGb: totalmem() / 2 ** 30,
+      freeDiskGb: volume.bavail * volume.bsize / 2 ** 30,
+      hasGit: false,
+    });
   }
 
   private async saveGptSovits(): Promise<void> {
@@ -710,6 +745,7 @@ export class VoiceSettingsComponent extends Component {
       command: this.field('gs-cmd'),
     });
     this.fieldValues.delete('gs-key');
+    this.exportedJson = '';
     this.notice = this.locale === 'zh' ? 'GPT-SoVITS 设置已保存' : 'GPT-SoVITS settings saved';
     this.error = '';
   }
@@ -717,13 +753,12 @@ export class VoiceSettingsComponent extends Component {
   private async probeGptSovits(): Promise<void> {
     const cfg = this.options.suite.store.configWithKeys().gptsovits;
     const status = await this.options.suite.runtime.status(cfg);
-    this.notice = status.reachable ? `${this.copy.reachable} (${status.phase})` : `${this.copy.unreachable} (${status.phase})${status.lastError ? `: ${status.lastError}` : ''}`;
-    this.render();
+    this.notice = status.reachable ? this.copy.reachable : this.copy.unreachable;
   }
 
   private async addGptVoice(): Promise<void> {
     await this.options.suite.store.upsertGptSovitsVoice({
-      name: this.field('gs-vname') || 'Voice',
+      name: this.field('gs-vname') || (this.locale === 'zh' ? '新音色' : 'Voice'),
       refAudio: this.field('gs-ref'),
       promptText: this.field('gs-prompt'),
       promptLang: (['zh', 'en', 'ja', 'ko', 'yue', 'auto'].includes(this.field('gs-plang')) ? this.field('gs-plang') : 'zh') as 'zh',
@@ -731,7 +766,8 @@ export class VoiceSettingsComponent extends Component {
       gptWeights: this.field('gs-gpt') || undefined,
       sovitsWeights: this.field('gs-sovits') || undefined,
     });
-    this.notice = this.copy.addGptVoice;
+    this.exportedJson = '';
+    this.notice = this.locale === 'zh' ? '音色已添加' : 'Voice added';
     this.error = '';
   }
 
@@ -743,17 +779,23 @@ export class VoiceSettingsComponent extends Component {
     const repo = this.field('cm-repo');
     const path = this.field('cm-path');
     this.error = '';
-    this.render();
     try {
       const voice = await this.options.suite.community.import(this.options.suite.store, repo, path, {
         onProgress: (job) => {
+          if (this.tab !== 'community') return;
           const bar = this.root?.querySelector<HTMLElement>('[data-role="cm-status"]');
-          if (bar) bar.textContent = `${job.step} ${job.progress}%`;
+          if (!bar) this.render();
+          else bar.textContent = this.progressText(job.progress);
         },
       });
+      this.exportedJson = '';
       this.notice = `${this.locale === 'zh' ? '音色已导入并通过安全校验' : 'Voice imported'}: ${voice.name}`;
     } catch (err) {
-      this.error = err instanceof Error ? err.message : 'import failed';
+      if (this.options.suite.community.job().state === 'cancelled') {
+        this.notice = this.locale === 'zh' ? '下载已取消' : 'Download cancelled';
+      } else {
+        this.error = this.describeError(err);
+      }
     }
   }
 
@@ -795,12 +837,14 @@ export class VoiceSettingsComponent extends Component {
       onProgress: () => undefined,
       onEnd: () => {
         if (token !== this.previewToken) return;
+        this.previewVoice = undefined;
         this.previewChoice = null;
         voice.dispose?.();
         this.render();
       },
       onFail: () => {
         if (token !== this.previewToken) return;
+        this.previewVoice = undefined;
         this.previewChoice = null;
         this.error = specificTrouble ?? (this.locale === 'zh' ? '试听失败：所选声音没有念出来（未切换成其他声音）。' : 'Preview failed for the selected voice (no fallback substituted).');
         voice.dispose?.();
@@ -813,317 +857,455 @@ export class VoiceSettingsComponent extends Component {
     const root = this.root;
     if (!root || !this.isLoaded) return;
     const doc = root.ownerDocument;
-    const prefs = this.options.suite.prefs;
+    const focused = doc.activeElement as HTMLElement | null;
+    const restore = focused && root.contains(focused) ? focused.dataset : null;
+    for (const details of root.querySelectorAll<HTMLDetailsElement>('details[data-section]')) {
+      const section = details.dataset.section!;
+      if (details.open) this.expanded.add(section);
+      else this.expanded.delete(section);
+    }
     root.replaceChildren();
-    root.appendChild(createEl('h3', { text: this.copy.title }, doc));
-    root.appendChild(createDiv({ className: 'dsh-grind-voice-hint', text: this.copy.voiceHint }, doc));
-    root.appendChild(createDiv({ className: 'dsh-grind-voice-error', text: this.error, attrs: { 'data-role': 'error', ...(this.error ? { role: 'alert' } : {}) } }, doc));
-    root.appendChild(createDiv({ className: 'dsh-grind-voice-notice', text: this.notice, attrs: { 'data-role': 'notice' } }, doc));
+    if (this.options.showTitle !== false) root.appendChild(createEl('h3', { text: this.copy.title }, doc));
+    root.appendChild(this.renderTray(doc));
+    if (this.error) root.appendChild(createDiv({
+      className: 'dsh-grind-voice-error dt2-tts-err', text: this.error, attrs: { 'data-role': 'error', role: 'alert' },
+    }, doc));
+    if (this.notice) root.appendChild(createDiv({
+      className: 'dsh-grind-voice-notice dt2-tts-notice', text: this.notice, attrs: { 'data-role': 'notice', role: 'status' },
+    }, doc));
 
-    const voiceLabel = createEl('label', { text: `${this.copy.voiceLabel}: ` }, doc);
+    const tabs = root.appendChild(createDiv({ className: 'dt2-tabs', attrs: { role: 'tablist', 'aria-label': this.copy.title } }, doc));
+    for (const tab of TABS) {
+      const selected = tab.id === this.tab;
+      const button = tabs.appendChild(this.button('voice-tab', tab[this.locale], tab.id));
+      button.className = 'dt2-tab';
+      button.id = `${this.prefix}-tab-${tab.id}`;
+      button.setAttribute('role', 'tab');
+      button.setAttribute('aria-selected', String(selected));
+      button.setAttribute('aria-controls', `${this.prefix}-panel`);
+      button.setAttribute('data-dt2-tts-tab', tab.id);
+      button.tabIndex = selected ? 0 : -1;
+    }
+    const panel = root.appendChild(createDiv({
+      className: 'dsh-grind-voice-panel',
+      attrs: { role: 'tabpanel', id: `${this.prefix}-panel`, 'aria-labelledby': `${this.prefix}-tab-${this.tab}` },
+    }, doc));
+    switch (this.tab) {
+      case 'openai':
+        panel.appendChild(this.renderServiceCenter(doc));
+        break;
+      case 'gptsovits':
+        this.renderGpt(panel, doc);
+        break;
+      case 'community':
+        this.renderCommunity(panel, doc);
+        break;
+    }
+    this.renderPreferences(root, doc);
+    if (restore?.action || restore?.field || restore?.input) {
+      const control = [...root.querySelectorAll<HTMLElement>('[data-action], [data-field], [data-input]')].find(({ dataset }) =>
+        dataset.action === restore.action && dataset.id === restore.id && dataset.field === restore.field && dataset.input === restore.input);
+      control?.focus({ preventScroll: true });
+    }
+  }
+
+  private renderTray(doc: Document): HTMLElement {
+    const zh = this.locale === 'zh';
+    const prefs = this.options.suite.prefs;
+    const tray = createDiv({ className: 'dt2-tray' }, doc);
+    const inner = tray.appendChild(createDiv({ className: 'dt2-tray-in' }, doc));
+    const row = inner.appendChild(createDiv({ className: 'dt2-set-pick' }, doc));
     const select = createEl('select', { attrs: { 'data-input': 'voice-choice', 'data-field': 'voice-choice' } }, doc);
-    const options: { value: string; label: string }[] = [
-      { value: 'system', label: this.locale === 'zh' ? '电脑自带语音自动选择（免费本机）' : 'System local voice auto (free)' },
-      ...this.systemVoices.map((v) => ({ value: `system:${v.name}`, label: `系统 · ${v.name}` })),
-      { value: 'deepseek:stella', label: `DeepSeek Stella (${this.locale === 'zh' ? '按字数计费' : 'billed per char'})` },
-      { value: 'deepseek:tide', label: `DeepSeek Tide (${this.locale === 'zh' ? '按字数计费' : 'billed per char'})` },
+    const options = [
+      { value: 'system', label: zh ? '系统自动选择（免费本机）' : 'Automatic system voice (free)' },
+      ...this.systemVoices.map((v) => ({ value: `system:${v.name}`, label: `${zh ? '系统' : 'System'} · ${v.name}` })),
+      { value: 'deepseek:stella', label: `DeepSeek Stella (${zh ? '按字数计费' : 'billed per character'})` },
+      { value: 'deepseek:tide', label: `DeepSeek Tide (${zh ? '按字数计费' : 'billed per character'})` },
       ...this.options.suite.store.config.gptsovits.voices.map((v) => ({ value: `gptsovits:${v.id}`, label: `GPT-SoVITS · ${v.name}` })),
       ...this.options.suite.store.toOpenAiViews().flatMap((ep) => ep.voices.map((v) => ({
-        value: `openai:${ep.id}:${v.id}`,
-        label: `${kindOf(ep.kind)?.name[this.locale === 'zh' ? 'zh' : 'en'] ?? 'OpenAI'} · ${ep.name} · ${v.name}`,
+        value: `openai:${ep.id}:${v.id}`, label: `${ep.name} · ${v.name}`,
       }))),
     ];
-    const known = new Set(options.map((o) => o.value));
+    if (!options.some((item) => item.value === prefs.voice)) {
+      options.push({ value: prefs.voice, label: zh ? '所选声音暂不可用' : 'Selected voice unavailable' });
+    }
     for (const item of options) {
-      const opt = createEl('option', { text: item.label, attrs: { value: item.value } }, doc);
-      if (prefs.voice === item.value || (prefs.voice === 'system' && item.value === 'system')) opt.setAttribute('selected', '');
-      if (prefs.voice === item.value) opt.selected = true;
-      select.appendChild(opt);
+      select.appendChild(createEl('option', { text: item.label, attrs: { value: item.value } }, doc));
     }
-    if (!known.has(prefs.voice)) {
-      const opt = createEl('option', { text: prefs.voice, attrs: { value: prefs.voice } }, doc);
-      opt.selected = true;
-      select.appendChild(opt);
+    select.value = prefs.voice;
+    row.appendChild(this.labeled(this.copy.voiceLabel, select, doc));
+    const rate = createEl('select', { attrs: { 'data-input': 'rate' } }, doc);
+    for (const value of new Set([0.75, 1, 1.25, 1.5, 2, prefs.rate])) {
+      rate.appendChild(createEl('option', { text: `${value}×`, attrs: { value: String(value) } }, doc));
     }
-    voiceLabel.appendChild(select);
-    root.appendChild(voiceLabel);
-
-    const rateLabel = createEl('label', { text: `${this.copy.rateLabel}: ` }, doc);
-    const rateSel = createEl('select', { attrs: { 'data-input': 'rate' } }, doc);
-    for (const r of [0.75, 1, 1.25, 1.5, 2]) {
-      const opt = createEl('option', { text: `${r}x`, attrs: { value: String(r) } }, doc);
-      opt.selected = prefs.rate === r;
-      rateSel.appendChild(opt);
+    rate.value = String(prefs.rate);
+    row.appendChild(this.labeled(this.copy.rateLabel, rate, doc));
+    const playing = this.previewChoice !== null;
+    const toggle = row.appendChild(playing
+      ? this.button('stop-preview', this.copy.stopPreview)
+      : this.button('preview-choice', this.copy.preview));
+    toggle.classList.add('dt2-btn-accent');
+    toggle.setAttribute('aria-pressed', String(playing));
+    if (playing) {
+      const name = options.find((item) => item.value === this.previewChoice)?.label ?? this.copy.voiceLabel;
+      inner.appendChild(createDiv({
+        className: 'dsh-grind-voice-status dt2-tts-status', text: zh ? `正在试听 · ${name}` : `Playing · ${name}`,
+        attrs: { role: 'status', 'data-phase': 'running' },
+      }, doc));
     }
-    rateLabel.appendChild(rateSel);
-    root.appendChild(rateLabel);
-    root.appendChild(this.button('preview-choice', this.copy.preview, 'preview-choice'));
-    root.appendChild(this.button('stop-preview', this.copy.stopPreview, 'stop-preview'));
-    root.appendChild(createDiv({ className: 'dsh-grind-voice-status', text: this.previewChoice ? this.previewChoice : '' }, doc));
+    inner.appendChild(createDiv({ className: 'dsh-grind-voice-hint', text: this.copy.voiceHint }, doc));
+    return tray;
+  }
 
-    root.appendChild(this.renderServiceCenter(doc));
+  private disclosure(parent: HTMLElement, section: string, title: string): HTMLElement {
+    const doc = parent.ownerDocument;
+    const details = parent.appendChild(createEl('details', {
+      className: 'dt2-col', attrs: { 'data-section': section },
+    }, doc));
+    details.open = this.expanded.has(section);
+    details.appendChild(createEl('summary', { text: title }, doc));
+    return details.appendChild(createDiv({ className: 'dt2-col-inner' }, doc));
+  }
 
-    // DeepSeek key
-    root.appendChild(createEl('h4', { text: this.copy.deepseekKeyLabel }, doc));
-    root.appendChild(createDiv({ text: `${this.copy.deepseekKeyHint} · ${this.options.suite.secrets.hasDeepSeekKey() ? this.copy.keyConfigured : this.copy.keyMissing}` }, doc));
-    root.appendChild(this.textInput('deepseek-key', this.copy.keyPlaceholder, 'password'));
-    root.appendChild(this.button('save-deepseek-key', this.copy.saveKey));
+  private check(label: string, checked: boolean, attrs: Record<string, string>): HTMLElement {
+    const doc = this.options.containerEl.ownerDocument;
+    const wrap = createEl('label', { className: 'dt2-tts-check' }, doc);
+    wrap.appendChild(createEl('input', { attrs: { ...attrs, type: 'checkbox' } }, doc)).checked = checked;
+    wrap.appendChild(createSpan({ text: label }, doc));
+    return wrap;
+  }
 
-    // OpenAI endpoints (legacy-compatible quick form)
-    root.appendChild(createEl('h4', { text: this.copy.openaiTitle }, doc));
-    root.appendChild(createDiv({ text: this.copy.openaiHint }, doc));
-    for (const ep of this.options.suite.store.toOpenAiViews()) {
-      const row = createDiv({ className: 'dsh-grind-oa-endpoint', attrs: { 'data-endpoint-id': ep.id } }, doc);
-      row.appendChild(createDiv({ text: `${ep.name} · ${kindOf(ep.kind)?.name[this.locale === 'zh' ? 'zh' : 'en'] ?? 'OpenAI'} · ${ep.baseUrl} · ${ep.model} · ${ep.hasKey ? this.copy.hasKey : this.copy.noKey}` }, doc));
-      row.appendChild(this.button('test-openai', this.testing ? this.copy.testing : this.copy.testEndpoint, ep.id));
-      row.appendChild(this.button('delete-openai', this.copy.delete, ep.id));
-      root.appendChild(row);
-    }
-    root.appendChild(this.textInput('oa-name', this.copy.endpointName));
-    root.appendChild(this.textInput('oa-base', `${this.copy.baseUrl} (https://.../v1)`));
-    root.appendChild(this.textInput('oa-model', this.copy.model));
-    root.appendChild(this.textInput('oa-format', this.copy.format));
-    root.appendChild(this.textInput('oa-vname', this.copy.voiceName));
-    root.appendChild(this.textInput('oa-voice', this.copy.voiceId));
-    root.appendChild(this.textInput('oa-key', this.copy.keyPlaceholder, 'password'));
-    root.appendChild(this.button('add-openai', this.copy.addEndpoint));
-    root.appendChild(this.button('export-config', this.copy.exportConfig));
-    root.appendChild(createEl('pre', { attrs: { 'data-role': 'exported-json' } }, doc));
+  private renderPreferences(root: HTMLElement, doc: Document): void {
+    const { prefs, secrets } = this.options.suite;
+    const copy = this.copy;
+    const prefsBox = this.disclosure(root, 'preferences', `${copy.deepseekKeyLabel} · ${copy.cacheTitle}`);
+    prefsBox.appendChild(createDiv({ className: 'dt2-set-note', text: copy.deepseekKeyHint }, doc));
+    const keyRow = prefsBox.appendChild(createDiv({ className: 'dt2-tray-row' }, doc));
+    const placeholder = secrets.hasDeepSeekKey() ? copy.keyConfigured : copy.keyPlaceholder;
+    keyRow.appendChild(this.labeled(copy.deepseekKeyLabel, this.textInput('deepseek-key', placeholder, 'password'), doc));
+    keyRow.appendChild(this.button('save-deepseek-key', copy.saveKey));
+    prefsBox.appendChild(createDiv({ className: 'dt2-set-note', text: copy.cacheHint }, doc));
+    const cacheRow = prefsBox.appendChild(createDiv({ className: 'dt2-tray-row' }, doc));
+    cacheRow.appendChild(this.check(copy.diskCache, prefs.diskCache, { 'data-input': 'disk-cache' }));
+    cacheRow.appendChild(this.button('clear-cache', copy.clearCache));
+    prefsBox.appendChild(createDiv({
+      className: 'dt2-set-note', text: prefs.diskCache ? copy.cacheDisk : copy.cacheDefault, attrs: { 'data-role': 'cache-mode' },
+    }, doc));
+    prefsBox.appendChild(this.button('export-config', copy.exportConfig));
+    if (this.exportedJson) prefsBox.appendChild(createEl('pre', {
+      className: 'dt2-tts-logs', text: this.exportedJson, attrs: { 'data-role': 'exported-json' },
+    }, doc));
+  }
 
-    // GPT-SoVITS
+  private renderGpt(panel: HTMLElement, doc: Document): void {
+    const zh = this.locale === 'zh';
     const gs = this.options.suite.store.config.gptsovits;
-    root.appendChild(createEl('h4', { text: this.copy.gptTitle }, doc));
-    root.appendChild(createDiv({ text: this.copy.gptHint }, doc));
-    const enabledWrap = createEl('label', { text: this.copy.enabled }, doc);
-    const enabledBox = createEl('input', { attrs: { type: 'checkbox', 'data-field': 'gs-enabled' } }, doc);
-    enabledBox.checked = gs.enabled;
-    enabledWrap.appendChild(enabledBox);
-    root.appendChild(enabledWrap);
-    const modeSel = createEl('select', { attrs: { 'data-field': 'gs-mode' } }, doc);
-    for (const m of ['local', 'remote']) {
-      const opt = createEl('option', { text: m === 'local' ? this.copy.modeLocal : this.copy.modeRemote, attrs: { value: m } }, doc);
-      opt.selected = gs.mode === m;
-      modeSel.appendChild(opt);
-    }
-    root.appendChild(modeSel);
-    root.appendChild(this.textInput('gs-base', this.copy.baseUrl, 'text', gs.baseUrl));
-    root.appendChild(this.textInput('gs-install', this.copy.installDir, 'text', gs.installDir));
-    root.appendChild(this.textInput('gs-cmd', this.copy.command, 'text', gs.command));
-    root.appendChild(this.textInput('gs-key', this.locale === 'zh' ? 'GPT-SoVITS API Key（可选，存 SecretStorage）' : 'GPT-SoVITS API key (optional, SecretStorage)', 'password'));
-    root.appendChild(this.button('save-gptsovits', this.copy.saveGpt));
-    root.appendChild(this.button('probe-gptsovits', this.copy.probeGpt));
-    root.appendChild(this.textInput('gs-vname', this.copy.voiceName));
-    root.appendChild(this.textInput('gs-ref', this.copy.refAudio));
-    root.appendChild(createEl('input', { attrs: { type: 'file', accept: 'audio/*', 'data-input': 'ref-file' } }, doc));
-    root.appendChild(this.textInput('gs-prompt', this.copy.promptText));
-    root.appendChild(this.textInput('gs-plang', this.copy.promptLang, 'text', 'zh'));
-    root.appendChild(this.textInput('gs-gpt', this.copy.weightsHint));
-    root.appendChild(this.textInput('gs-sovits', 'sovits.pth path'));
-    root.appendChild(this.button('add-gpt-voice', this.copy.addGptVoice));
+    const copy = this.copy;
+    const card = panel.appendChild(createDiv({ className: 'dt2-tts-form' }, doc));
+    card.appendChild(createEl('h4', { text: copy.gptTitle }, doc));
+    card.appendChild(createDiv({ className: 'dt2-set-note', text: copy.gptHint }, doc));
+    const checked = this.fieldValues.has('gs-enabled') ? this.checkbox('gs-enabled') : gs.enabled;
+    card.appendChild(this.check(copy.enabled, checked, { 'data-field': 'gs-enabled' }));
+    const grid = card.appendChild(createDiv({ className: 'dt2-tts-grid' }, doc));
+    const mode = createEl('select', { attrs: { 'data-field': 'gs-mode' } }, doc);
+    mode.appendChild(createEl('option', { text: copy.modeLocal, attrs: { value: 'local' } }, doc));
+    mode.appendChild(createEl('option', { text: copy.modeRemote, attrs: { value: 'remote' } }, doc));
+    mode.value = this.fieldValues.get('gs-mode') ?? gs.mode;
+    grid.appendChild(this.labeled(copy.mode, mode, doc));
+    grid.appendChild(this.labeled(copy.baseUrl, this.textInput('gs-base', 'http://127.0.0.1:9880', 'text', gs.baseUrl), doc));
+    const keyLabel = zh ? 'API Key（可选）' : 'API key (optional)';
+    card.appendChild(this.labeled(keyLabel, this.textInput('gs-key', copy.keyPlaceholder, 'password'), doc));
+    const advanced = this.disclosure(card, 'gpt-launch', zh ? '本机启动选项' : 'Local launch options');
+    advanced.appendChild(this.labeled(copy.installDir, this.textInput('gs-install', '', 'text', gs.installDir), doc));
+    advanced.appendChild(this.labeled(copy.command, this.textInput('gs-cmd', '', 'text', gs.command), doc));
+    const actions = card.appendChild(createDiv({ className: 'dt2-tts-actions' }, doc));
+    actions.appendChild(this.button('save-gptsovits', copy.saveGpt)).classList.add('dt2-btn-accent');
+    actions.appendChild(this.button('probe-gptsovits', copy.probeGpt));
+    actions.appendChild(this.button('run-preflight', copy.runPreflight)).title = copy.preflightTitle;
+    if (this.preflightResult) this.renderPreflight(card, this.preflightResult);
 
-    // Community voices
-    root.appendChild(createEl('h4', { text: this.copy.communityTitle }, doc));
-    root.appendChild(createDiv({ text: this.copy.communityHint }, doc));
-    const notice = this.options.suite.community.licenseNotice()[this.locale];
-    root.appendChild(createDiv({ className: 'dsh-grind-license', text: notice, attrs: { 'data-role': 'license-notice' } }, doc));
-    for (const col of this.options.suite.community.listsView().collections) {
-      root.appendChild(createDiv({ text: `${col.label} · ${col.by} · ${col.license} · ${col.revision.slice(0, 8)}`, attrs: { 'data-collection': col.repo } }, doc));
-    }
-    for (const item of this.options.suite.community.listsView().reviewed) {
-      root.appendChild(createDiv({ text: `${item.name} · ${item.by} · ${item.license}`, attrs: { 'data-reviewed': item.path } }, doc));
-    }
-    root.appendChild(this.textInput('cm-repo', this.copy.browseRepo, 'text', this.options.suite.community.listsView().collections[0]?.repo ?? ''));
-    root.appendChild(this.textInput('cm-path', this.copy.importPath));
-    const consentLabel = createEl('label', { text: this.copy.consent }, doc);
-    const cmConsentBox = createEl('input', { attrs: { type: 'checkbox', 'data-field': 'cm-consent', 'data-input': 'cm-consent-toggle' } }, doc);
-    cmConsentBox.checked = this.consentChecked;
-    consentLabel.appendChild(cmConsentBox);
-    root.appendChild(consentLabel);
-    const importBtn = this.button('import-community', this.copy.importBtn);
-    if (!this.consentChecked) importBtn.setAttribute('disabled', '');
-    root.appendChild(importBtn);
-    root.appendChild(this.button('cancel-community', this.copy.cancelImport));
-    root.appendChild(createDiv({ text: this.options.suite.community.job().state, attrs: { 'data-role': 'cm-status' } }, doc));
-    root.appendChild(createEl('a', { text: this.copy.formLink, attrs: { href: VOICE_FORM_URL, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-voice-form' } }, doc));
+    const voice = panel.appendChild(createDiv({ className: 'dt2-tts-form' }, doc));
+    voice.appendChild(createEl('h4', { text: copy.addGptVoice }, doc));
+    const fields = voice.appendChild(createDiv({ className: 'dt2-tts-grid' }, doc));
+    fields.appendChild(this.labeled(copy.voiceName, this.textInput('gs-vname', copy.voiceName), doc));
+    fields.appendChild(this.labeled(copy.promptLang, this.textInput('gs-plang', 'zh', 'text', zh ? 'zh' : 'en'), doc));
+    voice.appendChild(this.labeled(copy.refAudio, this.textInput('gs-ref', ''), doc));
+    voice.appendChild(this.labeled(copy.refFile, createEl('input', {
+      attrs: { type: 'file', accept: 'audio/*', 'data-input': 'ref-file' },
+    }, doc), doc));
+    voice.appendChild(this.labeled(copy.promptText, this.textInput('gs-prompt', copy.promptText), doc));
+    const weights = this.disclosure(voice, 'weights', zh ? '模型权重（可选）' : 'Model weights (optional)');
+    weights.appendChild(createDiv({ className: 'dt2-set-note', text: copy.weightsHint }, doc));
+    weights.appendChild(this.labeled(zh ? 'GPT 权重路径' : 'GPT weights path', this.textInput('gs-gpt', 'gpt.ckpt'), doc));
+    weights.appendChild(this.labeled(zh ? 'SoVITS 权重路径' : 'SoVITS weights path', this.textInput('gs-sovits', 'sovits.pth'), doc));
+    voice.appendChild(this.button('add-gpt-voice', copy.addGptVoice));
+  }
 
-    // Cache
-    root.appendChild(createEl('h4', { text: this.copy.cacheTitle }, doc));
-    root.appendChild(createDiv({ text: this.copy.cacheHint }, doc));
-    const cacheLabel = createEl('label', { text: this.copy.diskCache }, doc);
-    const cacheBox = createEl('input', { attrs: { type: 'checkbox', 'data-input': 'disk-cache' } }, doc);
-    cacheBox.checked = prefs.diskCache;
-    cacheLabel.appendChild(cacheBox);
-    root.appendChild(cacheLabel);
-    root.appendChild(createDiv({ text: prefs.diskCache ? this.copy.cacheDisk : this.copy.cacheDefault, attrs: { 'data-role': 'cache-mode' } }, doc));
-    root.appendChild(this.button('clear-cache', this.copy.clearCache));
+  private renderPreflight(card: HTMLElement, check: GptSovitsSetupCheck): void {
+    const zh = this.locale === 'zh';
+    const reasons = {
+      'intel-mac': zh ? '暂不支持 Intel Mac，建议连接远程服务。' : 'Intel Macs require a remote service.',
+      disk: zh ? '可用磁盘空间不足。' : 'Not enough free disk space.',
+      memory: zh ? '内存低于建议值。' : 'Memory is below the recommended minimum.',
+      'gpu-too-small': zh ? '显存不足。' : 'Not enough GPU memory.',
+    };
+    const summary = zh
+      ? `${check.device.toUpperCase()} · 预计下载 ${check.downloadGb} GB，安装占用 ${check.diskGb} GB。`
+      : `${check.device.toUpperCase()} · ${check.downloadGb} GB download, ${check.diskGb} GB installed.`;
+    const notes = [summary];
+    if (check.blocked) notes.push(reasons[check.blocked]);
+    if (!this.options.preflightRunner) {
+      notes.push(zh ? '仅检查系统架构、内存和磁盘，未检测独立显卡或开发工具。' : 'Checks architecture, memory and disk only. GPU and tools were not checked.');
+    } else if (check.missing.length) {
+      notes.push(`${zh ? '缺少工具' : 'Missing tools'} · ${check.missing.join(', ')}`);
+    }
+    card.appendChild(createDiv({
+      className: check.blocked || (this.options.preflightRunner && check.missing.length) ? 'dt2-tts-warn' : 'dt2-tts-notice',
+      text: notes.join(' '), attrs: { 'data-role': 'preflight', role: 'status' },
+    }, card.ownerDocument));
+  }
+
+  private progressText(progress: number): string {
+    return this.locale === 'zh' ? `正在下载并校验 · ${progress}%` : `Downloading and verifying · ${progress}%`;
+  }
+
+  private renderCommunity(panel: HTMLElement, doc: Document): void {
+    const { community } = this.options.suite;
+    const copy = this.copy;
+    const lists = community.listsView();
+    const card = panel.appendChild(createDiv({ className: 'dt2-tts-form' }, doc));
+    card.appendChild(createEl('h4', { text: copy.communityTitle }, doc));
+    card.appendChild(createDiv({ className: 'dt2-set-note', text: copy.communityHint }, doc));
+    card.appendChild(createDiv({
+      className: 'dsh-grind-license dt2-tts-warn', text: community.licenseNotice()[this.locale], attrs: { 'data-role': 'license-notice' },
+    }, doc));
+    for (const col of lists.collections) {
+      card.appendChild(createDiv({
+        className: 'dt2-tts-item', text: `${col.label} · ${col.by} · ${col.license} · ${col.revision.slice(0, 8)}`,
+        attrs: { 'data-collection': col.repo },
+      }, doc));
+    }
+    for (const item of lists.reviewed) {
+      card.appendChild(createDiv({
+        className: 'dt2-tts-item', text: `${item.name} · ${item.by} · ${item.license}`, attrs: { 'data-reviewed': item.path },
+      }, doc));
+    }
+    const grid = card.appendChild(createDiv({ className: 'dt2-tts-grid' }, doc));
+    grid.appendChild(this.labeled(copy.browseRepo, this.textInput('cm-repo', '', 'text', lists.collections[0]?.repo ?? ''), doc));
+    grid.appendChild(this.labeled(copy.importPath, this.textInput('cm-path', '', 'text'), doc));
+    card.appendChild(this.check(copy.consent, this.consentChecked, { 'data-field': 'cm-consent', 'data-input': 'cm-consent-toggle' }));
+    const job = community.job();
+    const actions = card.appendChild(createDiv({ className: 'dt2-tts-actions' }, doc));
+    const submit = actions.appendChild(this.button('import-community', copy.importBtn));
+    submit.classList.add('dt2-btn-accent');
+    submit.disabled = !this.consentChecked || job.state === 'running';
+    if (job.state === 'running') {
+      actions.appendChild(this.button('cancel-community', copy.cancelImport));
+      card.appendChild(createDiv({
+        className: 'dt2-tts-status', text: this.progressText(job.progress), attrs: { 'data-role': 'cm-status', role: 'status' },
+      }, doc));
+    }
+    actions.appendChild(createEl('a', {
+      text: copy.formLink, attrs: { href: VOICE_FORM_URL, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-voice-form' },
+    }, doc));
   }
 
   private renderServiceCenter(doc: Document): HTMLElement {
     const zh = this.locale === 'zh';
     const kind = kindOf(this.serviceKindId) ?? VOICE_KINDS[0]!;
     const section = createDiv({ className: 'dsh-grind-service-center', attrs: { 'data-role': 'service-center' } }, doc);
-    section.appendChild(createEl('h4', { text: zh ? '配音服务引擎' : 'Voice services' }, doc));
-    section.appendChild(createDiv({
-      text: zh
-        ? '按分类挑选服务、填写 Key 与接口参数、拉取音色列表并指定朗读语种；API Key 只保存在 SecretStorage。'
-        : 'Pick a service by category, enter its key and options, fetch voices and choose the spoken language. Keys stay in SecretStorage.',
-      className: 'dsh-grind-voice-hint',
-    }, doc));
-
-    // Configured services with their voices
     const views = this.options.suite.store.toOpenAiViews();
     if (views.length > 0) {
-      const list = createDiv({ className: 'dsh-grind-service-list', attrs: { 'data-role': 'configured-services' } }, doc);
-      for (const ep of views) {
-        const card = createDiv({ className: 'dsh-grind-service-card', attrs: { 'data-service-id': ep.id } }, doc);
-        const title = kindOf(ep.kind)?.name[zh ? 'zh' : 'en'] ?? 'OpenAI';
-        card.appendChild(createDiv({ text: `${ep.name} · ${title} · ${ep.model || '-'}` }, doc));
-        card.appendChild(this.button('edit-service', zh ? '编辑' : 'Edit', ep.id));
-        card.appendChild(this.button('delete-openai', zh ? '删除' : 'Delete', ep.id));
-        for (const v of ep.voices) {
-          const choice = `openai:${ep.id}:${v.id}`;
-          const active = this.options.suite.prefs.voice === choice;
-          const item = createDiv({ className: 'dsh-grind-service-voice', attrs: { 'data-voice-id': v.id } }, doc);
-          item.appendChild(createSpan({ text: v.voice === v.name ? v.name : `${v.name} (${v.voice})` }, doc));
-          item.appendChild(this.button('preview-service-voice', zh ? '试听' : 'Preview', choice));
-          const useBtn = this.button('use-service-voice', active ? (zh ? '使用中' : 'Active') : (zh ? '选用' : 'Use'), choice);
-          if (active) useBtn.setAttribute('disabled', '');
-          item.appendChild(useBtn);
-          card.appendChild(item);
-        }
-        list.appendChild(card);
-      }
-      section.appendChild(list);
+      const list = section.appendChild(createDiv({ className: 'dsh-grind-service-list', attrs: { 'data-role': 'configured-services' } }, doc));
+      for (const endpoint of views) list.appendChild(this.renderEndpoint(doc, endpoint));
     }
 
-    // Category filter buttons
-    const cats = createDiv({ className: 'dsh-grind-service-cats', attrs: { 'data-role': 'service-categories' } }, doc);
+    const form = section.appendChild(createDiv({ className: 'dt2-tts-form', attrs: { 'data-dt2-tts': 'service-form' } }, doc));
+    const head = form.appendChild(createDiv({ className: 'dt2-tray-row' }, doc));
+    if (this.editingServiceId) {
+      head.appendChild(createEl('h4', {
+        text: `${zh ? '正在编辑' : 'Editing'} · ${this.serviceDraft.name}`, attrs: { 'data-role': 'editing-service' },
+      }, doc));
+      head.appendChild(this.button('cancel-service-edit', zh ? '取消编辑' : 'Cancel edit'));
+    } else {
+      head.appendChild(createEl('h4', { text: zh ? '添加配音服务' : 'Add a voice service' }, doc));
+    }
+    const cats = form.appendChild(createDiv({
+      className: 'dsh-grind-service-cats dt2-tts-chips', attrs: { 'data-role': 'service-categories' },
+    }, doc));
     for (const group of SERVICE_GROUPS) {
-      const btn = this.button('service-group', group[zh ? 'zh' : 'en'], group.id);
-      btn.setAttribute('data-category', group.id);
-      btn.setAttribute('aria-pressed', String(this.serviceGroup === group.id));
-      cats.appendChild(btn);
+      const button = cats.appendChild(this.button('service-group', group[this.locale], group.id));
+      button.className = 'dt2-chip';
+      button.setAttribute('data-category', group.id);
+      button.setAttribute('aria-pressed', String(this.serviceGroup === group.id));
     }
-    section.appendChild(cats);
-
-    // Kind selector grouped by category (all kinds always selectable)
-    const kindLabel = createEl('label', { text: `${zh ? '用哪一家' : 'Service'}: ` }, doc);
     const kindSelect = createEl('select', { attrs: { 'data-input': 'service-kind', 'data-field': 'service-kind' } }, doc);
-    for (const group of SERVICE_GROUPS.filter((g) => g.id !== 'all')) {
-      const optGroup = createEl('optgroup', { attrs: { label: group[zh ? 'zh' : 'en'] } }, doc);
+    for (const group of SERVICE_GROUPS) {
+      if (group.id === 'all' || (this.serviceGroup !== 'all' && group.id !== this.serviceGroup)) continue;
+      const options = kindSelect.appendChild(createEl('optgroup', { attrs: { label: group[this.locale] } }, doc));
       for (const item of VOICE_KINDS.filter((one) => one.where === group.id)) {
-        const opt = createEl('option', { text: item.name[zh ? 'zh' : 'en'], attrs: { value: item.id, 'data-where': item.where } }, doc);
-        opt.selected = item.id === kind.id;
-        optGroup.appendChild(opt);
+        options.appendChild(createEl('option', { text: item.name[this.locale], attrs: { value: item.id, 'data-where': item.where } }, doc));
       }
-      kindSelect.appendChild(optGroup);
     }
     kindSelect.value = kind.id;
-    kindLabel.appendChild(kindSelect);
-    section.appendChild(kindLabel);
-    if (this.editingServiceId) {
-      section.appendChild(createDiv({ text: `${zh ? '正在编辑' : 'Editing'}: ${this.serviceDraft.name}`, attrs: { 'data-role': 'editing-service' } }, doc));
-      section.appendChild(this.button('cancel-service-edit', zh ? '取消编辑（新建）' : 'Cancel edit (new)'));
+    form.appendChild(this.labeled(zh ? '用哪一家' : 'Service', kindSelect, doc));
+    if (kind.note) form.appendChild(createDiv({
+      className: 'dsh-grind-voice-hint', text: kind.note[this.locale], attrs: { 'data-role': 'kind-note' },
+    }, doc));
+    const links = createDiv({ className: 'dsh-grind-service-links dt2-tts-links' }, doc);
+    for (const [href, text] of [
+      [kind.keyUrl, zh ? '去领 Key ↗' : 'Get a key ↗'],
+      [kind.docs, zh ? '官方文档 ↗' : 'Official docs ↗'],
+      [kind.voicesUrl, zh ? '全部声音说明 ↗' : 'Voice guide ↗'],
+    ] as const) {
+      if (href) links.appendChild(createEl('a', { text, attrs: { href, target: '_blank', rel: 'noopener noreferrer' } }, doc));
     }
+    if (links.childElementCount) form.appendChild(links);
+    this.renderServiceFields(form, kind);
+    this.renderServiceVoices(form, kind);
 
-    if (kind.note) section.appendChild(createDiv({ className: 'dsh-grind-voice-hint', text: kind.note[zh ? 'zh' : 'en'], attrs: { 'data-role': 'kind-note' } }, doc));
-    const links = createDiv({ className: 'dsh-grind-service-links' }, doc);
-    if (kind.keyUrl) links.appendChild(createEl('a', { text: zh ? '去领 Key' : 'Get a key', attrs: { href: kind.keyUrl, target: '_blank', rel: 'noopener noreferrer' } }, doc));
-    if (kind.docs) links.appendChild(createEl('a', { text: zh ? '官方文档' : 'Docs', attrs: { href: kind.docs, target: '_blank', rel: 'noopener noreferrer' } }, doc));
-    if (kind.voicesUrl) links.appendChild(createEl('a', { text: zh ? '全部声音说明' : 'Voice list docs', attrs: { href: kind.voicesUrl, target: '_blank', rel: 'noopener noreferrer' } }, doc));
-    section.appendChild(links);
+    const actions = form.appendChild(createDiv({ className: 'dt2-tts-actions' }, doc));
+    const save = this.editingServiceId ? (zh ? '保存修改' : 'Save changes') : (zh ? '保存服务' : 'Save service');
+    const submit = actions.appendChild(this.button('save-service', save));
+    submit.classList.add('dt2-btn-accent');
+    submit.disabled = this.saving;
+    actions.appendChild(createSpan({
+      className: 'dt2-set-note', text: zh ? '密钥仅存入 SecretStorage' : 'Keys stay in SecretStorage.',
+    }, doc));
+    return section;
+  }
 
-    const baseField = this.textInput('svc-base', zh ? '服务地址（https://… 或本机/局域网 http://）' : 'Base URL', 'text', this.serviceDraft.baseUrl);
-    baseField.setAttribute('data-role', 'service-base');
-    section.appendChild(this.labeled(zh ? '服务地址' : 'Server address', baseField, doc));
+  private renderEndpoint(doc: Document, ep: OpenAiTtsEndpointView): HTMLElement {
+    const zh = this.locale === 'zh';
+    const card = createDiv({
+      className: 'dsh-grind-service-card', attrs: { 'data-service-id': ep.id, 'data-endpoint-id': ep.id },
+    }, doc);
+    const head = card.appendChild(createDiv({ className: 'dt2-tray-row' }, doc));
+    const meta = head.appendChild(createDiv({ className: 'dt2-tray-meta' }, doc));
+    meta.appendChild(createEl('b', { text: ep.name }, doc));
+    meta.appendChild(createEl('small', {
+      text: [kindOf(ep.kind)?.name[this.locale], ep.model, ep.hasKey ? this.copy.hasKey : this.copy.noKey].filter(Boolean).join(' · '),
+    }, doc));
+    const actions = head.appendChild(createDiv({ className: 'dt2-tts-actions' }, doc));
+    actions.appendChild(this.button('test-openai', this.testing ? this.copy.testing : this.copy.testEndpoint, ep.id)).disabled = this.testing;
+    actions.appendChild(this.button('edit-service', zh ? '编辑' : 'Edit', ep.id));
+    actions.appendChild(this.button('delete-openai', this.copy.delete, ep.id)).classList.add('dt2-tts-danger');
+    const list = card.appendChild(createDiv({ className: 'dt2-tts-list' }, doc));
+    for (const voice of ep.voices) {
+      const choice = `openai:${ep.id}:${voice.id}`;
+      const active = this.options.suite.prefs.voice === choice;
+      const item = list.appendChild(createDiv({
+        className: 'dsh-grind-service-voice dt2-tts-item', attrs: { 'data-voice-id': voice.id, 'data-active': String(active) },
+      }, doc));
+      item.appendChild(createSpan({ className: 'dt2-tts-item-info', text: voice.name, title: voice.voice }, doc));
+      item.appendChild(this.button('preview-service-voice', this.copy.preview, choice));
+      const use = active ? (zh ? '使用中' : 'Active') : (zh ? '选用' : 'Use');
+      item.appendChild(this.button('use-service-voice', use, choice)).disabled = active;
+    }
+    return card;
+  }
 
+  private renderServiceFields(form: HTMLElement, kind: VoiceKind): void {
+    const doc = form.ownerDocument;
+    const zh = this.locale === 'zh';
+    const draft = this.serviceDraft;
+    const grid = form.appendChild(createDiv({ className: 'dt2-tts-grid' }, doc));
+    const base = this.textInput('svc-base', 'https://…', 'text', draft.baseUrl);
+    base.setAttribute('data-role', 'service-base');
+    grid.appendChild(this.labeled(zh ? '服务地址' : 'Service URL', base, doc));
     if (kind.key !== 'none') {
-      const keyPlaceholder = this.editingHasKey
-        ? (zh ? '已保存（留空沿用）' : 'Saved (leave empty to keep)')
-        : (kind.keyName ?? 'API Key');
-      const keyField = this.textInput('svc-key', keyPlaceholder, 'password', this.serviceDraft.apiKey);
-      keyField.setAttribute('autocomplete', 'off');
-      section.appendChild(this.labeled(`${kind.keyName ?? 'API Key'}${kind.key === 'maybe' ? (zh ? '（可不填）' : ' (optional)') : ''}`, keyField, doc));
+      const placeholder = this.editingHasKey ? (zh ? '已保存（留空沿用）' : 'Saved (leave empty to keep)') : (kind.keyName ?? 'API Key');
+      const label = (kind.keyName ?? 'API Key') + (kind.key === 'maybe' ? (zh ? '（可选）' : ' (optional)') : '');
+      grid.appendChild(this.labeled(label, this.textInput('svc-key', placeholder, 'password', draft.apiKey), doc));
     }
-
-    // Language picker for every service (speech language + voice list sorting)
-    const langSel = createEl('select', { attrs: { 'data-field': 'svc-lang', 'data-role': 'service-lang' } }, doc);
-    const currentLang = this.serviceDraft.extra.lang ?? 'auto';
-    for (const opt of LANG.pick ?? []) {
-      const o = createEl('option', { text: opt.label, attrs: { value: opt.value } }, doc);
-      o.selected = opt.value === currentLang;
-      langSel.appendChild(o);
+    const lang = createEl('select', { attrs: { 'data-field': 'svc-lang', 'data-role': 'service-lang' } }, doc);
+    for (const option of LANG.pick ?? []) {
+      const text = option.value === 'auto' ? (zh ? '自动识别' : 'Auto') : option.label;
+      lang.appendChild(createEl('option', { text, attrs: { value: option.value } }, doc));
     }
-    langSel.value = currentLang;
-    section.appendChild(this.labeled(zh ? '念哪种话' : 'Language', langSel, doc));
-
+    lang.value = draft.extra.lang ?? 'auto';
+    grid.appendChild(this.labeled(LANG.name[this.locale], lang, doc));
+    const model = this.textInput('svc-model', zh ? '可手填型号' : 'Model ID', 'text', draft.model);
+    if (kind.models.length) {
+      const dataList = createEl('datalist', { attrs: { id: `${this.prefix}-models` } }, doc);
+      for (const value of kind.models) dataList.appendChild(createEl('option', { attrs: { value } }, doc));
+      model.setAttribute('list', dataList.id);
+      grid.appendChild(dataList);
+    }
+    grid.appendChild(this.labeled(zh ? '型号' : 'Model', model, doc));
+    const advanced = this.disclosure(form, 'service', zh ? '高级设置' : 'Advanced settings');
+    const extras = advanced.appendChild(createDiv({ className: 'dt2-tts-grid' }, doc));
+    const format = createEl('select', { attrs: { 'data-field': 'svc-format' } }, doc);
+    for (const value of kind.formats.length ? kind.formats : OPENAI_FORMATS) {
+      format.appendChild(createEl('option', { text: value.toUpperCase(), attrs: { value } }, doc));
+    }
+    format.value = draft.format;
+    extras.appendChild(this.labeled(zh ? '声音格式' : 'Audio format', format, doc));
+    extras.appendChild(this.labeled(zh ? '服务显示名称' : 'Display name', this.textInput('svc-name', '', 'text', draft.name), doc));
     for (const field of kind.fields ?? []) {
       if (field.id === 'lang') continue;
-      section.appendChild(this.labeled(field.name[zh ? 'zh' : 'en'] + (field.maybe ? (zh ? '（可不填）' : ' (optional)') : ''), this.extraControl(field, doc), doc));
+      const parent = field.maybe ? extras : grid;
+      const label = field.name[this.locale] + (field.maybe ? (zh ? '（可选）' : ' (optional)') : '');
+      parent.appendChild(this.labeled(label, this.extraControl(field, doc), doc));
     }
+  }
 
-    const modelInput = this.textInput('svc-model', zh ? '型号（可手填）' : 'Model', 'text', this.serviceDraft.model);
-    modelInput.setAttribute('list', 'svc-model-options');
-    const dataList = createEl('datalist', { attrs: { id: 'svc-model-options' } }, doc);
-    for (const m of kind.models) dataList.appendChild(createEl('option', { attrs: { value: m } }, doc));
-    section.appendChild(this.labeled(zh ? '型号' : 'Model', modelInput, doc));
-    section.appendChild(dataList);
-
-    const formatSel = createEl('select', { attrs: { 'data-field': 'svc-format' } }, doc);
-    for (const f of kind.formats.length > 0 ? kind.formats : OPENAI_FORMATS) {
-      const o = createEl('option', { text: f.toUpperCase(), attrs: { value: f } }, doc);
-      o.selected = f === this.serviceDraft.format;
-      formatSel.appendChild(o);
-    }
-    formatSel.value = this.serviceDraft.format;
-    section.appendChild(this.labeled(zh ? '声音格式' : 'Audio format', formatSel, doc));
-
-    section.appendChild(this.labeled(zh ? '服务显示名称' : 'Display name', this.textInput('svc-name', zh ? '名称' : 'Name', 'text', this.serviceDraft.name), doc));
-
-    // Ready voices chips
-    section.appendChild(createDiv({ text: zh ? '现成声音（点亮选用）' : 'Ready voices' }, doc));
-    const chips = createDiv({ className: 'dsh-grind-voice-chips', attrs: { 'data-role': 'ready-voices' } }, doc);
-    for (const one of kind.voices) {
-      const on = this.serviceDraft.picked.has(one.voice);
-      const chip = createEl('button', { text: one.name, attrs: { type: 'button', 'data-action': 'toggle-ready-voice', 'data-id': one.voice, 'aria-pressed': String(on), class: on ? 'dsh-grind-chip is-selected' : 'dsh-grind-chip' } }, doc);
-      chip.setAttribute('aria-pressed', String(on));
-      chips.appendChild(chip);
-    }
-    section.appendChild(chips);
-
-    // Custom / fetched voice rows
-    section.appendChild(createDiv({ text: zh ? '已加进该服务的声音（可改名称、编号、单独型号）' : 'Voices in this service', attrs: { 'data-role': 'custom-voices-label' } }, doc));
-    const rowsWrap = createDiv({ className: 'dsh-grind-voice-rows', attrs: { 'data-role': 'custom-voices' } }, doc);
-    this.serviceDraft.rows.forEach((row, index) => {
-      const wrap = createDiv({ className: 'dsh-grind-voice-row', attrs: { 'data-cv-row': String(index) } }, doc);
-      wrap.appendChild(createEl('input', { attrs: { type: 'text', placeholder: zh ? '显示名称' : 'Label', 'data-cv': 'name', value: row.name } }, doc)).value = row.name;
-      wrap.appendChild(createEl('input', { attrs: { type: 'text', placeholder: zh ? '声音编号' : 'Voice ID', 'data-cv': 'voice', value: row.voice } }, doc)).value = row.voice;
-      wrap.appendChild(createEl('input', { attrs: { type: 'text', placeholder: zh ? '单独型号（可不填）' : 'Model override', 'data-cv': 'model', value: row.model } }, doc)).value = row.model;
-      wrap.appendChild(this.button('remove-custom-voice', zh ? '移除' : 'Remove', String(index)));
-      rowsWrap.appendChild(wrap);
-    });
-    section.appendChild(rowsWrap);
-    section.appendChild(this.button('add-custom-voice', zh ? '自己写一个声音' : 'Type in a voice'));
-
-    const fetchBtn = this.button('fetch-service-voices', this.fetchingVoices ? (zh ? '正在取…' : 'Fetching…') : (zh ? '取回全部声音' : 'Fetch all voices'));
-    if (this.fetchingVoices) fetchBtn.setAttribute('disabled', '');
-    section.appendChild(fetchBtn);
-
-    if (this.foundVoices) {
-      const foundBox = createDiv({ className: 'dsh-grind-found-voices', attrs: { 'data-role': 'found-voices' } }, doc);
-      foundBox.appendChild(createDiv({ text: zh ? `共 ${this.foundVoices.length} 个，选一个加进来` : `${this.foundVoices.length} voices — choose one to add`, attrs: { 'data-role': 'found-count' } }, doc));
-      const foundSel = createEl('select', { attrs: { 'data-field': 'svc-found-voice' } }, doc);
-      for (const row of this.foundVoices) {
-        const label = `${row.name}${row.voice !== row.name ? ` · ${row.voice}` : ''}${row.about ? ` · ${row.about}` : ''}`;
-        foundSel.appendChild(createEl('option', { text: label, attrs: { value: row.voice } }, doc));
+  private renderServiceVoices(form: HTMLElement, kind: VoiceKind): void {
+    const doc = form.ownerDocument;
+    const zh = this.locale === 'zh';
+    if (kind.voices.length) {
+      form.appendChild(createDiv({ className: 'dt2-set-note', text: zh ? '现成声音（点亮选用）' : 'Ready voices' }, doc));
+      const chips = form.appendChild(createDiv({
+        className: 'dsh-grind-voice-chips dt2-tts-chips', attrs: { 'data-role': 'ready-voices' },
+      }, doc));
+      for (const voice of kind.voices) {
+        const selected = this.serviceDraft.picked.has(voice.voice);
+        const chip = chips.appendChild(this.button('toggle-ready-voice', voice.name, voice.voice));
+        chip.className = 'dsh-grind-chip dt2-chip';
+        chip.classList.toggle('is-selected', selected);
+        chip.setAttribute('aria-pressed', String(selected));
+        chip.title = voice.voice;
       }
-      foundBox.appendChild(foundSel);
-      foundBox.appendChild(this.button('add-found-voice', zh ? '加入这个声音' : 'Add selected voice'));
-      section.appendChild(foundBox);
     }
-
-    section.appendChild(this.button('save-service', this.editingServiceId ? (zh ? '保存修改' : 'Save changes') : (zh ? '保存服务' : 'Save service')));
-    return section;
+    if (this.serviceDraft.rows.length) {
+      form.appendChild(createDiv({
+        className: 'dt2-set-note', text: zh ? '自定义声音' : 'Custom voices', attrs: { 'data-role': 'custom-voices-label' },
+      }, doc));
+      const rows = form.appendChild(createDiv({ className: 'dsh-grind-voice-rows', attrs: { 'data-role': 'custom-voices' } }, doc));
+      this.serviceDraft.rows.forEach((row, index) => {
+        const wrap = rows.appendChild(createDiv({
+          className: 'dsh-grind-voice-row dt2-tts-vrow', attrs: { 'data-cv-row': String(index) },
+        }, doc));
+        for (const [key, placeholder] of [
+          ['name', zh ? '显示名称' : 'Label'],
+          ['voice', zh ? '声音编号' : 'Voice ID'],
+          ['model', zh ? '单独型号（可选）' : 'Model override'],
+        ] as const) {
+          wrap.appendChild(createEl('input', {
+            attrs: { type: 'text', placeholder, 'aria-label': placeholder, 'data-cv': key },
+          }, doc)).value = row[key];
+        }
+        wrap.appendChild(this.button('remove-custom-voice', zh ? '移除' : 'Remove', String(index)));
+      });
+    }
+    const actions = form.appendChild(createDiv({ className: 'dt2-tts-actions' }, doc));
+    actions.appendChild(this.button('add-custom-voice', zh ? '自己写一个声音' : 'Type in a voice'));
+    if (kind.lists || kind.id === 'openai-like') {
+      const label = this.fetchingVoices ? (zh ? '正在取…' : 'Fetching…') : (zh ? '取回全部声音' : 'Fetch all voices');
+      actions.appendChild(this.button('fetch-service-voices', label)).disabled = this.fetchingVoices;
+    }
+    if (this.foundVoices?.length) {
+      const box = form.appendChild(createDiv({ className: 'dsh-grind-found-voices dt2-tray-row', attrs: { 'data-role': 'found-voices' } }, doc));
+      const select = createEl('select', { attrs: { 'data-field': 'svc-found-voice' } }, doc);
+      for (const row of this.foundVoices) {
+        const label = [row.name, row.voice !== row.name ? row.voice : '', row.about].filter(Boolean).join(' · ');
+        select.appendChild(createEl('option', { text: label, attrs: { value: row.voice } }, doc));
+      }
+      const count = this.foundVoices.length;
+      const label = box.appendChild(this.labeled(zh ? `共 ${count} 个声音` : `${count} voices`, select, doc));
+      label.setAttribute('data-role', 'found-count');
+      box.appendChild(this.button('add-found-voice', zh ? '加入这个声音' : 'Add selected voice'));
+    }
   }
 
   private extraControl(field: VoiceField, doc: Document): HTMLElement {
@@ -1140,7 +1322,7 @@ export class VoiceSettingsComponent extends Component {
       sel.value = value;
       control = sel;
     } else if (field.long) {
-      const ta = createEl('textarea', { attrs: { ...attrs, rows: '4', placeholder: field.hint ?? '' } }, doc);
+      const ta = createEl('textarea', { className: 'dt2-tts-code', attrs: { ...attrs, rows: '4', placeholder: field.hint ?? '' } }, doc);
       ta.value = value;
       control = ta;
     } else {
@@ -1154,22 +1336,23 @@ export class VoiceSettingsComponent extends Component {
   }
 
   private labeled(label: string, control: HTMLElement, doc: Document): HTMLElement {
-    const wrap = createDiv({ className: 'dsh-grind-service-field' }, doc);
-    wrap.appendChild(createSpan({ text: `${label}: ` }, doc));
+    const wrap = createEl('label', { className: 'dt2-tts-field dsh-grind-service-field' }, doc);
+    wrap.appendChild(createSpan({ text: label }, doc));
     wrap.appendChild(control);
     return wrap;
   }
 
   private button(action: string, text: string, id?: string): HTMLButtonElement {
-    const doc = this.root?.ownerDocument ?? window.document;
-    return createEl('button', { text, attrs: { type: 'button', 'data-action': action, ...(id !== undefined ? { 'data-id': id } : {}) } }, doc);
+    const doc = this.options.containerEl.ownerDocument;
+    return createEl('button', { className: 'dt2-btn', text, attrs: { type: 'button', 'data-action': action, ...(id !== undefined ? { 'data-id': id } : {}) } }, doc);
   }
 
   private textInput(field: string, placeholder: string, type = 'text', value?: string): HTMLInputElement {
-    const doc = this.root?.ownerDocument ?? window.document;
+    const doc = this.options.containerEl.ownerDocument;
     const useSavedMap = !field.startsWith('svc-');
     const initial = useSavedMap && this.fieldValues.has(field) ? (this.fieldValues.get(field) ?? '') : (value ?? '');
-    const input = createEl('input', { attrs: { type, 'data-field': field, placeholder, value: initial } }, doc);
+    const input = createEl('input', { attrs: { type, 'data-field': field, placeholder } }, doc);
+    if (type === 'password') input.autocomplete = 'off';
     input.value = initial;
     return input;
   }

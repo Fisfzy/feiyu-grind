@@ -5,7 +5,7 @@ import type { CourseId } from '../../contracts/ids';
 import type { LibraryShelf } from '../../core/library/LibraryShelf';
 import type { LibraryBook, LibrarySourceStatus, Span } from '../../core/library/types';
 import { pageText } from '../../core/model/book/find';
-import { allLeaves, branchesOf,picksOf, tickedOf, toggled } from '../../core/model/book/pick';
+import { allLeaves, branchesOf, picksOf, tickedOf, toggled } from '../../core/model/book/pick';
 import type { ShellControlFactory } from '../shared/controls';
 import { createShellControls } from '../shared/controls';
 import { clearChildren, createDiv, createEl, createSpan, grindClass } from '../shared/dom';
@@ -20,7 +20,7 @@ export interface LibraryShelfViewOptions {
   readonly pickFolder?: (() => Promise<string | undefined>) | undefined;
   readonly pickNotes?: (() => Promise<readonly string[]>) | undefined;
   readonly pickFiles?: (() => Promise<readonly (string | { readonly name: string; readonly bytes: Uint8Array })[]>) | undefined;
-  readonly onOpenOrigin?: ((path: string, heading?: string  ) => void) | undefined;
+  readonly onOpenOrigin?: ((path: string, heading?: string) => void) | undefined;
   readonly confirmRemove?: ((book: LibraryBook) => boolean | Promise<boolean>) | undefined;
 }
 
@@ -117,8 +117,12 @@ export class LibraryShelfComponent extends ObsidianComponent {
     clearChildren(this.el);
     const doc = this.el.ownerDocument;
     const header = this.el.appendChild(createDiv({ className: grindClass('library-header') }, doc));
-    header.appendChild(createEl('h3', { text: '资料书架' }, doc));
-    this.controls.button(header, this, { text: '刷新', onClick: () => this.enqueue(() => this.refresh()) });
+    if (!this.el.closest('.dsh-grind-library-modal')) {
+      header.appendChild(createEl('h3', { text: '资料书架' }, doc));
+    } else {
+      header.appendChild(createSpan({ text: `共 ${this.books.length} 份资料` }, doc));
+    }
+    this.controls.button(header, this, { text: '刷新', onClick: () => { void this.refresh(); } });
 
     const toolbar = this.el.appendChild(createDiv({ className: grindClass('library-toolbar') }, doc));
     this.controls.button(toolbar, this, {
@@ -392,6 +396,8 @@ export class LibraryShelfModal extends Modal {
 
   override onOpen(): void {
     void super.onOpen();
+    (this.modalEl ?? this.containerEl).classList.add('dsh-grind-root', 'dsh-grind-modal', 'dsh-grind-library-modal');
+    this.setTitle?.('资料书架');
     clearChildren(this.contentEl);
     this.view = new LibraryShelfComponent(this.contentEl, this.shelfOptions);
     this.view.load();
@@ -404,6 +410,7 @@ export class LibraryShelfModal extends Modal {
   override onClose(): void {
     this.view?.unload();
     this.view = null;
+    clearChildren(this.contentEl);
     void super.onClose();
   }
 }

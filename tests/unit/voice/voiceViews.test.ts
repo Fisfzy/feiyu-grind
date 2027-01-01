@@ -3,9 +3,11 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { createMockApp } from '@test/obsidian/app';
 import { setRequestUrlHandler } from '@test/obsidian/mock';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { HomeVoiceModal } from '@/app/HomeModals';
 import type { ReviewedVoice } from '@/core/model/voice-packs';
 import { checkGptSovitsSetup } from '@/core/voice/preflight';
 import type { VoiceSuite } from '@/core/voice/suite';
@@ -95,6 +97,7 @@ describe('VoiceSettingsComponent security and cleanup', () => {
   it('renders license notice and never touches network or mic on mount; gates community import behind consent', async () => {
     const s = await mountSettings();
     expect(s.calls).toEqual([]);
+    q(s.root, '[data-dt2-tts-tab="community"]').click();
     expect(s.root.textContent).toContain('禁止商用');
     expect(q(s.root, '[data-field="voice-choice"]').getAttribute('value') ?? 'system').toBeTruthy();
     const initialImportBtn = q(s.root, '[data-action="import-community"]') as HTMLButtonElement;
@@ -130,21 +133,27 @@ describe('VoiceSettingsComponent security and cleanup', () => {
 
   it('OpenAI URL validation blocks public HTTP and keeps API keys only in SecretStorage and out of exported config', async () => {
     const s = await mountSettings();
-    q<HTMLInputElement>(s.root, '[data-field="oa-base"]').value = 'http://8.8.8.8:9000/v1';
-    q(s.root, '[data-action="add-openai"]').click();
+    expect(s.root.querySelector('[data-field="oa-base"]')).toBeNull();
+    q(s.root, '[data-category="any"]').click();
+    expect(q<HTMLSelectElement>(s.root, '[data-field="service-kind"]').value).toBe('openai-like');
+    expect(s.root.querySelector('[data-role="ready-voices"]')).toBeNull();
+    q<HTMLInputElement>(s.root, '[data-cv="voice"]').value = 'alloy';
+    q<HTMLInputElement>(s.root, '[data-field="svc-base"]').value = 'http://8.8.8.8:9000/v1';
+    q(s.root, '[data-action="save-service"]').click();
     await vi.waitFor(() => expect(q(s.root, '[data-role="error"]').textContent).toContain('地址不合法'));
     expect(s.suite.store.config.openai).toHaveLength(0);
 
-    q<HTMLInputElement>(s.root, '[data-field="oa-base"]').value = 'http://127.0.0.1:9000/v1';
-    q<HTMLInputElement>(s.root, '[data-field="oa-name"]').value = 'Local OA';
-    q<HTMLInputElement>(s.root, '[data-field="oa-key"]').value = 'oa-super-secret-view-key';
-    q(s.root, '[data-action="add-openai"]').click();
+    q<HTMLInputElement>(s.root, '[data-field="svc-base"]').value = 'http://127.0.0.1:9000/v1';
+    q<HTMLInputElement>(s.root, '[data-field="svc-name"]').value = 'Local OA';
+    q<HTMLInputElement>(s.root, '[data-field="svc-key"]').value = 'oa-super-secret-view-key';
+    q(s.root, '[data-action="save-service"]').click();
     await vi.waitFor(() => expect(s.suite.store.config.openai).toHaveLength(1));
     const ep = s.suite.store.config.openai[0]!;
     expect(Array.from(s.storage.map.values())).toContain('oa-super-secret-view-key');
 
     q(s.root, '[data-action="export-config"]').click();
     const exported = q(s.root, '[data-role="exported-json"]').textContent ?? '';
+    expect(exported).toContain('Local OA');
     expect(exported).not.toContain('oa-super-secret-view-key');
     expect(await readFile(s.suite.store.configPath, 'utf8')).not.toContain('oa-super-secret-view-key');
 
@@ -174,8 +183,12 @@ describe('VoiceSettingsComponent security and cleanup', () => {
     q(s.root, '[data-action="preview-choice"]').click();
     await vi.waitFor(() => expect(s.playCalls.length).toBe(1));
     expect(s.active.count).toBe(1);
+    expect(s.root.querySelector('[data-action="preview-choice"]')).toBeNull();
+    expect(q(s.root, '.dsh-grind-voice-status').textContent).toContain('DeepSeek Stella');
+    expect(q(s.root, '.dsh-grind-voice-status').textContent).not.toContain('deepseek:stella');
     q(s.root, '[data-action="stop-preview"]').click();
     expect(s.active.count).toBe(0);
+    expect(s.root.querySelector('[data-action="stop-preview"], .dsh-grind-voice-status')).toBeNull();
     expect(s.playCalls[0]!.stop).toHaveBeenCalled();
 
     const rateSel = q<HTMLSelectElement>(s.root, '[data-input="rate"]');
@@ -195,6 +208,49 @@ describe('VoiceSettingsComponent security and cleanup', () => {
     expect(restarted.prefs.rate).toBe(1.25);
     expect(restarted.prefs.diskCache).toBe(false);
     restarted.dispose();
+  });
+
+  it('switches three tabs with the keyboard, keeps drafts and runs hardware preflight only on demand', async () => {
+    const s = await mountSettings();
+    const root = s.root;
+    expect([...root.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual(['配音服务', 'GPT-SoVITS', '社区音色']);
+    expect(root.querySelectorAll('.dt2-tray button')).toHaveLength(1);
+    expect(root.querySelector('[data-role="error"], [data-role="notice"], [data-role="exported-json"], .dsh-grind-voice-status')).toBeNull();
+    expect(root.querySelector('[data-field="gs-base"]')).toBeNull();
+    const advanced = q<HTMLDetailsElement>(root, 'details[data-section="service"]');
+    advanced.open = true;
+    q<HTMLInputElement>(root, '[data-field="svc-name"]').value = 'Draft';
+    q(root, '[role="tab"][aria-selected="true"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(document.activeElement?.textContent).toBe('GPT-SoVITS');
+    expect(root.querySelector('[data-role="preflight"]')).toBeNull();
+    q<HTMLInputElement>(root, '[data-field="gs-enabled"]').checked = true;
+    q(root, '[data-action="run-preflight"]').click();
+    await vi.waitFor(() => expect(q(root, '[data-role="preflight"]').textContent).toContain('GB'));
+    expect(q<HTMLInputElement>(root, '[data-field="gs-enabled"]').checked).toBe(true);
+    expect(root.textContent).toContain('SoVITS 权重路径');
+    q(root, '[data-dt2-tts-tab="openai"]').click();
+    expect(q<HTMLDetailsElement>(root, 'details[data-section="service"]').open).toBe(true);
+    expect(q<HTMLInputElement>(root, '[data-field="svc-name"]').value).toBe('Draft');
+    expect(s.calls).toEqual([]);
+    s.component.unload();
+  });
+
+  it('mounts an English voice tray directly in native content with one title and disposes on close', async () => {
+    const s = await mountSettings();
+    s.component.unload();
+    const modal = new HomeVoiceModal({ app: createMockApp(), suite: s.suite, locale: 'en' });
+    const modalEl = modal.containerEl.appendChild(document.createElement('div'));
+    const setTitle = vi.fn();
+    modalEl.appendChild(modal.contentEl);
+    Object.assign(modal, { modalEl, setTitle });
+    modal.open();
+    expect(modalEl.matches('.dsh-grind-root.dsh-grind-modal.dsh-grind-voice-modal')).toBe(true);
+    expect(setTitle).toHaveBeenCalledWith('Voice settings');
+    expect(modal.contentEl.querySelector('h3, .dsh-grind-root')).toBeNull();
+    expect(modal.contentEl.firstElementChild?.matches('.dsh-grind-voice-settings')).toBe(true);
+    expect(q(modal.contentEl, '[aria-selected="true"]').textContent).toBe('Voice services');
+    modal.close();
+    expect(modal.contentEl.childElementCount).toBe(0);
   });
 
   it('repeated mount/unload leaves zero component registrations and timers', async () => {
