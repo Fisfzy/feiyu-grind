@@ -1,32 +1,30 @@
 import katex from 'katex';
 import type { Component } from 'obsidian';
 
+import type { LecturePlayer, PlayerView } from '@/whiteboard/player';
+
 import { mountBulbBoard, mountSchematicBoard } from '../../circuit/board';
-import { diagramFacts, } from '../../core/model/circuit/lesson';
-import { pointRE, wireRE,xOf, yOf } from '../../core/model/circuit/plan';
 import { judged, rightOf } from '../../core/model/lecture/ask';
 import { circuitStart, levelOf,solve } from '../../core/model/lecture/circuit';
 import type { Unit } from '../../core/model/lecture/ink';
 import { bareTex, findSnippet, parseInk, plainMath, unitsOf } from '../../core/model/lecture/ink';
-import { curveAt, findRoute, layoutDiagram, layoutPlot, slopeAt, tokenSpan } from '../../core/model/lecture/layout';
 import { MOLECULES, placed,RADII } from '../../core/model/lecture/molecule';
 import { modelOf, settings, stopTime } from '../../core/model/lecture/physics/registry';
-import type { Vec } from '../../core/model/lecture/plane';
-import { det, num, tailOf, tipOf } from '../../core/model/lecture/plane';
 import { LOST_SAY } from '../../core/model/lecture/pointing';
 import { bend,INDEX, MEDIA } from '../../core/model/lecture/ray';
-import type { ScenePart } from '../../core/model/lecture/scene';
-import { endsOf, sizeOf } from '../../core/model/lecture/scene';
 import type {
   CircuitAction, Locale, PhysicsAction, PointAction, RayAction,
 } from '../../core/model/lecture/types';
 import type { Segment } from '../../core/model/lecture/types';
 import {
-  diagramValues, liveActionOf, physicsActionOf, planeStateAt, sceneStateOf, schematicOf, tableState,
+  liveActionOf, physicsActionOf, tableState,
 } from '../../whiteboard/boardModel';
 import type { Group, Item } from '../../whiteboard/fold';
 import type { TranslateFn } from '../shared/i18n';
+import { mountBoardCard, mountChalkBoard } from './mount';
 import type { DocumentRenderPort, ExperimentRenderPort } from './ports';
+import { attachSymbolPad } from './symbols';
+import { twin } from './views/twins';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -38,6 +36,9 @@ export interface LabLocalState {
 
 export interface RenderContext {
   readonly owner: Component;
+  readonly player?: LecturePlayer;
+  readonly view?: Pick<PlayerView, 'beats' | 'active'>;
+  readonly width?: number;
   readonly t: TranslateFn;
   readonly locale: Locale;
   readonly activeBeat: number;
@@ -101,7 +102,18 @@ export function renderGroup(container: HTMLElement, group: Group, segment: Segme
 
   const grid = section.appendChild(doc.createElement('div'));
   grid.className = 'dsh-grind-wb-group-items';
-  for (const item of group.items) renderItem(grid, item, ctx);
+  const room = ctx.width || container.clientWidth || 560;
+  for (let index = 0; index < group.items.length; index++) {
+    const item = group.items[index]!, next = group.items[index + 1];
+    if (next && twin(item, next, room)) {
+      const pair = grid.appendChild(doc.createElement('div'));
+      pair.className = 'dt2-wb-twins';
+      const half = { ...ctx, width: Math.floor((room - 12) / 2) };
+      renderItem(pair, item, half);
+      renderItem(pair, next, half);
+      index++;
+    } else renderItem(grid, item, ctx);
+  }
 
   if (segment?.wonder?.length) {
     const wonderBox = section.appendChild(doc.createElement('div'));
@@ -134,9 +146,16 @@ export function renderItem(parent: HTMLElement, item: Item, ctx: RenderContext):
       case 'term': renderTerm(el, item, ctx); break;
       case 'brace': renderBrace(el, item, ctx); break;
       case 'versus': renderVersus(el, item, ctx); break;
-      case 'diagram': renderDiagram(el, item, progress, ctx); break;
-      case 'plot': renderPlot(el, item, ctx); break;
-      case 'plane': renderPlane(el, item, ctx); break;
+      case 'diagram': case 'plot': case 'plane': case 'chalk': case 'scene': {
+        const props = {
+          locale: ctx.locale, player: ctx.player, progressOf: ctx.progressOf, activeBeat: ctx.activeBeat,
+          pointOverrides: ctx.pointOverrides, onPointMove: ctx.onPointMove,
+          onAsk: (text: string) => ctx.onWonder(text, segmentOfAt(item.at)),
+          ...(ctx.width ? { width: ctx.width } : {}),
+        };
+        ctx.owner.register(item.kind === 'chalk' ? mountChalkBoard(el, { ...props, item }) : mountBoardCard(el, { ...props, item }));
+        break;
+      }
       case 'table': renderTable(el, item, ctx); break;
       case 'bars': renderBars(el, item, ctx); break;
       case 'timeline': renderTimeline(el, item, ctx); break;
@@ -147,7 +166,6 @@ export function renderItem(parent: HTMLElement, item: Item, ctx: RenderContext):
       case 'schematic': renderSchematic(el, item, ctx); break;
       case 'ray': renderRay(el, item, ctx); break;
       case 'physics': renderPhysics(el, item, ctx); break;
-      case 'scene': renderScene(el, item, ctx); break;
       case 'said': renderInlineMath(el, item.action.text); break;
       case 'ask': renderAsk(el, item, ctx); break;
     }
@@ -314,191 +332,6 @@ function renderVersus(el: HTMLElement, item: Extract<Item, { kind: 'versus' }>, 
       renderInlineMath(row, point);
     });
   }
-}
-
-function renderDiagram(el: HTMLElement, item: Extract<Item, { kind: 'diagram' }>, progress: number, ctx: RenderContext): void {
-  const values = diagramValues(item);
-  const layout = layoutDiagram(item.action, 640, [...values.entries()].map(([node, value]) => ({ node, value })));
-  const uid = `dsh-grind-diagram-${item.at.replace(/[^A-Za-z0-9_-]/g, '-')}`;
-  const svg = createSvg(el, 'svg', { viewBox: `-12 -16 ${layout.width + 24} ${layout.height + 32}`, class: 'dsh-grind-wb-svg' });
-  svg.setAttribute('data-label', item.action.id);
-  const defs = createSvg(svg, 'defs');
-  const marker = createSvg(defs, 'marker', { id: `${uid}-arrow`, markerWidth: 10, markerHeight: 10, refX: 8, refY: 5, orient: 'auto', markerUnits: 'userSpaceOnUse' });
-  createSvg(marker, 'path', { d: 'M0,0 L10,5 L0,10 z', fill: 'currentColor' });
-
-  for (const edge of layout.edges) {
-    createSvg(svg, 'path', {
-      d: `M${edge.a.x} ${edge.a.y} Q${edge.c.x} ${edge.c.y} ${edge.b.x} ${edge.b.y}`,
-      fill: 'none', stroke: 'var(--text-muted)', 'stroke-width': 1.8,
-      'marker-end': `url(#${uid}-arrow)`,
-      class: 'dsh-grind-wb-edge',
-    });
-    if (edge.label) edge.label.lines.forEach((text, i) => svgText(svg, edge.label!.at.x, edge.label!.at.y + i * 15, text, 'middle', 12));
-  }
-  for (const node of layout.nodes) {
-    const group = createSvg(svg, 'g', { 'data-spot': `sn${node.id}`, 'data-label': node.label, class: 'dsh-grind-wb-node' });
-    createSvg(group, 'rect', {
-      x: node.x, y: node.y, width: node.w, height: node.h, rx: 10,
-      fill: 'var(--background-primary)', stroke: 'var(--interactive-accent)', 'stroke-width': 1.8,
-    });
-    node.labelLines.forEach((text, i) => svgText(group, node.x + node.w / 2, node.y + 22 + i * 17, text, 'middle', 13));
-    const currentValue = values.get(node.id);
-    if (currentValue !== undefined) {
-      svgText(group, node.x + node.w / 2, node.y + node.h - 14, currentValue, 'middle', 13);
-    }
-  }
-  item.sends.forEach(({ action, beat }, index) => {
-    const route = findRoute(layout, action.from, action.to);
-    if (!route) return;
-    const t = beat < item.beat || ctx.progressOf(beat) >= 1 ? 1 : Math.max(0, Math.min(1, ctx.progressOf(beat)));
-    const span = tokenSpan(layout, route, action.from, action.to, layout.width);
-    const at = curveAt(route, span[0] + (span[1] - span[0]) * t);
-    const token = createSvg(svg, 'circle', { cx: at.x, cy: at.y, r: 6, fill: 'var(--color-orange, #e07a2f)' });
-    token.setAttribute('data-send', String(index));
-    svgText(svg, at.x, at.y - 10, action.label, 'middle', 11);
-  });
-  void progress;
-}
-
-function renderPlot(el: HTMLElement, item: Extract<Item, { kind: 'plot' }>, ctx: RenderContext): void {
-  const { action } = item;
-  const curves = item.curves.map(({ action }) => action.fn);
-  const plot = layoutPlot(action, 640, curves);
-  const uid = `dsh-grind-plot-${item.at.replace(/[^A-Za-z0-9_-]/g, '-')}`;
-  const svg = createSvg(el, 'svg', { viewBox: `0 0 ${plot.width} ${plot.height}`, class: 'dsh-grind-wb-svg' });
-  svg.setAttribute('data-label', action.label ?? action.fn);
-  for (const tick of plot.xTicks) {
-    const x = plot.toX(tick);
-    createSvg(svg, 'line', { x1: x, y1: plot.frame.top, x2: x, y2: plot.frame.bottom, stroke: 'var(--background-modifier-border)', 'stroke-width': 0.8 });
-    svgText(svg, x, plot.frame.bottom + 18, String(Number(tick.toFixed(2))), 'middle', 11);
-  }
-  for (const tick of plot.yTicks) {
-    const y = plot.toY(tick);
-    createSvg(svg, 'line', { x1: plot.frame.left, y1: y, x2: plot.frame.right, y2: y, stroke: 'var(--background-modifier-border)', 'stroke-width': 0.8 });
-    svgText(svg, plot.frame.left - 6, y + 4, String(Number(tick.toFixed(2))), 'end', 11);
-  }
-  const baseline = plot.toY(0);
-  createSvg(svg, 'line', { x1: plot.frame.left, y1: baseline, x2: plot.frame.right, y2: baseline, stroke: 'currentColor', 'stroke-width': 1.3 });
-  createSvg(svg, 'line', { x1: plot.toX(0), y1: plot.frame.top, x2: plot.toX(0), y2: plot.frame.bottom, stroke: 'currentColor', 'stroke-width': 1.3 });
-  if (action.xLabel) svgText(svg, plot.frame.right, plot.height - 2, action.xLabel, 'end', 11);
-  if (action.yLabel) svgText(svg, plot.frame.left + 4, plot.frame.top - 4, action.yLabel, 'start', 11);
-
-  for (const area of item.areas) {
-    const points: string[] = [];
-    for (let i = 0; i <= 40; i += 1) {
-      const x = area.action.from + ((area.action.to - area.action.from) * i) / 40;
-      const y = plot.fn(x);
-      if (Number.isFinite(y)) points.push(`${plot.toX(x)},${plot.toY(y)}`);
-    }
-    if (points.length > 1) {
-      const poly = `${plot.toX(area.action.from)},${baseline} ${points.join(' ')} ${plot.toX(area.action.to)},${baseline}`;
-      createSvg(svg, 'polygon', { points: poly, fill: 'var(--interactive-accent)', 'fill-opacity': 0.2, stroke: 'none' });
-    }
-  }
-  createSvg(svg, 'path', { d: pathOf(plot.points), fill: 'none', stroke: 'var(--interactive-accent)', 'stroke-width': 2.6, class: 'dsh-grind-wb-curve' });
-  plot.extra.forEach((extra) => {
-    createSvg(svg, 'path', { d: pathOf(extra.points), fill: 'none', stroke: 'var(--color-orange, #e07a2f)', 'stroke-width': 2.2 });
-  });
-  if (item.curves.length) {
-    item.curves.forEach(({ action: curve }, index) => {
-      if (curve.label && plot.extra[index]) svgText(svg, plot.frame.right - 8, plot.frame.top + 16 * (index + 1), curve.label, 'end', 11);
-    });
-  }
-
-  item.points.forEach(({ action: point, beat }, index) => {
-    if (beat > ctx.activeBeat || (beat === ctx.activeBeat && ctx.progressOf(beat) === 0)) return;
-    const name = point.name ?? `p${index}`;
-    const override = ctx.pointOverrides?.get(`${action.id}:${name}`);
-    const x = override?.x ?? point.x;
-    const y = override?.y ?? point.y ?? plot.fn(x);
-    if (!Number.isFinite(y)) return;
-    const cx = plot.toX(x), cy = plot.toY(y);
-    if (point.tangent) {
-      const m = slopeAt(plot.fn, x, action.xMax - action.xMin);
-      const half = (action.xMax - action.xMin) * 0.25;
-      createSvg(svg, 'line', {
-        x1: plot.toX(x - half), y1: plot.toY(y - m * half), x2: plot.toX(x + half), y2: plot.toY(y + m * half),
-        stroke: 'var(--color-green, #2e9e62)', 'stroke-width': 1.6, 'stroke-dasharray': '5 3',
-      });
-    }
-    const dot = createSvg(svg, 'circle', {
-      cx, cy, r: 6, fill: 'var(--color-orange, #e07a2f)', stroke: 'var(--background-primary)', 'stroke-width': 2,
-      'data-point-name': name, class: 'dsh-grind-wb-plot-point',
-    });
-    const wrapDot = createSvg(svg, 'g', { 'data-spot': `pt${name}`, 'data-label': point.label ?? `${num(x)}, ${num(y)}` });
-    wrapDot.appendChild(dot);
-    svgText(wrapDot, cx + 9, cy - 9, point.label ?? `${num(x)}, ${num(y)}`, 'start', 12);
-    if (ctx.onPointMove) {
-      const onMove = ctx.onPointMove;
-      ctx.owner.registerDomEvent(dot as unknown as HTMLElement, 'pointerdown', (ev) => {
-        ev.stopPropagation();
-        const startX = ev.clientX, startY = ev.clientY;
-        const frame = svg.getBoundingClientRect();
-        const scaleX = plot.width / Math.max(1, frame.width);
-        const scaleY = plot.height / Math.max(1, frame.height);
-        try { dot.setPointerCapture?.(ev.pointerId); } catch { /* optional */ }
-        const move = (moveEvent: Event): void => {
-          const me = moveEvent as PointerEvent;
-          const nx = Math.max(action.xMin, Math.min(action.xMax, x + (me.clientX - startX) * scaleX));
-          const ny = point.y === undefined ? plot.fn(nx) : y - (me.clientY - startY) * scaleY;
-          dot.setAttribute('cx', String(plot.toX(nx)));
-          dot.setAttribute('cy', String(plot.toY(ny)));
-          onMove(item, point, nx, ny);
-        };
-        const up = (): void => {
-          svg.removeEventListener('pointermove', move);
-          svg.removeEventListener('pointerup', up);
-          svg.removeEventListener('pointercancel', up);
-        };
-        svg.addEventListener('pointermove', move);
-        svg.addEventListener('pointerup', up);
-        svg.addEventListener('pointercancel', up);
-      });
-      ctx.owner.register(() => { void uid; });
-    }
-  });
-}
-
-function renderPlane(el: HTMLElement, item: Extract<Item, { kind: 'plane' }>, ctx: RenderContext): void {
-  const state = planeStateAt(item, (beat) => ctx.progressOf(beat));
-  const svg = createSvg(el, 'svg', { viewBox: '-210 -150 420 300', class: 'dsh-grind-wb-svg' });
-  const size = 120;
-  const toSvg = (v: Vec): Vec => ({ x: v.x * size, y: -v.y * size });
-  for (let i = -5; i <= 5; i += 1) {
-    const p1 = toSvg({ x: i * state.grid[0] + state.grid[1] * -5, y: i * state.grid[2] + state.grid[3] * -5 });
-    const p2 = toSvg({ x: i * state.grid[0] + state.grid[1] * 5, y: i * state.grid[2] + state.grid[3] * 5 });
-    const q1 = toSvg({ x: -5 * state.grid[0] + i * state.grid[1], y: -5 * state.grid[2] + i * state.grid[3] });
-    const q2 = toSvg({ x: 5 * state.grid[0] + i * state.grid[1], y: 5 * state.grid[2] + i * state.grid[3] });
-    createSvg(svg, 'line', { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, stroke: 'var(--background-modifier-border)', 'stroke-width': i === 0 ? 2 : 1 });
-    createSvg(svg, 'line', { x1: q1.x, y1: q1.y, x2: q2.x, y2: q2.y, stroke: 'var(--background-modifier-border)', 'stroke-width': i === 0 ? 2 : 1 });
-  }
-  const uid = `dsh-grind-plane-${item.at.replace(/[^A-Za-z0-9_-]/g, '-')}`;
-  const defs = createSvg(svg, 'defs');
-  const marker = createSvg(defs, 'marker', { id: `${uid}-arrow`, markerWidth: 9, markerHeight: 9, refX: 7, refY: 4.5, orient: 'auto', markerUnits: 'userSpaceOnUse' });
-  createSvg(marker, 'path', { d: 'M0,0 L9,4.5 L0,9 z', fill: 'var(--interactive-accent)' });
-  if (item.action.square) {
-    const corners = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => toSvg({
-      x: x! * state.grid[0] + y! * state.grid[1],
-      y: x! * state.grid[2] + y! * state.grid[3],
-    }));
-    createSvg(svg, 'polygon', {
-      points: corners.map((p) => `${p.x},${p.y}`).join(' '),
-      fill: 'var(--interactive-accent)', 'fill-opacity': 0.14, stroke: 'var(--interactive-accent)', 'stroke-dasharray': '3 3',
-    });
-    svgText(svg, 4, 14, `area = ${num(Math.abs(det(state.grid)))}`, 'start', 12);
-  }
-  for (const arrow of state.arrows) {
-    const tail = tailOf(state.arrows, arrow), tip = tipOf(state.arrows, arrow);
-    const a = toSvg(tail), b = toSvg(tip);
-    const group = createSvg(svg, 'g', { 'data-spot': `sn${arrow.name}`, 'data-label': arrow.label ?? arrow.name });
-    if (arrow.as === 'point') {
-      createSvg(group, 'circle', { cx: b.x, cy: b.y, r: 5, fill: 'var(--color-orange, #e07a2f)' });
-    } else {
-      createSvg(group, 'line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: 'var(--interactive-accent)', 'stroke-width': 2.5, 'marker-end': `url(#${uid}-arrow)` });
-    }
-    svgText(group, b.x + 7, b.y - 6, `${arrow.label ?? arrow.name} (${num(arrow.x)}, ${num(arrow.y)})`, 'start', 12);
-  }
-  if (item.action.label) svgText(svg, -200, -132, item.action.label, 'start', 12);
 }
 
 function renderTable(el: HTMLElement, item: Extract<Item, { kind: 'table' }>, ctx: RenderContext): void {
@@ -747,59 +580,24 @@ function renderCircuit(el: HTMLElement, item: Extract<Item, { kind: 'circuit' }>
 }
 
 function renderSchematic(el: HTMLElement, item: Extract<Item, { kind: 'schematic' }>, ctx: RenderContext): void {
-  const current = schematicOf(item);
-  const circuit = current.circuit;
-  const svg = createSvg(el, 'svg', { viewBox: '0 0 520 330', class: 'dsh-grind-wb-svg' });
-  svg.setAttribute('data-label', current.label ?? 'schematic');
-  const px = (pin: string): number => pointRE.test(pin) ? xOf(pin) * 95 + 50 : 0;
-  const py = (pin: string): number => pointRE.test(pin) ? yOf(pin) * 48 + 40 : 0;
-  for (const wire of circuit.wires ?? []) {
-    if (!wireRE.test(wire)) continue;
-    const [a, b] = wire.split('-') as [string, string];
-    createSvg(svg, 'line', { x1: px(a), y1: py(a), x2: px(b), y2: py(b), stroke: 'currentColor', 'stroke-width': 1.8 });
-  }
-  for (const part of circuit.parts) {
-    const [x1, y1, x2, y2] = pointRE.test(part.a) && pointRE.test(part.b) ? [px(part.a), py(part.a), px(part.b), py(part.b)] : [0, 0, 0, 0];
-    const group = createSvg(svg, 'g', { 'data-spot': `sn${part.id}`, 'data-label': part.id });
-    if (x1 !== x2 || y1 !== y2) {
-      createSvg(group, 'line', { x1, y1, x2, y2, stroke: 'currentColor', 'stroke-width': 2 });
-      const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-      createSvg(group, 'rect', { x: mx - 22, y: my - 14, width: 44, height: 28, rx: 5, fill: 'var(--background-primary)', stroke: 'var(--interactive-accent)', 'stroke-width': 1.6 });
-      svgText(group, mx, my + 4, part.id, 'middle', 11);
-      const valueText = part.kind === 'source' ? `${part.value ?? '?'} V` : part.kind === 'switch' ? (part.closed ? 'closed' : 'open') : `${part.value ?? '?'} Ω`;
-      svgText(group, mx, my + 26, valueText, 'middle', 11);
-    }
-  }
-  const facts = diagramFacts(circuit, current.trace);
-  svgText(svg, 12, 318, facts.slice(0, 76), 'start', 10);
-  const summary = el.appendChild(el.ownerDocument.createElement('div'));
-  summary.className = 'dsh-grind-wb-caption-meta';
-  summary.textContent = facts;
-
-  const doc = el.ownerDocument;
-  const toggleLabel = ctx.locale === 'zh' ? '改接线与测量工作台' : 'Rewire and measure workbench';
-  const slot = doc.createElement('div');
+  const view = ctx.view ?? ctx.player?.getView() ?? { beats: [], active: ctx.activeBeat };
+  const slot = el.appendChild(el.ownerDocument.createElement('div'));
   slot.className = 'dsh-grind-circuit-workbench-slot';
-  let mounted: { destroy(): void } | undefined;
-  const toggle = button(el, ctx.owner, toggleLabel, () => {
-    if (mounted) {
-      mounted.destroy();
-      mounted = undefined;
-      slot.replaceChildren();
-      slot.removeAttribute('data-circuit-board-mounted');
-      toggle.setAttribute('aria-pressed', 'false');
-      return;
-    }
-    mounted = mountSchematicBoard(slot, { schematic: current, zh: ctx.locale === 'zh', editable: true });
-    slot.setAttribute('data-circuit-board-mounted', 'schematic');
-    toggle.setAttribute('aria-pressed', 'true');
+  const mount = (editable: boolean) => mountSchematicBoard(slot, {
+    schematic: item.action, context: { item, view }, zh: ctx.locale === 'zh', editable,
+    ...(ctx.player ? { guess: ctx.player.heldAt(item.beat) } : {}),
+  });
+  let mounted = mount(false);
+  const toggle = button(el, ctx.owner, ctx.locale === 'zh' ? '改接线与测量工作台' : 'Rewire and measure workbench', () => {
+    const editable = toggle.getAttribute('aria-pressed') !== 'true';
+    mounted.destroy();
+    mounted = mount(editable);
+    if (editable) slot.setAttribute('data-circuit-board-mounted', 'schematic');
+    else slot.removeAttribute('data-circuit-board-mounted');
+    toggle.setAttribute('aria-pressed', String(editable));
   }, 'dsh-grind-circuit-workbench-toggle');
   toggle.setAttribute('aria-pressed', 'false');
-  el.appendChild(slot);
-  ctx.owner.register(() => {
-    mounted?.destroy();
-    mounted = undefined;
-  });
+  ctx.owner.register(() => mounted.destroy());
 }
 
 function renderRay(el: HTMLElement, item: Extract<Item, { kind: 'ray' }>, ctx: RenderContext): void {
@@ -957,86 +755,10 @@ function renderPhysics(el: HTMLElement, item: Extract<Item, { kind: 'physics' }>
 }
 const activeBeatHint = -2;
 
-function renderScene(el: HTMLElement, item: Extract<Item, { kind: 'scene' }>, ctx: RenderContext): void {
-  const state = sceneStateOf(item);
-  const svg = createSvg(el, 'svg', { viewBox: '-8 -8 116 86', class: 'dsh-grind-wb-svg' });
-  svg.setAttribute('data-label', item.action.label ?? item.action.id);
-  const defs = createSvg(svg, 'defs');
-  const uid = `dsh-grind-scene-${item.at.replace(/[^A-Za-z0-9_-]/g, '-')}`;
-  const marker = createSvg(defs, 'marker', { id: `${uid}-arrow`, markerWidth: 5, markerHeight: 5, refX: 4, refY: 2.5, orient: 'auto', markerUnits: 'userSpaceOnUse' });
-  createSvg(marker, 'path', { d: 'M0,0 L5,2.5 L0,5 z', fill: 'currentColor' });
-
-  const toneColor = (part: ScenePart): string =>
-    part.tone === 'mine' ? 'var(--color-orange, #e07a2f)' : part.tone === 'wrong' ? 'var(--color-red, #d14b4b)' : part.tone === 'right' ? 'var(--color-green, #2e9e62)' : 'var(--interactive-accent)';
-  const lookOpacity = (part: ScenePart): string =>
-    part.look === 'faint' ? '0.45' : part.look === 'ghost' ? '0.65' : '1';
-  for (const part of state.parts) {
-    if (part.look === 'gone') continue;
-    const group = createSvg(svg, 'g', {
-      'data-spot': `sn${part.id}`,
-      'data-label': part.text ?? part.id,
-      opacity: lookOpacity(part),
-      color: toneColor(part),
-      ...(part.tone ? { 'data-tone': part.tone } : {}),
-      ...(part.look === 'ghost' ? { 'stroke-dasharray': '2 2' } : {}),
-    });
-    if (part.is === 'line') {
-      const ends = endsOf(part, state.parts, state.places);
-      const [a, b] = ends ?? [{ x: part.x ?? 50, y: part.y ?? 35 }, { x: part.x2 ?? part.x ?? 50, y: part.y2 ?? part.y ?? 35 }];
-      createSvg(group, 'line', {
-        x1: a.x, y1: a.y, x2: b.x, y2: b.y,
-        stroke: 'currentColor', 'stroke-width': part.thick ? 0.8 : 0.45,
-        ...(part.arrow ? { 'marker-end': `url(#${uid}-arrow)` } : {}),
-        ...(part.look === 'ghost' ? { 'stroke-dasharray': '2 2' } : {}),
-      });
-      if (part.text) svgText(group, (a.x + b.x) / 2, (a.y + b.y) / 2 - 1.5, part.text, 'middle', 3.4);
-      continue;
-    }
-    const at = { x: part.x ?? state.places.get(part.by ?? '')?.x ?? 50, y: part.y ?? state.places.get(part.by ?? '')?.y ?? 35 };
-    if (part.is === 'shape') {
-      const r = part.r ?? 5;
-      const sides = part.sides;
-      if (sides !== undefined && sides >= 3) {
-        const pts = Array.from({ length: sides }, (_, i) => {
-          const angle = ((part.turn ?? -90) + (i * 360) / sides) * Math.PI / 180;
-          return `${at.x + Math.cos(angle) * r},${at.y + Math.sin(angle) * r}`;
-        });
-        createSvg(group, 'polygon', { points: pts.join(' '), fill: 'none', stroke: 'currentColor', 'stroke-width': 0.45 });
-      } else {
-        createSvg(group, 'circle', { cx: at.x, cy: at.y, r, fill: 'var(--background-primary)', stroke: 'currentColor', 'stroke-width': 0.45 });
-      }
-    } else if (part.is === 'dot') {
-      const placedAt = state.places.get(part.id) ?? at;
-      createSvg(group, 'circle', { cx: placedAt.x, cy: placedAt.y, r: 0.8, fill: 'currentColor' });
-      if (part.text) svgText(group, placedAt.x + 1.5, placedAt.y - 1.5, part.text, 'start', 3.2);
-      continue;
-    } else if (part.is === 'text' || part.is === 'word') {
-      const pos = state.places.get(part.by ?? '') ?? at;
-      svgText(group, pos.x, pos.y - 5, part.text ?? '', 'middle', 3.8);
-      if (part.note) svgText(group, pos.x, pos.y - 1.5, part.note, 'middle', 2.8);
-      continue;
-    } else {
-      const size = sizeOf(part);
-      const scale = 0.32;
-      const w = Math.max(8, size.w * scale), h = Math.max(5, size.h * scale);
-      const placedAt = state.places.get(part.id) ?? at;
-      createSvg(group, 'rect', {
-        x: placedAt.x - w / 2, y: placedAt.y - h / 2, width: w, height: h, rx: 2,
-        fill: part.look === 'bright' ? 'color-mix(in srgb, var(--interactive-accent) 22%, var(--background-primary))' : 'var(--background-primary)',
-        stroke: 'currentColor', 'stroke-width': 0.45,
-        ...(part.look === 'ghost' ? { 'stroke-dasharray': '2 2' } : {}),
-      });
-      svgText(group, placedAt.x, placedAt.y + 1, part.text ?? part.thing ?? part.id, 'middle', 3.2);
-      if (part.note) svgText(group, placedAt.x, placedAt.y + h / 2 + 3.4, part.note, 'middle', 2.7);
-    }
-  }
-  if (item.action.label) svgText(svg, -4, 76, item.action.label, 'start', 3.4);
-  void ctx;
-}
-
 function renderAsk(el: HTMLElement, item: Extract<Item, { kind: 'ask' }>, ctx: RenderContext): void {
   const doc = el.ownerDocument;
-  el.classList.add('dsh-grind-wb-ask');
+  el.classList.add('dsh-grind-wb-ask', 'dt2-wb-ask');
+  el.setAttribute('data-dt2-wb-ask', item.reply === undefined ? 'open' : 'closed');
   const { action, reply, segmentId } = item;
   const question = el.appendChild(doc.createElement('div'));
   question.className = 'dsh-grind-wb-card-title';
@@ -1062,19 +784,19 @@ function renderAsk(el: HTMLElement, item: Extract<Item, { kind: 'ask' }>, ctx: R
   } else if (reply === undefined) {
     const row = el.appendChild(doc.createElement('div'));
     row.className = 'dsh-grind-wb-answer-input-row';
-    const input = doc.createElement('input');
-    input.type = 'text';
+    const input = doc.createElement('textarea');
     input.setAttribute('aria-label', ctx.t('wb.answerLabel'));
     input.placeholder = ctx.t('wb.answerLabel');
     input.className = 'dsh-grind-wb-flex-fill';
     row.appendChild(input);
+    attachSymbolPad(ctx.owner, row, input, ctx.locale, action.question);
     const submit = (): void => {
       const text = input.value.trim();
       if (text) ctx.onAnswer(segmentId, text);
     };
     button(row, ctx.owner, ctx.t('wb.answerSubmit'), submit, 'dsh-grind-wb-answer-submit');
     ctx.owner.registerDomEvent(input, 'keydown', (event) => {
-      if ((event).key === 'Enter') submit();
+      if (event.key === 'Enter' && !event.isComposing && !event.shiftKey && !event.defaultPrevented) { event.preventDefault(); submit(); }
     });
     button(el, ctx.owner, ctx.t('wb.skip'), () => ctx.onAnswer(segmentId, null), 'dsh-grind-wb-skip');
   }
@@ -1148,17 +870,6 @@ function svgText(parent: Element, x: number, y: number, text: string, anchor: 's
   createSvg(parent, 'text', {
     x, y, 'text-anchor': anchor, 'font-size': size, fill: 'currentColor',
   }).textContent = text;
-}
-
-function pathOf(points: readonly ({ readonly x: number; readonly y: number } | null)[]): string {
-  let d = '';
-  let penDown = false;
-  for (const point of points) {
-    if (!point) { penDown = false; continue; }
-    d += `${penDown ? 'L' : 'M'}${point.x.toFixed(1)} ${point.y.toFixed(1)} `;
-    penDown = true;
-  }
-  return d.trim();
 }
 
 function plainUnits(units: readonly Unit[]): string {

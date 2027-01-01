@@ -141,17 +141,7 @@ const LabFigureSchema = z.strictObject({
 })
 
 /** 存着的白板图。 */
-const PartId = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/)
-const InclineSchema = z.strictObject({
-  type: z.literal('chalk'), id: PartId, domain: z.literal('incline'),
-  parts: z.tuple([
-    z.strictObject({ id: PartId, kind: z.literal('plane'), angle: z.number().min(0).lt(90), mu: z.number().nonnegative().optional(), static: z.number().nonnegative().optional(), g: z.number().positive().optional() }),
-    z.strictObject({ id: PartId, kind: z.literal('block'), on: PartId, m: z.number().positive(), state: z.enum(['rest', 'up', 'down']) }),
-  ]),
-}).refine(({ parts: [plane, block] }) => plane.id !== block.id && plane.id === block.on, 'The block must be on this plane')
-export const FigureSchema = z.union([
-  InclineSchema, ActionSchema.refine(({ type }) => type !== 'chalk' && (FIGURE_TYPES as readonly string[]).includes(type)),
-]) as z.ZodType<Figure>
+export const FigureSchema = ActionSchema.refine(({ type }) => (FIGURE_TYPES as readonly string[]).includes(type)) as unknown as z.ZodType<Figure>
 /** 导师送来的白板图先收下，画法在 `host/course/figure.ts` 里查。 */
 const Drawing = z.preprocess((value) => { if (typeof value !== 'string') return value; try { return JSON.parse(value) as unknown } catch { return value } }, z.record(z.string(), z.unknown()))
 

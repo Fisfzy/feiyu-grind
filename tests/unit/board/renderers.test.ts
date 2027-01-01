@@ -2,11 +2,14 @@ import { Component as MockComponent } from '@test/obsidian/mock';
 import type { Component } from 'obsidian';
 import { describe, expect, it, vi } from 'vitest';
 
+import * as circuits from '@/circuit/board';
+import {branchCircuit} from '@/circuit/fixtures';
 import { orderBeats } from '@/core/model/lecture/order';
 import type { Action, Picture, Segment } from '@/core/model/lecture/types';
+import { activeRootCount } from '@/labs/runtime';
 import { registerBoardMessages } from '@/views/board/i18n';
 import type { LabLocalState, RenderContext } from '@/views/board/render';
-import { renderGroup } from '@/views/board/render';
+import { renderGroup, renderItem } from '@/views/board/render';
 import { createI18n } from '@/views/shared/i18n';
 import { foldBoard } from '@/whiteboard/fold';
 
@@ -151,5 +154,76 @@ describe('native board renderers', () => {
     expect(renderDocument).toHaveBeenCalledTimes(2);
     owner.unload();
     expect(experimentCleanup).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('native board component integration', () => {
+  it('passes the original circuit and full move history into the occluded schematic', () => {
+    const owner = new MockComponent() as unknown as Component;
+    owner.load();
+    const host = document.createElement('div');
+    const schematic = {type:'schematic', id:'c', circuit:branchCircuit()} as const;
+    const segment = segmentWith([schematic, {type:'rewire',target:'c',change:{id:'S',closed:false}}, {type:'ask', question:'What is the total current?'}]);
+    const beats = orderBeats([segment], new Map(), new Set());
+    const view = {beats, active:2};
+    const item = foldBoard(beats)[0]!.items[0]!;
+    const spy = vi.spyOn(circuits,'mountSchematicBoard');
+    try {
+      renderItem(host, item, makeContext(owner,{view,activeBeat:2}));
+      const config = spy.mock.calls[0]![1];
+      expect(config.schematic).toBe(schematic);
+      expect(config.context?.view).toBe(view);
+      expect(config.context?.item).toBe(item);
+      expect(config.context?.item.moves[0]?.action.change).toEqual({id:'S', closed:false});
+      expect(host.querySelector('[data-dc-mode="question"] svg')).not.toBeNull();
+      host.querySelector<HTMLButtonElement>('.dsh-grind-circuit-workbench-toggle')!.click();
+      expect(host.querySelector('[data-dc-summary],[data-dc-action="open-workpad"]')).toBeNull();
+      expect(host.querySelectorAll('svg')).toHaveLength(1);
+    } finally { owner.unload(); spy.mockRestore(); }
+    expect(host.querySelector('svg')).toBeNull();
+  });
+
+  it('draws connected vessels and an inline free-text answer pad with a shared lifetime', () => {
+    const owner = new MockComponent() as unknown as Component;
+    owner.load();
+    const host = document.createElement('div');
+    const segment = segmentWith([
+      {type:'scene', id:'setup',parts:[{id:'a',is:'ware',ware:'flask',x:16,y:38}]},
+      {type:'grow',target:'setup',add:[{id:'b',is:'ware',ware:'bottle',x:65,y:46,fill:0.3,liquid:'blue'},{id:'tube',is:'pipe',from:'a-mouth',to:'b-liquid'}]},
+      {type:'ask',question:'Which gas?'},
+    ]);
+    const [group] = foldBoard(orderBeats([segment],new Map(),new Set()));
+    const ctx = makeContext(owner);
+    try {
+      renderGroup(host,group!,segment,ctx);
+      expect(host.querySelectorAll('[data-ware]')).toHaveLength(2);
+      expect(host.querySelector('.dt2-wb-ware-pipe path')?.getAttribute('d')).toContain('M');
+      expect(host.querySelector('[data-dt2-wb-act="symbols"]')).not.toBeNull();
+      const input = host.querySelector('textarea')!;
+      input.value = 'O₂';
+      input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+      expect(ctx.onAnswer).toHaveBeenCalledWith(segment.id,'O₂');
+    } finally { owner.unload(); }
+    expect(host.querySelector('svg,[data-dt2-wb-act="symbols"]')).toBeNull();
+    expect(activeRootCount()).toBe(0);
+  });
+
+  it('unfolds revisions and compares with the previous drawing, then releases both pictures', () => {
+    const owner = new MockComponent() as unknown as Component;
+    owner.load();
+    const host = document.createElement('div');
+    const segment = segmentWith([
+      {type:'chalk',domain:'incline',id:'slope',parts:[{kind:'plane',id:'p',angle:30,g:10,static:1},{kind:'block',id:'b',on:'p',m:2,state:'rest'}]},
+      {type:'revise',target:'slope',compare:true,set:[{id:'b',m:3}]},
+    ]);
+    const [group] = foldBoard(orderBeats([segment],new Map(),new Set()));
+    try {
+      renderGroup(host,group!,segment,makeContext(owner));
+      expect(host.querySelectorAll('.dt2-chalk-trace .dt2-chalk-paper')).toHaveLength(2);
+      expect(host.textContent).toContain('N ≈ 17.32 N');
+      expect(host.textContent).toContain('N ≈ 25.98 N');
+    } finally { owner.unload(); }
+    expect(host.querySelector('.dt2-chalk')).toBeNull();
+    expect(activeRootCount()).toBe(0);
   });
 });
