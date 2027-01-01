@@ -141,6 +141,21 @@ describe('SampleCard mini preview', () => {
 });
 
 describe('renderStudyBar and renderTrail', () => {
+  it('marks all three study tabs and exposes the full course name when space is tight', () => {
+    const owner = new Component();
+    owner.load();
+    const title = 'Very long course title '.repeat(12).trim();
+    const header = renderStudyBar(document.body, {
+      owner, design: makeFakeDesign().kit, title, levels: [], narrow: true,
+      options: ['board', 'quiz', 'work'].map((key) => ({ key, icon: 'board', label: key, on: key === 'work', go: vi.fn() })),
+    });
+    expect(header.querySelector('.dt2-bar-title')?.getAttribute('title')).toBe(title);
+    const tabs = header.querySelector('.dt2-seg[data-of="3"][data-at="2"]');
+    expect(tabs?.querySelectorAll('.dt2-seg-item')).toHaveLength(3);
+    expect(tabs?.querySelector('[aria-pressed="true"] > span')?.textContent).toBe('work');
+    owner.unload();
+  });
+
   it('builds 1:1 bar with trail, cover, seg control and chat actions and cleans listeners on unload', () => {
     const design = makeFakeDesign();
     const owner = new Component();

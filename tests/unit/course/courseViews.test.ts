@@ -88,6 +88,7 @@ describe('Native course views via GrindView shell', () => {
     const action = (name: string) => root.querySelector<HTMLButtonElement>(`[data-action="${name}"]`)!;
     const card = () => root.querySelector<HTMLElement>('.dsh-grind-quiz-card')!;
     await vi.waitFor(() => expect(card()?.querySelector('[data-question-figure="chalk"]')).toBeTruthy(), { timeout: 5000 });
+    expect(card().querySelector('.dt2-still[data-question-figure="chalk"]')).toBeTruthy();
     expect(card().textContent).not.toContain('N ≈');
     expect(root.querySelector('[data-work]')).toBeNull();
     card().querySelector<HTMLButtonElement>('[role="checkbox"]')!.click();
@@ -98,6 +99,7 @@ describe('Native course views via GrindView shell', () => {
     buttonByText(card(), '竖直向下')!.click();
     action('submit-quiz').click();
     await vi.waitFor(() => expect(card().querySelector('[data-verdict="right"]')).toBeTruthy());
+    expect(card().querySelector('.dt2-verdict > div:first-child + [data-action="quiz-next"]')).toBeTruthy();
     action('quiz-next').click();
     expect(action('quiz-skip')).toBeNull();
     action('quiz-prev').click();
@@ -110,6 +112,7 @@ describe('Native course views via GrindView shell', () => {
     action('submit-quiz').click();
     await vi.waitFor(() => expect(card().textContent).toContain('没选全'));
     expect(card().querySelectorAll('.is-right')).toHaveLength(2);
+    expect(card().querySelectorAll('.dt2-quiz-options [role="checkbox"][data-mark="right"]')).toHaveLength(2);
     expect(card().textContent).toContain('N ≈');
     expect(root.querySelector('[data-quiz-summary="1/2"]')).toBeTruthy();
     action('explain-quiz-item').click();
@@ -122,9 +125,58 @@ describe('Native course views via GrindView shell', () => {
     expect(action('work-submit').disabled).toBe(true);
     action('work-stuck').click();
     await vi.waitFor(() => expect(root.querySelector('[data-work="handed"]')).toBeTruthy());
+    expect(root.querySelector('.dt2-work [data-dt2-wb-act="symbols"]')).toBeNull();
     expect((await h.callTool(courseId, 'course_work', { lesson: 'l1', verdict: 'right', say: '完成' })).isError).toBe(true);
     expect((await h.callTool(courseId, 'course_work', { lesson: 'l1', verdict: 'stuck', line: 0, say: '先看质量。' })).isError).toBe(false);
     await vi.waitFor(() => expect(root.querySelector('[data-work-review="stuck"]')?.textContent).toContain('卡在第一步'));
+    expect(root.querySelector('.dt2-work-said > div:first-child')?.textContent).toContain('先看质量。');
+  });
+
+  it('inserts symbols into homework, preserves the draft and releases the pad on refresh and unload', async () => {
+    harness = await createCourseHarness();
+    const courseId = await buildIllustratedQuiz(harness);
+    await harness.module.course.answerQuiz(courseId, 'l1', 1, [[0], 0]);
+    const view = await mountShell(harness, { kind: 'course', courseId });
+    const root = view.containerEl;
+    const textarea = () => root.querySelector<HTMLTextAreaElement>('[data-work-input="l1"]')!;
+    const toggle = () => root.querySelector<HTMLButtonElement>('.dt2-work-tools [data-dt2-wb-act="symbols"]')!;
+    await vi.waitFor(() => expect(textarea()).toBeTruthy());
+    expect(toggle().textContent).toBe('√x');
+    expect(toggle().getAttribute('aria-label')).toBe('数学符号');
+    if (toggle().getAttribute('aria-expanded') !== 'true') toggle().click();
+    root.querySelector<HTMLButtonElement>('.dt2-work-tools [data-dt2-symbols="common"]')!.click();
+    const key = root.querySelector<HTMLButtonElement>('.dt2-work-tools [data-dt2-symbol="√▮"]')!;
+    const oldInput = textarea();
+    const firstTools = toggle().parentElement!;
+    oldInput.value = 'x = 4';
+    oldInput.setSelectionRange(4, 5);
+    key.click();
+    expect(oldInput.value).toBe('x = √(4)');
+    expect(root.querySelector<HTMLButtonElement>('[data-action="work-submit"]')?.disabled).toBe(false);
+    await view.refresh();
+    expect(firstTools.childElementCount).toBe(0);
+    expect(textarea()).not.toBe(oldInput);
+    expect(textarea().value).toBe('x = √(4)');
+    expect(root.querySelectorAll('.dt2-work-tools .dt2-sym')).toHaveLength(1);
+    key.click();
+    expect(oldInput.value).toBe('x = √(4)');
+
+    const input = textarea();
+    const tools = toggle().parentElement!;
+    const oldToggle = toggle();
+    const symbol = tools.querySelector<HTMLButtonElement>('.dt2-sym-key')!;
+    view.unload();
+    expect(tools.childElementCount).toBe(0);
+    oldToggle.click();
+    symbol.click();
+    expect(input.value).toBe('x = √(4)');
+    expect(oldToggle.getAttribute('aria-expanded')).toBe('true');
+    input.value = 'sqrt';
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', cancelable: true });
+    input.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(false);
+    expect(input.value).toBe('sqrt');
+    localStorage.removeItem('obsidsh-grind:symbols');
   });
 
   it('runs the complete home -> basics -> tutor intake -> route edit -> confirm -> quiz flow with simulated agent MCP calls', async () => {

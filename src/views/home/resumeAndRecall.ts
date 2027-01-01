@@ -7,7 +7,8 @@ import type { DesignKit } from '../design/contracts';
 import { callVoid, make, onClick, setAttr } from './dom';
 import type { StudyCopy } from './text';
 import { nameOf, progressText, resumeText, studyText, whenText } from './text';
-import type { HomeDataProvider } from './types';
+import { TopicMenu } from './topicMenu';
+import type { HomeDataProvider, TopicActions } from './types';
 
 export interface ResumeOptions {
   readonly doc: Document;
@@ -15,6 +16,7 @@ export interface ResumeOptions {
   readonly provider: HomeDataProvider;
   readonly locale: 'zh' | 'en';
   readonly topic: StudyTopic;
+  readonly actions?: TopicActions;
   readonly quiet?: boolean | undefined;
   readonly now?: Date | undefined;
 }
@@ -29,6 +31,7 @@ export class Resume extends Component {
   private readonly now: Date | undefined;
   private topic: StudyTopic;
   private quiet: boolean;
+  private readonly menu: TopicMenu;
   private goBtn: HTMLButtonElement | null = null;
 
   constructor(options: ResumeOptions) {
@@ -41,6 +44,11 @@ export class Resume extends Component {
     this.topic = options.topic;
     this.quiet = options.quiet ?? false;
     this.el = make(options.doc, 'section', 'dt2-resume');
+    const actions = options.actions ?? {
+      arrange: (topic, change) => callVoid(() => this.provider.arrangeTopic(topic.sessionId, change)),
+      remove: (topic) => this.provider.removeTopic(topic.sessionId),
+    };
+    this.menu = new TopicMenu(this, this.el, this.design, this.copy, actions, () => this.renderBody());
 
     onClick(this, this.el, (event) => {
       const target = event.target;
@@ -51,19 +59,23 @@ export class Resume extends Component {
         callVoid(() => this.provider.openTopic(this.topic.sessionId, to));
       } else if (target.closest('.dt2-resume-open')) {
         callVoid(() => this.provider.openTopic(this.topic.sessionId));
+      } else {
+        const btn = target.closest('button');
+        if (btn) this.menu.handleClick(btn, this.topic);
       }
     });
     this.renderBody();
   }
 
+  get sessionId(): string {
+    return this.topic.sessionId;
+  }
+
   update(topic: StudyTopic, quiet: boolean): void {
-    if (this.goBtn && topic === this.topic) {
-      this.setQuiet(quiet);
-      return;
-    }
+    const changed = topic !== this.topic;
     this.topic = topic;
-    this.quiet = quiet;
-    this.renderBody();
+    this.setQuiet(quiet);
+    if (changed && !this.menu.renameInput(topic)) this.renderBody();
   }
 
   setQuiet(quiet: boolean): void {
@@ -75,6 +87,13 @@ export class Resume extends Component {
     const { topic, copy } = this;
     this.el.setAttribute('data-dt2-latest', topic.sessionId);
     const doc = this.el.ownerDocument;
+
+    const input = this.menu.renameInput(topic);
+    if (input) {
+      this.goBtn = null;
+      this.el.replaceChildren(input);
+      return;
+    }
 
     const openBtn = make(doc, 'button', 'dt2-resume-open');
     openBtn.type = 'button';
@@ -90,7 +109,9 @@ export class Resume extends Component {
     goBtn.type = 'button';
     goBtn.dataset.dt2Action = 'resume';
     this.goBtn = goBtn;
-    this.el.replaceChildren(openBtn, goBtn);
+    const actions = make(doc, 'div', 'dt2-resume-actions');
+    actions.append(goBtn, this.menu.buildMenuBox(topic));
+    this.el.replaceChildren(openBtn, actions);
   }
 }
 

@@ -26,4 +26,5 @@ export type {
   HomeModelSummary,
   HomeOpenTarget,
   HomeVoiceSummary,
+  TopicActions,
 } from './types';
