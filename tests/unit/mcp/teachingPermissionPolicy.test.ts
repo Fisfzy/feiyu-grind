@@ -103,7 +103,7 @@ describe('Course teaching permission policy (gate + classifyToolPermission, neve
     }
   });
 
-  it('does not auto-allow forged title or title-only or kind=other-only requests', async () => {
+  it('rejects bare, foreign, partial and conflicting teaching tool titles', async () => {
     const registry = makeRegistry();
     let prompts = 0;
     const gate = createRuntimePolicyGate(registry, async () => {
@@ -113,7 +113,12 @@ describe('Course teaching permission policy (gate + classifyToolPermission, neve
 
     const cases = [
       permReq({ title: 'course_ask', kind: 'other' }), // title only, no programmatic name
-      permReq({ title: 'mcp__obsidsh-teaching__course_ask', kind: 'other' }), // MCP-like title only
+      permReq({ title: 'mcp__foreign__course_ask', kind: 'other' }),
+      permReq({ title: 'mcp__obsidsh-teaching__unregistered', kind: 'other' }),
+      permReq({ title: 'mcp__obsidsh-teaching__course_ask extra', kind: 'other' }),
+      permReq({ title: 'mcp__obsidsh-teaching__course_ask', name: 'bash', kind: 'other' }),
+      permReq({ title: 'mcp__obsidsh-teaching__course_ask', kind: 'execute' }),
+      permReq({ title: 'obsidsh-teaching/course_ask', kind: 'other' }),
       permReq({ title: 'course_ask', name: 'bash', kind: 'other' }), // name is shell/bash, title forged
       permReq({ title: 'course_ask', name: 'evil_tool', kind: 'other' }), // unregistered tool name
       permReq({ title: 'course_ask', name: 'mcp__other-server__course_ask', kind: 'other' }), // foreign MCP server prefix
@@ -132,6 +137,16 @@ describe('Course teaching permission policy (gate + classifyToolPermission, neve
       expect(response).toEqual({ outcome: { outcome: 'selected', optionId: 'opt-reject' } });
     }
     expect(prompts).toBe(cases.length);
+  });
+
+  it('accepts an exact registered MCP title only when the programmatic name is absent', async () => {
+    const registry = makeRegistry();
+    const gate = createRuntimePolicyGate(registry);
+    const title = 'mcp__obsidsh-teaching__course_ask';
+    expect(matchRegisteredTeachingToolName(undefined, registry, ['obsidsh-teaching'], title)).toBe('course_ask');
+    expect(await gate.handle(permReq({ title, kind: 'other' }))).toEqual({
+      outcome: { outcome: 'selected', optionId: 'opt-allow-once' },
+    });
   });
 
   it('auto-allows exact registered teaching tool via toolCall.name with allow_once and never allow_always', async () => {
@@ -263,13 +278,24 @@ describe('Course teaching permission policy (gate + classifyToolPermission, neve
       update: {
         sessionUpdate: 'tool_call',
         toolCallId: 'tc-title-only',
-        title: 'course_ask',
+        title: 'mcp__obsidsh-teaching__course_ask',
+        rawInput: { questions: ['A'] },
+        locations: [{ path: '/course/notes' }],
         kind: 'other',
         status: 'pending',
       },
     } as never);
-    await session.receivePermissionRequest(permReq({ toolCallId: 'tc-title-only', title: 'course_ask' }));
+    session.receiveUpdate({
+      sessionId: session.acpSessionId,
+      update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc-title-only', status: 'in_progress' },
+    });
+    await session.receivePermissionRequest(permReq({ toolCallId: 'tc-title-only' }));
     expect(handlers[1]?.req.toolCall.name).toBeUndefined();
+    expect(handlers[1]?.req.toolCall).toMatchObject({
+      title: 'mcp__obsidsh-teaching__course_ask',
+      rawInput: { questions: ['A'] },
+      locations: [{ path: '/course/notes' }],
+    });
   });
 
   it('GrindPlugin resolves mainJsPath from explicit option, main.ts bundleFilePath, or manifest.dir without hardcoding .obsidian', async () => {

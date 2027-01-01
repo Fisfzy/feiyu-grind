@@ -47,27 +47,23 @@ export function isToolContentOutput(value: unknown): value is { content: readonl
   return typeof value === 'object' && value !== null && 'content' in value && Array.isArray((value as { content?: unknown }).content);
 }
 
-/** Recursively restores nested fields that the model serialized as JSON strings. */
-export function unwrapToolInput(value: unknown, depth = 0): unknown {
-  if (depth > 8) return value;
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    const looksJson =
-      (trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'));
-    if (!looksJson) return value;
-    try {
-      return unwrapToolInput(JSON.parse(trimmed) as unknown, depth + 1);
-    } catch {
-      return value;
-    }
+/** Only top-level arguments may be serialized containers. Strings inside them are lesson content. */
+export function unwrapToolInput(rawInput: unknown): unknown {
+  // Some clients serialize the entire arguments object on the wire.
+  const value = unwrapField(rawInput);
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, unwrapField(field)]));
+}
+
+function unwrapField(field: unknown): unknown {
+  if (typeof field !== 'string') return field;
+  const text = field.trim();
+  if (!text.startsWith('{') && !text.startsWith('[')) return field;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return field;
   }
-  if (Array.isArray(value)) return value.map((item) => unwrapToolInput(item, depth + 1));
-  if (typeof value === 'object' && value !== null) {
-    const out: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) out[key] = unwrapToolInput(entry, depth + 1);
-    return out;
-  }
-  return value;
 }
 
 export async function executeTeachingTool<I, O>(

@@ -255,7 +255,8 @@ export async function probeProviderHealth(options: ProbeProviderHealthOptions): 
     if (requestedModel && models.length > 0 && capabilities.configOptions) {
       const modelOption = configOptions.find((o) => o.type === 'select' && (o.category === 'model' || o.id === 'model'));
       if (modelOption && modelOption.type === 'select') {
-        const resolvedValue = resolveModelConfigValue(modelOption, requestedModel, adapter.modelValueStyle);
+        const preferAccount = adapter.backend === 'dsh' && !mergedEnv.DEEPSEEK_API_KEY?.trim() && !process.env.DEEPSEEK_API_KEY?.trim();
+        const resolvedValue = resolveModelConfigValue(modelOption, requestedModel, adapter.modelValueStyle, preferAccount);
         if (modelOption.currentValue !== resolvedValue) {
           await conn.agent.request(methods.agent.session.setConfigOption, {
             sessionId: created.sessionId,

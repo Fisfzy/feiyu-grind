@@ -31,7 +31,10 @@ type PermissionToolKind = NonNullable<RequestPermissionRequest['toolCall']['kind
 export interface TrackedToolPermissionMetadata {
   readonly toolCallId: string;
   readonly name?: string | undefined;
+  readonly title?: string | undefined;
   readonly kind?: PermissionToolKind | undefined;
+  readonly rawInput?: unknown;
+  readonly locations?: RequestPermissionRequest['toolCall']['locations'];
 }
 
 export interface PermissionHandlerContext {
@@ -118,7 +121,7 @@ export class ACPSession implements ACPSessionContract {
   private readonly events: GrindEventBus | undefined;
   private readonly options: ACPSessionOptions;
   private readonly normalizer = new ACPEventNormalizer();
-  private readonly trackedToolMeta = new Map<string, { name: string | null; kind: PermissionToolKind | null }>();
+  private readonly trackedToolMeta = new Map<string, TrackedToolPermissionMetadata>();
   private readonly listeners = new Set<(event: NormalizedACPEvent) => void>();
   private readonly queue: PromptEntry[] = [];
   private readonly pendingPermissions = new Map<string, PendingPermission>();
@@ -147,7 +150,8 @@ export class ACPSession implements ACPSessionContract {
     this.logger = (options.logger ?? createLogger()).child('session');
     this.events = options.events;
     this.configOptions = [...(options.initialConfigOptions ?? [])];
-    this.configOptionsSupported = options.capabilities.configOptions && options.initialConfigOptions !== null;
+    this.configOptionsSupported = (options.capabilities.configOptions && options.initialConfigOptions !== null) ||
+      (Array.isArray(options.initialConfigOptions) && options.initialConfigOptions.length > 0);
     this.initialPromptPrefix = options.initialPromptPrefix;
   }
 
@@ -347,9 +351,14 @@ export class ACPSession implements ACPSessionContract {
       const update = notification.update;
       if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
         const previous = this.trackedToolMeta.get(update.toolCallId);
-        const nextName = typeof update.name === 'string' && update.name.length > 0 ? update.name : (previous?.name ?? null);
-        const nextKind = update.kind ?? previous?.kind ?? null;
-        this.trackedToolMeta.set(update.toolCallId, { name: nextName, kind: nextKind });
+        this.trackedToolMeta.set(update.toolCallId, {
+          toolCallId: update.toolCallId,
+          name: update.name || previous?.name,
+          title: update.title || previous?.title,
+          kind: update.kind ?? previous?.kind,
+          rawInput: update.rawInput ?? previous?.rawInput,
+          locations: update.locations ?? previous?.locations,
+        });
         if (this.trackedToolMeta.size > 2048) {
           const oldest = this.trackedToolMeta.keys().next().value;
           if (oldest !== undefined) this.trackedToolMeta.delete(oldest);
@@ -394,24 +403,30 @@ export class ACPSession implements ACPSessionContract {
       return Promise.resolve(cancelledPermissionResponse());
     }
 
+    const tracked = this.trackedToolMeta.get(request.toolCall.toolCallId);
+    const tool = request.toolCall;
+    const title = tool.title || tracked?.title;
+    const name = tool.name ?? tracked?.name;
+    const kind = tool.kind ?? tracked?.kind;
+    const locations = tool.locations ?? tracked?.locations;
     this.emitBus('permission:requested', {
       requestId: crypto.randomUUID(),
       courseId: this.courseId,
-      ...(request.toolCall.title ? { toolName: request.toolCall.title } : {}),
+      ...(title || name ? { toolName: title || name } : {}),
     });
 
     const permissionHandler = this.options.permissionHandler;
     if (!permissionHandler) return Promise.resolve(cancelledPermissionResponse());
 
-    const tracked = this.trackedToolMeta.get(request.toolCall.toolCallId);
-    const mergedName = request.toolCall.name ?? tracked?.name ?? undefined;
-    const mergedKind = request.toolCall.kind ?? tracked?.kind ?? undefined;
     const effectiveRequest: RequestPermissionRequest = {
       ...request,
       toolCall: {
-        ...request.toolCall,
-        ...(mergedName !== undefined ? { name: mergedName } : {}),
-        ...(mergedKind !== undefined ? { kind: mergedKind } : {}),
+        ...tool,
+        ...(name !== undefined ? { name } : {}),
+        ...(title !== undefined ? { title } : {}),
+        ...(kind !== undefined ? { kind } : {}),
+        ...(locations !== undefined ? { locations } : {}),
+        ...(tool.rawInput == null && tracked?.rawInput !== undefined ? { rawInput: tracked.rawInput } : {}),
       },
     };
 
@@ -449,15 +464,7 @@ export class ACPSession implements ACPSessionContract {
         courseId: this.courseId,
         signal: controller.signal,
         ...(this.options.mcpServers !== undefined ? { mcpServers: this.options.mcpServers } : {}),
-        ...(tracked
-          ? {
-              trackedTool: {
-                toolCallId: request.toolCall.toolCallId,
-                ...(tracked.name !== null ? { name: tracked.name } : {}),
-                ...(tracked.kind !== null ? { kind: tracked.kind } : {}),
-              },
-            }
-          : {}),
+        ...(tracked ? { trackedTool: tracked } : {}),
       }),
     );
     handlerPromise.then(

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { accessSync, constants, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, win32 } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, win32 } from 'node:path';
 
 export type CliResolutionSource = 'custom-path' | 'path' | 'not-found';
 
@@ -80,7 +80,9 @@ export function defaultCliSearchDirs(
   const versionsRoot = join(homeDir, '.nvm', 'versions', 'node');
   let nvmBinDirs: string[] = [];
   try {
-    nvmBinDirs = readdirSync(versionsRoot).sort().reverse().map((entry) => join(versionsRoot, entry, 'bin'));
+    nvmBinDirs = readdirSync(versionsRoot)
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+      .map((entry) => join(versionsRoot, entry, 'bin'));
   } catch {
     nvmBinDirs = [];
   }
@@ -92,6 +94,12 @@ export function defaultCliSearchDirs(
     join(homeDir, '.npm-global', 'bin'),
     join(homeDir, '.volta', 'bin'),
     join(homeDir, '.bun', 'bin'),
+    join(homeDir, '.fnm', 'aliases', 'default', 'bin'),
+    join(homeDir, '.asdf', 'shims'),
+    join(homeDir, '.local', 'share', 'mise', 'shims'),
+    join(homeDir, 'Library', 'pnpm'),
+    join(homeDir, '.cargo', 'bin'),
+    join(homeDir, '.nodenv', 'shims'),
     ...childDirsMatching(join(homeDir, '.local', 'share'), 'node-', 'bin'),
     ...nvmBinDirs,
   ];
@@ -105,6 +113,13 @@ export function defaultCliSearchDirs(
     result.push(clean);
   }
   return result;
+}
+
+/** A CLI found by absolute path may still use /usr/bin/env to find its interpreter. */
+export function cliLaunchPath(command: string, envPath?: string, homeDir?: string): string {
+  const dirs = defaultCliSearchDirs(envPath, homeDir);
+  if (isAbsolute(command)) dirs.unshift(dirname(command));
+  return [...new Set(dirs)].join(delimiter);
 }
 
 export function findBinaryInDirs(
@@ -169,7 +184,10 @@ export type CliVersionRunner = (command: string, args: readonly string[]) => Pro
 
 export const defaultCliVersionRunner: CliVersionRunner = (command, args) =>
   new Promise<string>((resolve, reject) => {
-    execFile(command, [...args], { shell: false, timeout: 8_000, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile(command, [...args], {
+      env: { ...process.env, PATH: cliLaunchPath(command) },
+      shell: false, timeout: 8_000, windowsHide: true, maxBuffer: 1024 * 1024,
+    }, (error, stdout, stderr) => {
       if (error) {
         reject(new Error(error.message));
         return;

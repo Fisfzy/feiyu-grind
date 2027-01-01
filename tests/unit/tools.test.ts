@@ -160,6 +160,16 @@ describe('executeTeachingTool and MCP result contracts', () => {
     expect(ok).toEqual({ kind: 'json', data: { count: 2 } });
   });
 
+  it('keeps JSON-looking quiz options, table cells and snippets intact inside tool arguments', () => {
+    const options = ['[0, 1]', '[1, 2, 3]', '{"a": 1}'];
+    const questions = [{ options, answer: options[0] }];
+    const table = { rows: [options], snippet: options[2] };
+    expect(unwrapToolInput({ questions: JSON.stringify(questions), table })).toEqual({ questions, table });
+    expect(unwrapToolInput({ questions, table: JSON.stringify(table) })).toEqual({ questions, table });
+    expect(unwrapToolInput(JSON.stringify({ questions, table }))).toEqual({ questions, table });
+    expect(unwrapToolInput(options)).toEqual(options);
+  });
+
   it('caps validation issue reporting at 8 readable paths', async () => {
     const manyTool: TeachingTool<Record<string, string>, { ok: true }> = {
       name: 'many',
