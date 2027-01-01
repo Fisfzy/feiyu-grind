@@ -5,9 +5,9 @@ import { orderBeats } from '../core/model/lecture/order';
 import { linesOf } from '../core/model/lecture/said';
 import { aloudOf } from '../core/model/lecture/said';
 import { drawingMs, speechMs } from '../core/model/lecture/timing';
-import type { Cursor, Guess, Segment } from '../core/model/lecture/types';
-import type { Breakpoint, Pace, Phase, PlayerHooks, PlayerLine, PlayerView } from './playing';
-import { anchorsFor, beatLines, breakpoint, BREATH_MS, comingUp, cueOf, GAP_MS, GATE_MS, goesOn, isYours, repliedTo, restPhaseOf, saidIn, spokenOf, stoppedAt } from './playing';
+import type { Guess, Segment } from '../core/model/lecture/types';
+import type { Breakpoint, Pace, Phase, PlaybackCursor, PlayerHooks, PlayerLine, PlayerView } from './playing';
+import { anchorsFor, beatLines, breakpoint, BREATH_MS, comingUp, cueOf, cursorOf, GAP_MS, GATE_MS, goesOn, isYours, repliedTo, restoreAt, restPhaseOf, saidIn, spokenOf, stoppedAt } from './playing';
 import type { Voice } from './voice';
 import { silentVoice } from './voice';
 
@@ -36,7 +36,7 @@ export class LecturePlayer {
   private reading = false;
   private run: string | undefined;
   private since: string | undefined;
-  private reached: Cursor | undefined;
+  private reached: PlaybackCursor | undefined;
 
   private sentences: PlayerLine[] = [];
   private sentence = 0;
@@ -118,7 +118,7 @@ export class LecturePlayer {
     this.emit();
   }
 
-  load(segments: readonly Segment[], cursor?: Cursor, raised = false): void {
+  load(segments: readonly Segment[], cursor?: PlaybackCursor, raised = false): void {
     if (this.disposed) return;
     this.raised = raised;
     const first = this.segments.length === 0;
@@ -133,19 +133,23 @@ export class LecturePlayer {
     }
     this.order = orderBeats(segments, this.anchors, shownKeys);
     if (first && cursor) {
-      const at = this.order.findIndex(({ key }) => key === `${cursor.segmentId}:${cursor.step}`);
-      this.active = at;
-      this.shown = at + 1;
-      if (at >= 0) this.settle(at);
+      const restored = restoreAt(this.order, cursor, this.reading);
+      this.shown = restored.shown;
+      this.breaks = restored.breaks;
+      this.phase = restored.phase;
+      if (this.shown > 0) this.settle(this.shown - 1);
+      if (this.phase === 'answered' && this.order[this.active]?.segment.more) this.asked();
     } else {
       this.active = this.order.findIndex(({ key }) => key === activeKey);
       this.shown = this.order.reduce((last, { key }, index) => shownKeys.has(key) ? index + 1 : last, 0);
     }
     if (this.phase === 'empty' && this.order.length > 0) this.phase = this.restPhase();
     else if (/^(asking|playing|paused)$/.test(this.phase) && was?.do?.type === 'ask' && old?.reply === undefined && this.answered()) {
+      this.reportEnd();
       this.settle(this.active);
       this.sent = before;
       this.phase = this.restPhase();
+      this.breathe();
     } else if (this.phase === 'part-end' || this.phase === 'done') this.phase = this.restPhase();
     if (/^(interrupted|paused|answered)$/.test(this.phase) && repliedTo(this.segments, this.sent, this.order[this.shown])) this.begin(this.shown);
     if (first && this.reading && this.phase === 'paused' && !this.yours()) this.next();
@@ -202,7 +206,8 @@ export class LecturePlayer {
     this.flowing = false;
     if (this.phase === 'asking' && this.order[this.active]?.segment.reply === undefined) return;
     this.hush();
-    this.begin(this.shown < this.order.length ? this.shown : this.active + 1);
+    if (this.shown >= this.order.length) this.finish(true);
+    else { this.reportEnd(); this.begin(this.shown); }
     this.emit();
   }
 
@@ -230,7 +235,7 @@ export class LecturePlayer {
     const at = this.breaks.pop();
     const index = at ? this.order.findIndex(({ key }) => key === at.key) : -1;
     if (!at || index < 0) { this.next(); this.emit(); return; }
-    if (at.phase === 'guessing') { this.begin(index, true); this.emit(); return; }
+    if (at.phase === 'guessing' || at.phase === 'restart') { this.begin(index, true); this.emit(); return; }
     this.settle(index);
     this.since = at.since;
     if (at.experiment) { this.elapsed = at.experiment.elapsed; this.duration = at.experiment.duration; }
@@ -324,7 +329,7 @@ export class LecturePlayer {
     this.drawing = false;
     this.finished = false;
     this.phase = invite === undefined ? 'playing' : 'guessing';
-    if (invite === undefined) this.reached = { segmentId: beat.segment.id, step: beat.index };
+    if (invite === undefined) this.reached = cursorOf(beat, this.reading);
     this.say(guess && beat.step.do?.type === 'physics' && this.duration > 0 ? -1 : 0);
   }
 
@@ -403,7 +408,15 @@ export class LecturePlayer {
 
   private hush(): void { this.stopVoice(); this.stopVoice = () => {}; }
 
+  private reportEnd(): void {
+    const beat = this.order[this.active];
+    if (!this.finished && !this.reached && beat && beat.index === beat.segment.steps.length - 1 && !this.heldAt(this.active)) {
+      this.hooks.onCursor?.(cursorOf(beat, true), this.rate);
+    }
+  }
+
   private finish(forced: boolean): void {
+    this.reportEnd();
     const beat = this.order[this.active];
     const first = !this.finished;
     this.elapsed = Infinity;
@@ -425,7 +438,7 @@ export class LecturePlayer {
   private breathe(): void { this.flowing = this.only === undefined && !isYours(this.order[this.active]); this.rest = 0; }
 
   private onward(): boolean {
-    return this.flowing && !this.reading && this.phase === 'part-end' && this.pace === 'flow' && this.sent === undefined && this.order[this.shown] !== undefined;
+    return this.flowing && !this.reading && this.phase === 'part-end' && this.pace === 'flow' && !this.awaits() && this.order[this.shown] !== undefined;
   }
 
   private next(): void {
@@ -436,6 +449,11 @@ export class LecturePlayer {
   }
 
   private yours(): boolean { return this.finished && /^(?:paused|part-end)$/.test(this.phase) && isYours(this.order[this.active]); }
+  private awaits(): boolean {
+    const segment = this.order[this.active]?.segment;
+    return this.sent !== undefined && !(segment?.reply === null && this.phase !== 'interrupted');
+  }
+
   private answered(): boolean { return this.order[this.active]?.segment.reply !== undefined; }
   private restPhase(): Phase { return restPhaseOf(this.order, this.active, this.shown, this.segments, this.hooks.offline, this.raised); }
 
@@ -453,7 +471,7 @@ export class LecturePlayer {
       ...(this.sentences[this.sentence]?.comparingMark !== undefined ? { comparingMark: this.sentences[this.sentence]!.comparingMark } : {}),
       hasNext: next !== undefined,
       answerNext: next?.segment.kind === 'answer' && next.index === 0,
-      awaiting: this.sent !== undefined,
+      awaiting: this.awaits(),
       onward: this.onward(),
       pace: this.pace,
       rate: this.rate,

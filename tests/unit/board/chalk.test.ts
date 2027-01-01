@@ -35,10 +35,14 @@ const questions = {
   sightline: '从正上方看 3 米深的池底，水的折射率为 4/3，视深是多少？',
   linear: '把 7,8,7 依次入队，再出队两次',
   linked: '6 V 电源接 12 Ω 电阻，通电 8 秒，产生多少热量？',
-} satisfies Record<ChalkDomain, string>;
+} satisfies Record<Exclude<ChalkDomain, 'kit'>, string>;
 
 function figureFor(domain: ChalkDomain): Chalk {
-  const plan = planQuestion({ text: questions[domain], id: 'sample', zh: true, context: '' });
+  if (String(domain) === 'kit') return {
+    type: 'chalk', id: 'sample', domain,
+    parts: [{ id: 'b', kind: 'box', x: 0, y: 0, text: 'Example' }, { id: 'value', kind: 'read', is: 42, text: 'x' }],
+  };
+  const plan = planQuestion({ text: questions[domain as keyof typeof questions], id: 'sample', zh: true, context: '' });
   const action = plan.steps[0]?.do;
   if (action?.type !== 'chalk' || action.domain !== domain) throw Error('No valid example for ' + domain);
   return action;
@@ -50,7 +54,7 @@ afterEach(() => {
 
 describe('native chalk boards', () => {
   it('has a renderer for each declared engine', () => {
-    expect(Object.keys(renderers).sort()).toEqual([...domains].sort());
+    expect(Object.keys(renderers).sort()).toEqual([...new Set([...domains, 'kit'])].sort());
   });
   it.each(domains)('renders and edits %s, removing listeners and observers on teardown', async (domain) => {
     const action = figureFor(domain);

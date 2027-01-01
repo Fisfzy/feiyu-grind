@@ -7,7 +7,7 @@
 .dsh-grind-root .dsh-grind-wb-group { margin-bottom: 18px; padding: 10px 0 14px; border-bottom: 1px solid var(--dt2-line); position: relative; }
 .dsh-grind-root .dsh-grind-wb-group[data-kind="answer"] { border-left: 3px solid var(--dt2-accent); padding-left: 12px; }
 .dsh-grind-root .dsh-grind-wb-group[data-correction="true"] { border-left: 3px solid var(--color-green, #2e9e62); padding-left: 12px; }
-.dsh-grind-root .dsh-grind-wb-group-head { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; font-weight: 600; }
+.dsh-grind-root .dsh-grind-wb-group-head { display: flex; align-self: flex-start; max-width: 100%; flex-wrap: wrap; overflow-wrap: anywhere; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; font-weight: 600; }
 .dsh-grind-root .dsh-grind-wb-group-head > div { display: flex; flex-wrap: wrap; gap: 4px; }
 .dsh-grind-root .dsh-grind-wb-group-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; align-items: start; }
 .dsh-grind-root .dsh-grind-wb-item { position: relative; border-radius: 10px; padding: 8px 10px; min-width: 0; background: var(--dt2-raised); box-shadow: var(--dt2-lift-1); }
@@ -129,7 +129,7 @@
 .dsh-grind-root .dt2-wb-term > figcaption > b { padding: 0 3px; font-size: 1.24em; font-weight: 600; line-height: 1.5; background: linear-gradient(var(--dt2-amber-mark), var(--dt2-amber-mark)) 0 86% / 100% 30% no-repeat; }
 .dsh-grind-root .dt2-wb-term > figcaption > i { color: var(--dt2-accent-ink); font-size: 1.02em; }
 .dsh-grind-root .dt2-wb-term > p:not(.dt2-wb-aside) { margin: 5px 0 0; overflow-wrap: anywhere; }
-.dsh-grind-root .dt2-wb-term > .dt2-math { margin-top: 6px; font-size: 1.12em; overflow-x: auto; overflow-y: hidden; }
+.dsh-grind-root .dt2-wb-term > .dt2-math { margin-top: 6px; padding-bottom: .45em; margin-bottom: -.2em; font-size: 1.12em; overflow-x: auto; overflow-y: hidden; }
 
 /* 一个大括号，右边分几类 */
 .dsh-grind-root .dt2-wb-brace { position: relative; display: grid; grid-template-columns: minmax(3em, max-content) 22px minmax(0, 1fr); align-items: center; gap: 0 12px; margin: 0; padding: 6px 0; line-height: 1.6; }
@@ -165,7 +165,7 @@
 .dsh-grind-root .dt2-wb-sheetnote { font-size: 14.5px; line-height: 1.7; } .dsh-grind-root .dt2-wb-sheetnote dl { margin: 0; }
 .dsh-grind-root .dt2-wb-sheetnote dl > div { display: grid; grid-template-columns: minmax(7.5em, 30%) minmax(0, 1fr); gap: 2px 20px; padding: 9px 0; border-bottom: 0.5px solid var(--dt2-line); }
 .dsh-grind-root .dt2-wb-sheetnote dt b { display: block; font-weight: 600; line-height: 1.55; } .dsh-grind-root .dt2-wb-sheetnote dt i { display: block; color: var(--dt2-accent-ink); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
-.dsh-grind-root .dt2-wb-sheetnote dd { min-width: 0; margin: 0; overflow-wrap: anywhere; } .dsh-grind-root .dt2-wb-sheet-tex { display: block; margin-top: 2px; overflow-x: auto; overflow-y: hidden; }
+.dsh-grind-root .dt2-wb-sheetnote dd { min-width: 0; margin: 0; overflow-wrap: anywhere; } .dsh-grind-root .dt2-wb-sheet-tex { display: block; margin-top: 2px; padding-bottom: .45em; margin-bottom: -.2em; overflow-x: auto; overflow-y: hidden; }
 .dsh-grind-root .dt2-wb-sheetnote > section { margin-top: 14px; } .dsh-grind-root .dt2-wb-sheetnote h5 { display: flex; align-items: center; gap: 6px; margin: 0 0 3px; font-size: 13px; font-weight: 600; line-height: 1.6; } .dsh-grind-root .dt2-wb-sheetnote [data-kind="learned"] > h5 { color: var(--dt2-green-ink); } .dsh-grind-root .dt2-wb-sheetnote [data-kind="careful"] > h5 { color: var(--dt2-coral-ink); }
 .dsh-grind-root .dt2-wb-sheetnote ul { margin: 0; padding: 0 0 0 1.3em; } .dsh-grind-root .dt2-wb-sheetnote li { padding: 1px 0; }
 /* 一个词不从中间拆开，两三个字的格子不折行；实在放不下就左右滑 */
@@ -449,12 +449,14 @@
 .dsh-grind-root .dt2-wb-derive > li[data-on] { visibility: visible; border-left-color: var(--dt2-tint-line); }
 .dsh-grind-root .dt2-wb-derive > li:last-child[data-on] { border-left-color: var(--dt2-accent); }
 .dsh-grind-root .dt2-wb-why { color: var(--dt2-coral-ink); font-size: 0.8em; }
-.dsh-grind-root .dt2-wb-table { margin: 0; overflow-x: auto; }
+.dsh-grind-root .dt2-wb-table { margin: 0; min-width: 0; }
+.dsh-grind-root .dt2-wb-table:not([data-style="table"]) { overflow-x: auto; }
+.dsh-grind-root .dt2-wb-table-scroll { overflow-x: auto; padding: 4px 6px; border-radius: 16px; background: var(--dt2-raised); box-shadow: var(--dt2-lift-1); }
 .dsh-grind-root .dt2-wb-table table { margin: 0 auto; border-collapse: separate; border-spacing: 0; }
-.dsh-grind-root .dt2-wb-table :is(th, td) { padding: 8px 16px; text-align: left; line-height: 1.5; }
+.dsh-grind-root .dt2-wb-table :is(th, td) { border: 0; padding: 8px 16px; text-align: left; line-height: 1.5; }
 .dsh-grind-root .dt2-wb-item[data-beat$=":v"] + .dt2-wb-item .dt2-wb-table :is(th, td) { padding: 3px 10px; }
 .dsh-grind-root .dt2-wb-table th { border-bottom: 2px solid var(--dt2-accent); font-weight: 600; }
-.dsh-grind-root .dt2-wb-table[data-style="table"] table { width: 100%; padding: 4px 6px; border-radius: 16px; background: var(--dt2-raised); box-shadow: var(--dt2-lift-1); }
+.dsh-grind-root .dt2-wb-table[data-style="table"] table { width: 100%; box-shadow: none; border: 0; }
 .dsh-grind-root .dt2-wb-table[data-style="table"] tbody tr:not(:last-child) td { border-bottom: 0.5px solid var(--dt2-line); }
 .dsh-grind-root .dt2-wb-table td { transition: background-color 260ms; } .dsh-grind-root .dt2-wb-table td[data-lit] { background: var(--dt2-amber-mark); } .dsh-grind-root .dt2-wb-table td[data-fresh] { background: var(--dt2-tint-2); }
 .dsh-grind-root .dt2-wb-table:not([data-style="table"]) table { position: relative; padding: 4px 8px; font-size: 1.25em; } .dsh-grind-root .dt2-wb-table:not([data-style="table"]) td { padding: 5px 13px; text-align: center; }
@@ -1657,3 +1659,43 @@ body.theme-dark .dsh-grind-root .dt2-chalk{--chalk-hot:#ff9c66;--chalk-green:#52
 .dsh-grind-root .dt2-matter .mm-scroll g[role="button"]{cursor:pointer}
 .dsh-grind-root .dt2-matter .mm-scroll g[role="button"]:focus-visible{outline:2px solid var(--m-blue)}
 .dsh-grind-root .dt2-matter .mm-error{color:var(--m-hot);font-size:13px;text-align:center;padding:6px}
+
+/* Only the actual writing grabs a text selection. The rest of each row pans. */
+.dsh-grind-root .dsh-grind-wb[data-pen-mode="false"] .dsh-grind-wb-sheet { cursor: grab; }
+.dsh-grind-root .dsh-grind-wb-sheet :is([data-u], .dt2-rich-text, .dsh-grind-wb-group-head > span, .dsh-grind-wb-card-title) { cursor: text; }
+.dsh-grind-root .dsh-grind-wb-sheet-wrap[data-panning] * { cursor: grabbing; user-select: none; }
+.dsh-grind-root .dsh-grind-wb[data-jots-unsaved] .dt2-wb-note-open { color: var(--text-error); }
+.dsh-grind-root .dsh-grind-wb-item[data-dt2-wb-broken] { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dsh-grind-root [data-dt2-wb-broken] [role="status"] { margin: 0; color: var(--text-muted); }
+.dsh-grind-root .dt2-wb-wait { text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }
+.dsh-grind-root .dsh-grind-wb-item.dt2-wb-bubble { margin: 0; padding: 10px 16px; border-radius: 6px 18px 18px 18px; line-height: 1.7; overflow-wrap: anywhere; }
+.dsh-grind-root .dt2-wb-spoken { overflow-wrap: anywhere; }
+.dsh-grind-root .dt2-math-code { font-family: var(--font-monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+.dsh-grind-root .dsh-grind-wb-derive-line > [data-math] { min-width: 0; overflow-x: auto; padding-bottom: .45em; margin-bottom: -.2em; }
+.dsh-grind-root .dsh-grind-wb-item[data-kind="table"]:has(.dt2-wb-table-scroll) { padding: 0; background: transparent; box-shadow: none; }
+
+.dsh-grind-root .dt2-kit {
+  --dsh-kit-ink: var(--text-normal);
+  --dsh-kit-blue: var(--color-blue, var(--interactive-accent));
+  --dsh-kit-hot: var(--chalk-hot);
+  --dsh-kit-green: var(--chalk-green);
+  --dsh-kit-violet: var(--color-purple, var(--text-accent));
+  width: 100%; max-width: 680px; margin: auto; color: var(--chalk-ink);
+}
+.dsh-grind-root .dt2-kit svg { display: block; width: 100%; height: auto; overflow: visible; }
+.dsh-grind-root .dt2-kit svg text { font-variant-numeric: tabular-nums; stroke-linejoin: round; }
+.dsh-grind-root .dt2-kit [data-dim] { opacity: .26; }
+.dsh-grind-root .dt2-kit [data-grip] { cursor: grab; touch-action: none; outline-offset: 3px; }
+.dsh-grind-root .dt2-kit [data-grip]:active { cursor: grabbing; }
+.dsh-grind-root .dt2-kit [data-grip]:focus-visible { outline: 2px solid var(--chalk-blue); border-radius: 50%; }
+.dsh-grind-root .dt2-kit-reads { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 20px; margin: 8px 0 2px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.dsh-grind-root .dt2-kit-reads b { font-weight: 650; color: var(--dsh-kit-hot); }
+.dsh-grind-root .dt2-kit-dials label { display: grid; grid-template-columns: minmax(3.7em, auto) minmax(42px, 1fr) minmax(60px, auto); gap: 5px 10px; align-items: center; font-size: 13px; min-height: 38px; }
+.dsh-grind-root .dt2-kit-dials summary { font-size: 13px; color: var(--chalk-sub); cursor: pointer; min-height: 34px; display: flex; align-items: center; }
+.dsh-grind-root .dt2-kit-dials input[type="range"] { width: 100%; margin: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .dsh-grind-root .dt2-kit g[data-chalk-id] { transition: opacity .25s; }
+  .dsh-grind-root .dsh-grind-wb :is(.dt2-wb-bar, .dt2-wb-jotbar, .dt2-wb-pop) button:enabled { transition: transform 100ms ease-out; }
+  .dsh-grind-root .dsh-grind-wb :is(.dt2-wb-bar, .dt2-wb-jotbar, .dt2-wb-pop) button:enabled:active { transform: scale(.96); }
+}

@@ -6,6 +6,27 @@ import { linesOf } from '../core/model/lecture/said';
 import { leavesToYou } from '../core/model/lecture/task';
 import { speechMs } from '../core/model/lecture/timing';
 import type { Action, Cursor, Guess, Segment } from '../core/model/lecture/types';
+import { stepKey } from '../core/model/lecture/types';
+
+// Older lesson files have no playing flag and represent a completed last step.
+export type PlaybackCursor = Cursor & { playing?: boolean | undefined };
+const answersHand = (s: Segment): boolean => !!(s.question || s.circled || s.replyTo?.some(id => id.startsWith('q')));
+const heardEnd = (segment: Segment, cursor?: PlaybackCursor): boolean =>
+  cursor?.segmentId === segment.id && cursor.step === segment.steps.length - 1 && !cursor.playing;
+
+// A rewind changes the current board and question location. Reopening may instead
+// resume the furthest lesson, unless a tutor answer still owns the breakpoint.
+export function resumeCursor(segments: readonly Segment[], cursor?: PlaybackCursor, furthest?: PlaybackCursor): PlaybackCursor | undefined {
+  if (!furthest) return cursor;
+  const part = segments.find(s => s.id === cursor?.segmentId);
+  if (part?.kind === 'answer') {
+    if (!heardEnd(part, cursor) || part.more || answersHand(part)) return cursor;
+    if (segments.some(s => s.more && part.replyTo?.includes(s.id))) return cursor;
+    if (part.anchor === stepKey(furthest.segmentId, furthest.step)) return cursor;
+  }
+  return segments.some(s => s.id === furthest.segmentId && s.kind === 'lesson' && !s.dropped && s.steps[furthest.step])
+    ? furthest : cursor;
+}
 
 export const GAP_MS = 450;
 export const GATE_MS = 1500;
@@ -36,9 +57,42 @@ export interface PlayerView {
   readonly since: string | undefined;
 }
 
+/** 只记到步，重开从被打断的那一步开头讲。沿锚点回溯，跳过已答完的追问和续答的前半段。 */
+export function restoreAt(order: readonly Beat[], cursor: PlaybackCursor, reading: boolean): { shown: number; breaks: Breakpoint[]; phase: Phase } {
+  const at = order.findIndex(({ key }) => key === stepKey(cursor.segmentId, cursor.step))
+  const shown = at >= 0 && cursor.playing ? at : at + 1
+  const breaks: Breakpoint[] = []
+  let part = order[at]?.segment
+  while (!reading && part?.kind === 'answer' && part.anchor) {
+    const { anchor, frame, replyTo } = part
+    const parent = order.find(b => b.key === anchor)
+    if (!parent || parent.segment.seq >= part.seq) break
+    const continuation = parent.segment.more && replyTo?.includes(parent.segment.id)
+    if (!continuation && !answersHand(part)) break
+    // 不等回答先往下听了，回答接在别处，不要再打断一次。
+    if (!continuation && frame && stepKey(frame.segmentId, frame.step) !== anchor) break
+    const finished = heardEnd(parent.segment, frame)
+    if (!continuation && !(finished && parent.segment.kind === 'answer')) {
+      const asking = parent.step.do?.type === 'ask' && parent.segment.reply === undefined
+      breaks.push({ key: anchor, sentence: 0, from: 0, finished, phase: !finished ? 'restart' : asking ? 'asking' : 'paused', experiment: undefined })
+    }
+    part = parent.segment
+  }
+  const next = order[shown]
+  const answered = !cursor.playing && next?.segment !== order[at]?.segment && !goesOn(next, breaks[0])
+  return { shown, breaks: breaks.reverse(), phase: !breaks.length ? 'empty' : answered ? 'answered' : 'paused' }
+}
+
+/** 只在末步区分开始和结束。自己读一次摆完，直接报完成。 */
+export function cursorOf({ segment, index }: Beat, finished: boolean): PlaybackCursor {
+  const cursor: PlaybackCursor = { segmentId: segment.id, step: index }
+  if (!finished && index === segment.steps.length - 1) cursor.playing = true
+  return cursor
+}
+
 export interface PlayerHooks {
   readonly offline?: boolean;
-  readonly onCursor?: (cursor: Cursor, rate: number) => void;
+  readonly onCursor?: (cursor: PlaybackCursor, rate: number) => void;
   readonly onAnchor?: (segmentId: string, anchor: string) => void;
   readonly onGuess?: (segmentId: string, target: string, guess: Guess) => void;
   readonly verdict?: (action: GuessAction, guess: Guess) => string;
@@ -53,14 +107,14 @@ export function beatLines(beat: Beat, guess: Guess | undefined, verdict: PlayerH
   return [...comparison, ...linesOf(beat.step.say, saidIn(beat))];
 }
 
-export const saidIn = ({ segment }: Beat): string => segment.steps.map(({ say }) => say).join('\n');
+export const saidIn = ({ segment }: Pick<Beat, 'segment'>): string => segment.steps.map(({ say }) => say).join('\n');
 
 export interface Breakpoint {
   readonly key: string;
   readonly sentence: number;
   readonly from: number;
   readonly finished: boolean;
-  readonly phase: Phase;
+  readonly phase: Phase | 'restart';
   readonly experiment: { elapsed: number; duration: number } | undefined;
   readonly since?: string | undefined;
 }

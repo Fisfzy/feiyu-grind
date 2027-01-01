@@ -10,7 +10,7 @@ export interface Region {
 
 export function circledFromText(text: string, at: string, contextText = ''): Circled | null {
   const trimmed = text.trim();
-  if (!trimmed || !/^[A-Za-z0-9_-]{1,128}:\d{1,2}$/.test(at)) return null;
+  if (!trimmed || !/^[A-Za-z0-9_-]{1,128}:\d{1,3}(?::v|\/said)?$/.test(at)) return null;
   const units = unitsOf(parseInk(contextText || trimmed));
   const found = findSnippet(units, trimmed);
   const spots = found ? [`u${found.from}-${found.to}`] : ['u0-9999'];
@@ -44,40 +44,131 @@ const overlaps = (rect: RectLike, region: Region): number => {
   return area / own;
 };
 
-export function circledFromRegion(boardEl: HTMLElement, region: Region): Circled | null {
-  if (region.width < 3 || region.height < 3) return null;
-  const items = [...boardEl.querySelectorAll<HTMLElement>('[data-at]')];
+const IGNORED = 'button, input, select, textarea, [data-jot-id], [data-jot], [hidden], [aria-hidden="true"], .dsh-grind-wb-unit-hidden, svg, style, script';
+const TITLES = '[data-title-at]';
+const wordEdge = /^[\s，。、；：！？,.;:!?（）()「」『』“”"'‘’]$/;
+
+function wordsOf(el: Element): string {
+  const source = el.getAttribute('data-math') ?? el.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+  return source ? '$' + source + '$' : el.textContent ?? '';
+}
+
+interface Letter { text: string; line: Element; hit: boolean; math?: boolean }
+function selected(units: readonly Letter[]): number[] {
+  const hits = new Set<number>();
+  const latin = (unit?: Letter) => unit && !unit.math && /^[A-Za-z0-9]$/.test(unit.text);
+  let previous = -1;
+  units.forEach((unit, i) => {
+    if (!unit.hit) return;
+    if (previous >= 0 && i - previous <= 4 && units[previous]?.line === unit.line) {
+      for (let j = previous + 1; j < i; j++) hits.add(j);
+    }
+    previous = i;
+    hits.add(i);
+    if (latin(unit)) for (const direction of [-1, 1]) {
+      for (let j = i + direction; units[j]?.line === unit.line && latin(units[j]) && !hits.has(j); j += direction) hits.add(j);
+    }
+  });
+  const list = [...hits].sort((a, b) => a - b);
+  while (list.length > 1 && wordEdge.test(units[list[0]!]!.text)) list.shift();
+  while (list.length > 1 && wordEdge.test(units[list.at(-1)!]!.text)) list.pop();
+  return list;
+}
+
+// Unnumbered captions and published answers use DOM ranges. Treat a formula
+// or a program line as one unit and ignore the duplicate accessible math tree.
+function looseWords(root: HTMLElement, region: Region, tap: boolean): string {
+  const doc = root.ownerDocument;
+  const range = doc.createRange();
+  const walker = doc.createTreeWalker(root, 4);
+  const letters: Letter[] = [];
+  const seen = new Set<Element>();
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = node.parentElement;
+    if (!parent || parent.closest(IGNORED)) continue;
+    const line = parent.closest('p, h1, h2, h3, h4, li, td, th, dd, dt, figcaption, section, div') ?? root;
+    const math = parent.closest('[data-math], .dt2-math, .dt2-math-code, .katex');
+    if (math) {
+      if (seen.has(math)) continue;
+      seen.add(math);
+      letters.push({ text: wordsOf(math), line, hit: overlaps(math.getBoundingClientRect(), region) > 0, math: true });
+      continue;
+    }
+    if (!overlaps(line.getBoundingClientRect(), region) || doc.defaultView?.getComputedStyle(parent).visibility === 'hidden') continue;
+    if (typeof range.getBoundingClientRect !== 'function') {
+      if (overlaps(parent.getBoundingClientRect(), region)) letters.push({ text: node.textContent ?? '', line, hit: true });
+      continue;
+    }
+    let offset = 0;
+    for (const text of node.textContent ?? '') {
+      range.setStart(node, offset);
+      range.setEnd(node, offset += text.length);
+      letters.push({ text, line, hit: overlaps(range.getBoundingClientRect(), region) > 0 });
+    }
+  }
+  if (tap) {
+    const line = letters.find(one => one.hit)?.line;
+    for (const letter of letters) letter.hit = letter.line === line;
+  }
+  const taken = selected(letters);
+  return taken.map((i, n) => (n && (taken[n - 1] !== i - 1 || letters[i]!.line !== letters[i - 1]?.line) ? ' ' : '') + letters[i]!.text).join('').trim();
+}
+
+/** Capture before moving focus to the question box or rerendering the board. */
+export function circledFromSelection(root: HTMLElement): Circled | null {
+  const selection = root.ownerDocument.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return null;
+  const start = range.startContainer;
+  const parent = start.nodeType === 1 ? start as Element : start.parentElement;
+  if (!parent || parent.closest(IGNORED)) return null;
+  const item = parent.closest<HTMLElement>('[data-at], [data-title-at]');
+  const at = item?.dataset.at ?? item?.dataset.titleAt;
+  if (!item || !at) return null;
+  const picked = [...item.querySelectorAll<HTMLElement>('[data-u]')].filter(unit => !unit.closest(IGNORED) && range.intersectsNode(unit));
+  if (picked.length) return {
+    at, spots: rangesOf(picked.map(unit => Number(unit.dataset.u))).slice(0, 12).map(([a, b]) => 'u' + a + '-' + b),
+    words: picked.map(wordsOf).join('').trim().slice(0, 1100),
+  };
+  return circledFromText(selection.toString(), at, item.dataset.text ?? item.textContent ?? '');
+}
+
+export function circledFromRegion(boardEl: HTMLElement, area: Region): Circled | null {
+  const tap = area.width < 3 && area.height < 3;
+  const region = tap ? { x: area.x - 3, y: area.y - 3, width: 6, height: 6 } : area;
+  const items = [...boardEl.querySelectorAll<HTMLElement>('[data-at], [data-title-at]')].filter(item => !item.closest(IGNORED));
   const caughtList: { at: string; spots: string[]; words: string; share: number }[] = [];
   for (const item of items) {
     const rect = item.getBoundingClientRect();
     const share = overlaps(rect, region);
-    if (share <= 0.15 && overlaps(rect, { x: region.x + region.width * 0.25, y: region.y + region.height * 0.25, width: region.width * 0.5, height: region.height * 0.5 }) <= 0) continue;
-    const at = item.getAttribute('data-at');
+    if (share <= 0) continue;
+    const at = item.dataset.at ?? item.dataset.titleAt;
     if (!at) continue;
-    const spotEls = [...item.querySelectorAll<HTMLElement>('[data-spot]')].filter((el) => overlaps(el.getBoundingClientRect(), region) > 0.2);
+    const spotEls = [...item.querySelectorAll<HTMLElement>('[data-spot]')].filter(el => !el.closest('button, [hidden]') && overlaps(el.getBoundingClientRect(), region) > (tap ? 0 : 0.2));
+    const unitEls = [...item.querySelectorAll<HTMLElement>('[data-u]')].filter(el => !el.closest(IGNORED) && el.style.display !== 'none');
+    const units = unitEls.map(el => ({
+      line: el.parentElement ?? item, text: wordsOf(el), math: el.hasAttribute('data-math'),
+      hit: overlaps(el.getBoundingClientRect(), region) > (tap ? 0 : 0.2),
+    }));
+    const list = selected(units);
     let spots: string[] = [];
     let words: string[] = [];
-    if (spotEls.length > 0) {
-      spots = [...new Set(spotEls.map((el) => el.getAttribute('data-spot')!).filter(Boolean))].slice(0, 12);
-      words = spotEls.map((el) => el.getAttribute('data-label') ?? el.textContent ?? '').map((text) => text.trim()).filter(Boolean);
+    if (list.length) {
+      spots = rangesOf(list.map(i => Number(unitEls[i]!.dataset.u))).slice(0, 12).map(([a, b]) => 'u' + a + '-' + b);
+      words = [list.map((i, n) => (n && list[n - 1] !== i - 1 ? ' ' : '') + units[i]!.text).join('')];
+    } else if (spotEls.length) {
+      spots = [...new Set(spotEls.map(el => el.dataset.spot!).filter(Boolean))].slice(0, 12);
+      words = spotEls.map(el => el.dataset.name ?? el.dataset.label ?? wordsOf(el));
     } else {
-      const unitEls = [...item.querySelectorAll<HTMLElement>('[data-u]')];
-      const inside = unitEls.filter((el) => overlaps(el.getBoundingClientRect(), region) > 0.2);
-      if (inside.length > 0) {
-        const indices = inside.map((el) => Number(el.getAttribute('data-u'))).filter(Number.isInteger).sort((a, b) => a - b);
-        spots = rangesOf(indices).map(([a, b]) => `u${a}-${b}`).slice(0, 12);
-        words = [inside.map((el) => el.textContent ?? '').join('')];
-      } else if (item.hasAttribute('data-text')) {
-        spots = ['u0-9999'];
-        words = [item.getAttribute('data-text') ?? ''];
-      } else {
-        const rx = Math.max(0, (region.x - rect.left) / Math.max(1, rect.width));
-        const ry = Math.max(0, (region.y - rect.top) / Math.max(1, rect.height));
-        const rw = Math.min(1 - rx, region.width / Math.max(1, rect.width));
-        const rh = Math.min(1 - ry, region.height / Math.max(1, rect.height));
-        spots = [`r${[rx, ry, rw, rh].map((value) => value.toFixed(3)).join(',')}`];
-        words = [item.getAttribute('data-label') ?? item.textContent?.trim().slice(0, 40) ?? '这部分'];
-      }
+      const loose = item.matches(TITLES) ? item.textContent : looseWords(item, region, tap);
+      if (!loose && item.querySelector('[data-u], button, textarea, select') && !item.querySelector('svg')) continue;
+      const rx = Math.max(0, (region.x - rect.left) / Math.max(1, rect.width));
+      const ry = Math.max(0, (region.y - rect.top) / Math.max(1, rect.height));
+      const rw = Math.min(1 - rx, region.width / Math.max(1, rect.width));
+      const rh = Math.min(1 - ry, region.height / Math.max(1, rect.height));
+      spots = ['r' + [rx, ry, rw, rh].map(value => value.toFixed(3)).join(',')];
+      words = [loose || item.dataset.text || item.dataset.label || item.querySelector('svg')?.getAttribute('aria-label') || '这部分'];
     }
     const joined = words.join(' ').replace(/\s+/g, ' ').trim().slice(0, 240) || '这部分';
     caughtList.push({ at, spots, words: joined, share });
@@ -99,7 +190,8 @@ export function highlightCircled(boardEl: HTMLElement, circled: Circled | null):
   if (!circled) return;
   const all = [...(circled.more ? [{ at: circled.at, spots: circled.spots }, ...circled.more] : [{ at: circled.at, spots: circled.spots }])];
   for (const group of all) {
-    const item = [...boardEl.querySelectorAll<HTMLElement>('[data-at]')].find((el) => el.getAttribute('data-at') === group.at);
+    const item = [...boardEl.querySelectorAll<HTMLElement>('[data-at]')].find(el => el.dataset.at === group.at && !el.closest(IGNORED))
+      ?? [...boardEl.querySelectorAll<HTMLElement>(TITLES)].find(el => el.dataset.titleAt === group.at);
     if (!item) continue;
     for (const spot of group.spots) {
       if (spot.startsWith('u')) {

@@ -55,6 +55,7 @@ const boards = new Set<MockComponent>();
 afterEach(() => {
   for (const owner of boards) owner.unload();
   boards.clear();
+  localStorage.removeItem('feiyu-grind:board-playback');
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -712,5 +713,84 @@ describe('WhiteboardClassroomView', () => {
     await mounted.dispose?.();
     expect(container.querySelector('.dsh-grind-wb')).toBeNull();
     (owner as unknown as ObsidianComponent).unload();
+  });
+});
+
+describe('board state during requests', () => {
+  it('remembers selected pace and rate, and rejects corrupt stored values', async () => {
+    const { view } = await harness();
+    view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-pace')!.click();
+    const rate = view.el.querySelector<HTMLSelectElement>('[data-role="rate-select"]')!;
+    rate.value = '1.25';
+    rate.dispatchEvent(new Event('change'));
+    const next = await harness();
+    expect(next.view.player.getView()).toMatchObject({ pace: 'step', rate: 1.25 });
+    localStorage.setItem('feiyu-grind:board-playback', JSON.stringify({ pace: 'unknown', rate: 40 }));
+    expect((await harness()).view.player.getView()).toMatchObject({ pace: 'flow', rate: 1 });
+  });
+
+  it('resumes on body Escape and captures a spoken selection before moving focus', async () => {
+    const { view, service, sessionKey } = await harness();
+    view.player.play();
+    view.setCircleMode(true);
+    expect(view.player.getView().phase).toBe('interrupted');
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(view.el.dataset.circleMode).toBe('false');
+    expect(view.player.getView().phase).toBe('playing');
+    view.player.setReading(true);
+    await settleAsync();
+    const spoken = view.el.querySelector<HTMLElement>('[data-at="s1:0/said"] .dt2-wb-spoken')!;
+    const range = document.createRange();
+    range.selectNodeContents(spoken);
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
+    view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-raise-hand')!.click();
+    expect(view.el.querySelector('[data-role="circled-chip"]')?.textContent).toContain('先看合力');
+    expect(service.requireView(sessionKey).lecture.hands ?? []).toHaveLength(0);
+  });
+
+  it('does not restore an old unanswered snapshot after the reply lands', async () => {
+    const { view, classroom, service, sessionKey } = await harness();
+    view.player.play();
+    view.player.nextStep();
+    view.player.nextStep();
+    await settleAsync();
+    const original = service.requireView(sessionKey);
+    let release!: () => void;
+    vi.spyOn(classroom, 'load').mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(original); }));
+    const refreshing = view.refresh();
+    const answer = vi.spyOn(classroom, 'answer');
+    const skip = view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-skip')!;
+    skip.click();
+    skip.click();
+    await settleAsync();
+    release();
+    await refreshing;
+    expect(answer).toHaveBeenCalledOnce();
+    expect(view.view?.segments[0]?.reply).toBeNull();
+    expect(view.el.querySelector('[data-role="caption"]')?.textContent).not.toContain('导师正在看你写的');
+  });
+
+  it('shows elapsed minutes and a longer wait notice without replacing the running card', async () => {
+    vi.useFakeTimers();
+    const { view, emit, courseId } = await harness({ empty: true });
+    emit('agent:status-changed', { courseId, status: 'running' });
+    await vi.advanceTimersByTimeAsync(151000);
+    const message = view.el.querySelector('.dt2-wb-waited')?.textContent;
+    expect(message).toContain('2分31秒');
+    expect(message).toContain('不用重来');
+  });
+
+  it('reports save failure, blocks stale exports, then retries the still pending changes', async () => {
+    const exportLesson = vi.fn(async () => ({}));
+    const { view, classroom } = await harness({ exportLesson });
+    vi.spyOn(classroom, 'applyJots').mockRejectedValueOnce(new Error('device busy'));
+    view.applyJotEdit({ put: [{ id: 'n', kind: 'text', at: 's1:0', unit: 800, color: 'ink', x: 12, y: 15, text: 'Note' }], drop: [] });
+    expect(await view.exportSavedNotes()).toBeNull();
+    expect(view.el.querySelector('[data-role="status"]')?.textContent).toContain('还没保存好');
+    expect(exportLesson).not.toHaveBeenCalled();
+    await view.exportSavedNotes();
+    expect(exportLesson).toHaveBeenCalledOnce();
+    expect(view.el.hasAttribute('data-jots-unsaved')).toBe(false);
   });
 });

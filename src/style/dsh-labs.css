@@ -281,7 +281,7 @@ body.theme-dark .dsh-grind-root :is(.dt2-lab, [data-lab-scene]) [data-skin] { fi
 .dsh-grind-root .dsh-grind-lab :is(input, select) { box-shadow: none; margin: 0; min-width: 0; }
 .dsh-grind-root .dsh-grind-lab input[type=number] { width: 100%; height: auto; font: inherit; background: var(--lab-paper); padding: 4px 6px; border: 1px solid var(--lab-line); border-radius: 8px; }
 .dsh-grind-root .dsh-grind-lab-metric { background: var(--lab-wash); color: var(--lab-ink); border-radius: 8px; padding: 3px 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
-.dsh-grind-root .dsh-grind-lab-formula { color: var(--lab-muted); overflow-x: auto; }
+.dsh-grind-root .dsh-grind-lab-formula { color: var(--lab-muted); overflow-x: auto; padding-bottom: .45em; margin-bottom: -.2em; }
 .dsh-grind-root .dsh-grind-lab-note, .dsh-grind-root .dt2-dc-note { font-size: 13px; line-height: 1.55; color: var(--dt2-muted); margin: 0; }
 .dsh-grind-root .dsh-grind-lab-error { color: var(--lab-red); font-size: 13px; margin: 0; }
 .dsh-grind-root .dsh-grind-lab-predict { padding: 8px 12px; background: var(--lab-wash); border-radius: 12px; display: flex; flex-direction: column; gap: 5px; }
@@ -298,3 +298,9 @@ body.theme-dark .dsh-grind-root :is(.dt2-lab, [data-lab-scene]) [data-skin] { fi
 .dsh-grind-root .dsh-grind-labs-search, .dsh-grind-root .dsh-grind-labs-family { width: 100%; box-sizing: border-box; padding: 4px 6px; }
 .dsh-grind-root .dsh-grind-circuit-builder { display: grid; grid-template-columns: minmax(180px, 260px) 1fr; gap: 12px; }
 .dsh-grind-root .dsh-grind-circuit-list { display: flex; flex-direction: column; gap: 4px; max-height: 520px; overflow-y: auto; }
+
+.dsh-grind-root .dt2-lab-stage :is([data-lab-miss], .dt2-lab-drag) { touch-action: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .dsh-grind-root .dsh-grind-lab button:enabled { transition: transform 100ms ease-out; }
+  .dsh-grind-root .dsh-grind-lab button:enabled:active { transform: scale(.96); }
+}

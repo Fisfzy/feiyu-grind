@@ -4,7 +4,7 @@ import type { Revision, Snapshot } from '@/core/model/lecture/chalk/state';
 import { inspect, manual, revise, validPrediction } from '@/core/model/lecture/chalk/state';
 import { playhead } from '@/core/model/lecture/chalk/track';
 import { trialEdit } from '@/core/model/lecture/chalk/trial';
-import type { Chalk, ChalkViewProps } from '@/core/model/lecture/chalk/types';
+import type { Chalk } from '@/core/model/lecture/chalk/types';
 import type { ReactNode } from '@/views/board/native';
 import { Fragment as _Fragment, jsx as _jsx, jsxs as _jsxs } from '@/views/board/native';
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from '@/views/board/native';
@@ -16,7 +16,9 @@ import { type Turn, TurnBar, TurnNote, useTrying } from '../views/guess';
 import { useProgress } from '../views/progress';
 import { changes, Parameter, Prediction, Rewrite, Scrub } from './controls';
 import { currentChange } from './current-change';
-import { renderers } from './registry';
+import type { KitViewProps } from './kit';
+import { coveredReads, partOver, toldStep } from './kit-model';
+import { hasKitEngine, renderers } from './registry';
 import { Track } from './track';
 import { amplifierDetail, previewOf, unsolvedYet, withholdResult } from './withheld';
 type Drawing = Extract<
@@ -86,6 +88,23 @@ function unfold(item: Drawing, zh: boolean) {
 export function ChalkCard(props: Props): ReactNode {
   const zh = useLocale() === 'zh';
   const { item } = props;
+  if (!hasKitEngine && String(item.action.domain) === 'kit') {
+    return _jsx(PlainKit, { scene: item.action, zh, narrow: props.width <= 490, hidden: props.turn.waiting });
+  }
+  return _jsx(PreparedCard, { ...props, zh });
+}
+
+function PlainKit(props: KitViewProps) {
+  return _jsx('div', {
+    className: 'dt2-chalk',
+    'data-domain': 'kit',
+    'data-mode': props.hidden ? 'question' : 'lesson',
+    children: _jsx(Picture, props),
+  });
+}
+
+function PreparedCard(props: Props & { zh: boolean }) {
+  const { item, zh } = props;
   const { current, before } = useMemo(() => unfold(item, zh), [item, zh]);
   if (!current.ok)
     return _jsxs('div', {
@@ -100,7 +119,7 @@ export function ChalkCard(props: Props): ReactNode {
     item.at + '-' + beat + '-' + item.moves.length,
   );
 }
-function Picture({ scene, ...props }: ChalkViewProps) {
+function Picture({ scene, ...props }: KitViewProps) {
   const box = useRef<HTMLDivElement>(null);
   const View = renderers[scene.domain];
   // Use board-local numeric spot keys. Part ids can be non-ASCII and must never become selectors.
@@ -143,6 +162,9 @@ function Picture({ scene, ...props }: ChalkViewProps) {
 export function ChalkQuestion({ action, width }: { action: Chalk; width: number }): ReactNode {
   const zh = useLocale() === 'zh';
   const state = useMemo(() => inspect(action, zh), [action, zh]);
+  if (!hasKitEngine && String(action.domain) === 'kit') {
+    return _jsx(PlainKit, { scene: action, zh, narrow: width <= 490, hidden: true });
+  }
   if (!state.ok) return null;
   return _jsx('div', {
     className: 'dt2-chalk',
@@ -190,6 +212,9 @@ function Workbench({
     !hidden && !item.moves.length && !trial && unsolvedYet(playback.beats, item.beat, playback.active, base);
   const preview = held ? previewOf(playback.beats[beat], current.resolved) : undefined;
   const editing = !!trial && !hidden && phase !== 'playing';
+  const cover = useMemo(() => hidden || editing || item.action.guess ? []
+    : coveredReads(playback.beats, item.beat, playback.active, current.scene, zh),
+  [hidden, editing, item, playback.beats, playback.active, current, zh]);
   const [rewriting, open] = useState(false);
   const scrubbing = useRef(false);
   const paper = useRef<HTMLDivElement>(null);
@@ -227,11 +252,19 @@ function Workbench({
     }
   }, [trial, phase, item]);
   const end = current.study.end ?? 0;
-  const to = base.at ?? end;
+  const told = useMemo(() => {
+    const moved = (upTo: number) => item.moves.slice(0, upTo).findLast(({ action }) =>
+      action.at !== undefined || action.set || action.vars || action.add || action.drop)?.beat ?? item.beat;
+    return hidden || quiet ? undefined : {
+      now: toldStep(playback.beats, moved(item.moves.length), playback.active, base, zh),
+      was: before && toldStep(playback.beats, moved(item.moves.length - 1), beat - 1, before.scene, zh),
+    };
+  }, [hidden, quiet, playback.beats, playback.active, item, base, before, beat, zh]);
+  const to = Math.max(base.at ?? end, told?.now ?? 0);
   const from = before
     ? item.moves.at(-1)?.action.at === undefined
       ? to
-      : (before.scene.at ?? before.study.end ?? 0)
+      : (told?.was ?? before.scene.at ?? before.study.end ?? 0)
     : 0;
   const frame =
     (hidden && !preview) || reduced || !end || progress >= 1 || player.durationOf(beat) === 0
@@ -346,7 +379,7 @@ function Workbench({
           ? 'reading'
           : amplifierDetail(explained, scene)
       : undefined;
-  const caption = hidden || quiet || repeated || detail ? undefined : study.caption;
+  const caption = hidden || quiet || cover.length || repeated || detail ? undefined : study.caption;
   let other = paired ? snapshotAt(peer, Math.min(peer.study.end ?? 0, at), zh) : undefined;
   if (
     other &&
@@ -391,6 +424,8 @@ function Workbench({
         zh: zh,
         narrow: narrow,
         hidden: hidden || quiet,
+        cover,
+        over: partOver(playback.beats, item.beat, playback.active),
         guess: proposed,
         previousGraph: previousGraph,
         detail: detail,
