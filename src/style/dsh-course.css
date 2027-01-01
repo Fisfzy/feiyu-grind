@@ -1566,6 +1566,11 @@
   justify-content: flex-end;
 }
 
+.dsh-grind-root .dt2-route-foot > .dt2-row > input.dt2-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .dsh-grind-root .dt2-route-foot > .dt2-answer-row {
   background: var(--dt2-raised);
   box-shadow: var(--dt2-lift-1);

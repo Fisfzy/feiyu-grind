@@ -166,7 +166,7 @@ describe('费曼语音复述端到端集成', () => {
     });
     comp.load();
     expect(getUserMedia).not.toHaveBeenCalled();
-    expect(l.toolNames()).not.toContain('whiteboard_listen');
+    expect(l.toolNames()).toContain('whiteboard_listen');
 
     click(container, '[data-action="start"]');
     expect(getUserMedia).not.toHaveBeenCalled();

@@ -260,7 +260,13 @@ describe('T50 review view regressions', () => {
       updateChrome: vi.fn(),
     };
 
-    const renderer = createCoursePageRouteRenderer({ service: { getPageModel: vi.fn(async () => model) } as unknown as CourseService });
+    const renderer = createCoursePageRouteRenderer({
+      service: {
+        getPageModel: vi.fn(async () => model),
+        isPromptRunning: vi.fn(() => false),
+        getLastPromptError: vi.fn(() => undefined),
+      } as unknown as CourseService,
+    });
     const mounted = renderer(routeCtx);
     await settle(12);
 

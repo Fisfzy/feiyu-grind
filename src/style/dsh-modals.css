@@ -583,7 +583,27 @@ body.theme-dark .dsh-grind-root.dsh-grind-modal button:is(.dt2-btn-accent, .mod-
   color: var(--dt2-coral-ink);
 }
 
-/* The sample is a static board. Its caption follows the sheet in normal flow. */
+/* Live interactive sample whiteboard inside the modal. */
+.modal.dsh-grind-root.dsh-grind-modal.dsh-grind-sample-modal {
+  width: min(1040px, calc(100vw - 32px));
+  height: min(760px, calc(100vh - 48px));
+}
+
+.modal.dsh-grind-root.dsh-grind-modal.dsh-grind-sample-modal > .modal-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.modal.dsh-grind-root.dsh-grind-modal.dsh-grind-sample-modal .dsh-grind-wb {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
 .dsh-grind-root.dsh-grind-sample-modal .dt2-sample-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

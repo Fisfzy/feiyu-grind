@@ -246,10 +246,10 @@ describe('GrindController domain extensions and event payload schemas', () => {
     const plugin = new GrindPlugin(app, createPluginManifest());
     await loadPlugin(plugin);
 
-    expect(() => plugin.controller.domain('voice')).toThrowError(GrindError);
+    expect(plugin.controller.domain('voice')).toBeDefined();
     expect(plugin.controller.domain('course')).toBeDefined();
-    expect(() => plugin.controller.domain('library')).toThrowError(GrindError);
-    expect(() => plugin.controller.domain('share')).toThrowError(GrindError);
+    expect(plugin.controller.domain('library')).toBeDefined();
+    expect(plugin.controller.domain('share')).toBeDefined();
 
     const voiceDispose = vi.fn();
     const voice: VoiceDomainController & { dispose(): void } = {
