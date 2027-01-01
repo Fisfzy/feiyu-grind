@@ -139,7 +139,7 @@ export class VoiceSuite {
     await this.store.open();
     try {
       const raw = JSON.parse(await readFile(this.#prefsPath, 'utf8')) as Partial<VoicePrefs>;
-      const voice = typeof raw.voice === 'string' && raw.voice.length <= 160 ? raw.voice : DEFAULT_VOICE_PREFS.voice;
+      const voice = typeof raw.voice === 'string' && raw.voice.length <= 200 ? raw.voice : DEFAULT_VOICE_PREFS.voice;
       const rate = typeof raw.rate === 'number' && raw.rate >= 0.5 && raw.rate <= 2 ? raw.rate : DEFAULT_VOICE_PREFS.rate;
       const hearWay: HearWay = raw.hearWay === 'cloud' ? 'cloud' : 'local';
       this.#prefs = {
@@ -172,7 +172,7 @@ export class VoiceSuite {
 
   async updatePrefs(patch: Partial<VoicePrefs>): Promise<VoicePrefs> {
     const candidate: VoicePrefs = { ...this.#prefs, ...patch };
-    if (typeof candidate.voice !== 'string' || candidate.voice.length > 160) throw new Error('invalid voice choice');
+    if (typeof candidate.voice !== 'string' || candidate.voice.length > 200) throw new Error('invalid voice choice');
     if (!Number.isFinite(candidate.rate) || candidate.rate < 0.5 || candidate.rate > 2) throw new Error('rate out of range');
     if (candidate.hearWay !== 'local' && candidate.hearWay !== 'cloud') throw new Error('invalid hear way');
     await mkdir(this.paths.ttsDir, { recursive: true, mode: 0o700 });
