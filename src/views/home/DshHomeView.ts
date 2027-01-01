@@ -6,6 +6,7 @@ import type { RecallView } from '../../core/model/recall';
 import type { Locale } from '../../core/model/schema';
 import type { StudyTopic } from '../../core/model/study';
 import type { DesignKit } from '../design/contracts';
+import { buzzOnTap } from '../shared/press';
 import { AboutBar } from './aboutBar';
 import { callVoid, make, onClick, runTask } from './dom';
 import { RecallTeaser, recallTeaserVisible, Resume } from './resumeAndRecall';
@@ -13,7 +14,7 @@ import { SampleCard } from './sampleCard';
 import { JustRemoved, Shelf } from './shelf';
 import type { StudyCopy } from './text';
 import { studyText } from './text';
-import { Today } from './today';
+import { Today, watchToday } from './today';
 import type { HomeActivitySnapshot, HomeComposerSlot, HomeComposerSlotResult, HomeDataProvider } from './types';
 
 let savedScrollTop = 0;
@@ -57,6 +58,7 @@ export class DshHomeView extends ObsidianComponent {
   private composerHandle: HomeComposerSlotResult | null = null;
   private composerBusy = false;
   private draftHasText = false;
+  private sampled = false;
 
   private topics: readonly StudyTopic[] = [];
   private orderLoaded = false;
@@ -168,6 +170,7 @@ export class DshHomeView extends ObsidianComponent {
         this.layout();
         this.reloadRecallQuietly();
       },
+      onUnsaved: () => this.justRemoved.showUnsaved(),
       onRemoved: (topic) => this.justRemoved.show(topic),
       onRestored: (sessionId) => {
         if (this.justRemoved.activeSessionId === sessionId) this.justRemoved.hide();
@@ -180,7 +183,7 @@ export class DshHomeView extends ObsidianComponent {
       design: this.design,
       locale: this.locale,
       quiet: true,
-      onOpenSample: () => callVoid(() => this.provider.openSample?.()),
+      onOpenSample: () => callVoid(() => this.provider.openSample?.(() => this.finishSample())),
     }));
 
     this.sampleAgainBtn = make(this.doc, 'button', 'dt2-btn dt2-btn-quiet dt2-home-sample');
@@ -188,7 +191,7 @@ export class DshHomeView extends ObsidianComponent {
     this.sampleAgainBtn.dataset.dt2Action = 'sample';
     this.sampleAgainBtn.append(this.design.createIcon(this.doc, 'play', 16), this.doc.createTextNode(this.copy.sampleAgain));
     onClick(this.localized, this.sampleAgainBtn, () => {
-      callVoid(() => this.provider.openSample?.());
+      callVoid(() => this.provider.openSample?.(() => this.finishSample()));
     });
 
     this.creditEl = make(this.doc, 'p', 'dt2-home-credit', this.copy.artCredit);
@@ -206,6 +209,17 @@ export class DshHomeView extends ObsidianComponent {
     super.onload();
     const stopBackdrop = this.design.applyBackdrop(this.el);
     this.register(stopBackdrop);
+    this.register(buzzOnTap(this.el));
+    this.register(watchToday(this.doc, () => {
+      this.localized.removeChild(this.todaySection);
+      this.todaySection = this.localized.addChild(new Today({
+        doc: this.doc, design: this.design, locale: this.locale, now: this.nowFn(), activity: this.activity,
+      }));
+      if (this.resumeSection) this.removeChild(this.resumeSection);
+      this.resumeSection = null;
+      this.layout();
+      void this.refresh();
+    }, this.nowFn));
     this.el.scrollTop = savedScrollTop;
     void this.refresh();
   }
@@ -215,8 +229,22 @@ export class DshHomeView extends ObsidianComponent {
     super.onunload();
   }
 
+  /** Called after closing the sample through “换我说一个主题”. */
+  finishSample(): void {
+    if (this.disposed) return;
+    this.sampled = true;
+    this.layout();
+    const topic = this.composerHost?.querySelector<HTMLTextAreaElement>('textarea[name="topic"], textarea');
+    topic?.scrollIntoView?.({ block: 'center' });
+    topic?.focus({ preventScroll: true });
+  }
+
   refresh(): Promise<void> {
-    const run = this.doRefresh().catch(() => undefined);
+    const run = this.doRefresh().catch(() => {
+      if (this.disposed) return;
+      this.failed = true;
+      if (!this.failedEl.isConnected) this.bodyEl.prepend(this.failedEl);
+    });
     this.pending = run;
     return run;
   }
@@ -316,6 +344,7 @@ export class DshHomeView extends ObsidianComponent {
     const openDialog = this.aboutBar.openDialogElement;
     if (openDialog) nodes.push(openDialog);
     if (first && this.composerHost) this.todaySection.insertComposer(this.composerHost);
+    if (settled && known.length === 0 && !this.sampled) nodes.push(this.sampleCard.el);
     if (settled) nodes.push(this.todaySection.el);
     if (this.failed) nodes.push(this.failedEl);
 
@@ -348,11 +377,10 @@ export class DshHomeView extends ObsidianComponent {
     }
 
     if (!first && this.composerHost) nodes.push(this.composerHost);
-    if (settled && known.length === 0) nodes.push(this.sampleCard.el);
 
     const shouldShelf = known.length > 1 || known.some(({ course, away }) => away || !course) || all.length > known.length;
     if (shouldShelf) nodes.push(this.shelfSection.el);
-    if (latest) nodes.push(this.sampleAgainBtn);
+    if (latest || this.sampled) nodes.push(this.sampleAgainBtn);
     nodes.push(this.creditEl);
     this.syncBodyChildren(nodes);
 

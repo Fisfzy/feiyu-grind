@@ -17,14 +17,16 @@ const FRAMES: Record<Locale, readonly PreviewFrame[]> = {
     { say: '看这里，不到一天，就忘掉了一大截。', board: ['学过的东西，去哪了？', '记忆曲线：第 1 天就掉到谷底附近', '掉得最快'] },
     { say: '要是隔几天就考自己一次，这条线会掉得慢很多。', board: ['学过的东西，去哪了？', '记忆曲线 + 隔几天考自己一次（下降变缓）'] },
     { say: '所以光听还不够，听完还得考一考。', board: ['听讲 → 考一考 → 补上', '三环学习回路'] },
-    { say: '考一考，才知道哪些是真会，哪些只是眼熟。不会的，再补上。', board: ['听讲 → 考一考 → 补上', '不会的，送回「补上」'] },
+    { say: '哪里不明白，就点「圈一下」，把它圈出来。也可以点「举手提问」打字问。', board: ['上课的时候', '圈一下 · 指出没听懂的地方', '举手提问 · 停下来问导师'] },
+    { say: '自己想起来一遍，比再看一遍记得牢。', board: ['正式上课是这样走的', '答几道题，导师照着排课', '边画边讲，课后小测，隔几天再回顾'] },
   ],
   en: [
     { say: 'Most of the forgetting happens right after you learn. Then it slows down.', board: ['Where does it all go?', '- 100 words today, never reviewed', 'Words you still know · steep drop'] },
     { say: 'Look here. Less than a day later, a good part is already gone.', board: ['Where does it all go?', 'Memory curve drops most on day 1', 'Fastest drop'] },
     { say: 'If you quiz yourself every few days, it drops much more slowly.', board: ['Where does it all go?', 'Memory curve + quiz every few days (flatter)'] },
     { say: 'So listening is not enough. You also need a quick quiz.', board: ['Listen → Quiz → Fix', 'The three-step loop'] },
-    { say: 'A quiz separates what you know from what only looks familiar. Then you fix the gaps.', board: ['Listen → Quiz → Fix', 'Send gaps back to Fix'] },
+    { say: 'Circle anything unclear or press Raise hand to type a question.', board: ['During a lesson', 'Circle it to point to something', 'Raise hand to pause and ask'] },
+    { say: 'Recalling it yourself sticks better than reading it again.', board: ['How a real lesson goes', 'Your answers shape the plan', 'Watch, take a short quiz and review it days later'] },
   ],
 };
 

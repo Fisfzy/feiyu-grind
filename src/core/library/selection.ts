@@ -52,7 +52,7 @@ export function resolveChapterSelection(book: LibraryBook, input: ChapterSelecti
   if (input.chapterNumbers) return validatePicks(picksForChapterNumbers(book, input.chapterNumbers), book.pages);
   if (input.leafIndices) {
     const leaves = allLeaves(book.chapters);
-    const invalid = input.leafIndices.some((i) => !Number.isInteger(i) || i < 0 || i >= leaves.length);
+    const invalid = input.leafIndices.some((i) => !Number.isInteger(i) || !leaves.includes(i));
     if (invalid || input.leafIndices.length === 0) {
       throw new GrindError('validation', '勾选的目录小节编号不合法');
     }

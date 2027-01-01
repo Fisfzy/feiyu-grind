@@ -1,5 +1,6 @@
 import type { CoursePageModel } from '@/core/course/CourseService';
 import { asksBridge, isHandedIn, lastTurn, LINE_MAX, LINES_MAX, type Work, type WorkReview } from '@/core/model/course/work';
+import { keepWork, workDraft, workKey } from '@/views/composer/draft';
 import { createLine } from '@/views/design/words';
 import { createDiv, createEl, createSpan } from '@/views/shared/dom';
 import { SymbolPad } from '@/views/shared/symbolPad';
@@ -72,7 +73,14 @@ export function renderWorkSection({ parent, ctx, model, work, drafts, onChanged 
     return button;
   };
 
-  const editing = !turn || (!!review && review.verdict !== 'right' && drafts.has(lessonId));
+  const key = workKey(work);
+  const saved = drafts.get(key) ?? workDraft(work);
+  const editing = !turn || (!!review && review.verdict !== 'right' && saved !== undefined);
+  const save = (text?: string): void => {
+    if (text === undefined) drafts.delete(key);
+    else drafts.set(key, text);
+    keepWork(work, text);
+  };
   const tutorMessage = (): HTMLDivElement => {
     const said = root.appendChild(createDiv({ className: 'dsh-grind-work-feedback dt2-work-said' }, doc));
     const face = design.createTutorFace(doc, { size: 40 });
@@ -111,7 +119,7 @@ export function renderWorkSection({ parent, ctx, model, work, drafts, onChanged 
     if (!editing) {
       const row = feedback.appendChild(createDiv({ className: 'dt2-row' }, doc));
       actionButton(row, 'work-edit', zh ? '继续写' : 'Edit steps', async () => {
-        drafts.set(lessonId, turn.lines.join('\n'));
+        save(turn.lines.join('\n'));
       }, true);
       return;
     }
@@ -122,7 +130,7 @@ export function renderWorkSection({ parent, ctx, model, work, drafts, onChanged 
   const input = root.appendChild(createEl('textarea', {
     className: 'dsh-grind-work-input', attrs: { rows: '5', 'aria-label': hint, 'data-work-input': lessonId, placeholder: zh ? '第一步写什么？' : 'What comes first?' },
   }, doc));
-  input.value = drafts.get(lessonId) ?? turn?.lines.join('\n') ?? '';
+  input.value = saved ?? turn?.lines.join('\n') ?? '';
   const tools = root.appendChild(createDiv({ className: 'dt2-work-tools' }, doc));
   component.addChild(new SymbolPad(tools, input, { locale, topic: model.topic }));
   const actions = root.appendChild(createDiv({ className: 'dt2-work-send' }, doc));
@@ -133,7 +141,7 @@ export function renderWorkSection({ parent, ctx, model, work, drafts, onChanged 
     for (const button of buttons) button.disabled = true;
     try {
       await service.submitWork(courseId, lessonId, lines(), stuck, signal);
-      drafts.delete(lessonId);
+      save();
     } finally {
       input.readOnly = false;
       for (const button of buttons) button.disabled = false;
@@ -142,7 +150,7 @@ export function renderWorkSection({ parent, ctx, model, work, drafts, onChanged 
   const send = actionButton(actions, 'work-submit', review ? (zh ? '改好再交' : 'Submit corrections') : (zh ? '写完了，给导师看' : 'Submit for review'), () => submit(false), true);
   const stuck = actionButton(actions, 'work-stuck', zh ? '我卡在这里' : 'I am stuck here', () => submit(true));
   if (review) actionButton(actions, 'work-cancel-edit', zh ? '取消修改' : 'Cancel edits', async () => {
-    drafts.delete(lessonId);
+    save();
   });
   if (!turn && !work.skippedAt) actionButton(actions, 'work-skip', zh ? '这次不做' : 'Skip this time', () => service.skipWork(courseId, lessonId, signal));
   const validate = (): void => {
@@ -153,7 +161,7 @@ export function renderWorkSection({ parent, ctx, model, work, drafts, onChanged 
     stuck.setDisabled(invalid);
   };
   component.registerDomEvent(input, 'input', () => {
-    drafts.set(lessonId, input.value);
+    save(input.value);
     validate();
   });
   validate();

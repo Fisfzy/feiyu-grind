@@ -10,11 +10,12 @@ import type { GrindLocale } from '../../contracts/settings';
 import { COURSE_KINDS } from '../../core/model/course/types';
 import type { DesignIconName, DesignKit } from '../design/contracts';
 import { createDiv, createEl, createSpan } from '../shared/dom';
+import { droppedFolders } from './folder';
 import { PaperPickerComponent } from './paperPicker';
 import type { ComposerCopy } from './text';
 import { composerText } from './text';
 import type { ComposerDraft, ComposerSnapshot, ComposerTrayState } from './trayState';
-import { articlesIn, ComposerStore, examsIn, goalOf, TOPIC_MAX } from './trayState';
+import { articlesIn, broughtBooks, ComposerStore, examsIn, goalOf, TOPIC_MAX } from './trayState';
 import type { ComposerActions, ComposerStartPayload } from './types';
 
 export interface ComposerOptions {
@@ -86,6 +87,8 @@ export class ComposerComponent extends ObsidianComponent {
   private first: boolean;
   /** A start or an import is in flight: everything waits. */
   private starting = false;
+  private showHint = false;
+  private readonly lacks: HTMLParagraphElement;
   private trouble: Trouble | undefined;
   /** The note the learner has open, offered as the material to learn from. */
   private source: CourseSource | null = null;
@@ -137,7 +140,9 @@ export class ComposerComponent extends ObsidianComponent {
       this.takeDrag(event, () => {
         const files = Array.from(event.dataTransfer?.files ?? []);
         this.dragDepth = 0;
-        void this.picker.dropFiles(files);
+        const folders = droppedFolders(event.dataTransfer?.items);
+        if (folders) void this.picker.dropFolders(folders);
+        else void this.picker.dropFiles(files);
       });
     },
   };
@@ -157,7 +162,8 @@ export class ComposerComponent extends ObsidianComponent {
     this.text = createEl('textarea', { className: 'dt2-composer-text', attrs: { name: 'topic', rows: '1', maxlength: String(TOPIC_MAX) } }, doc);
     this.go = createEl('button', { className: 'dt2-btn dt2-composer-go', attrs: { type: 'submit', 'data-dt2-action': 'start-topic' } }, doc);
     ask.append(this.text, this.go);
-    this.form.appendChild(ask);
+    this.lacks = createEl('p', { className: 'dt2-composer-lacks', attrs: { role: 'status' } }, doc);
+    this.form.append(ask, this.lacks);
     this.kinds = createEl('fieldset', { className: 'dt2-kinds' }, doc);
     for (const kind of COURSE_KINDS) {
       const label = createEl('label', { className: 'dt2-kind' }, doc);
@@ -252,14 +258,18 @@ export class ComposerComponent extends ObsidianComponent {
     this.drawMaterial(copy);
     this.heading.textContent = copy.newHeading;
     // With material the placeholder says what may be written about it; without, what to learn
-    this.text.placeholder = tray === 'none' ? copy.topicPlaceholders[draft.kind] : exams ? copy.books.exam.topic : articles ? copy.books.article.topic : copy.books.topic;
+    this.text.placeholder = tray === 'none' ? copy.topicPlaceholders[draft.kind] : exams ? copy.books.exam.topic : articles ? copy.books.article.topic : draft.kind === 'review' ? copy.books.scope : copy.books.topic;
     this.text.setAttribute('aria-label', copy.topic);
     this.text.disabled = this.starting;
     if (this.text.value !== draft.topic) this.text.value = draft.topic;
     this.go.className = ready ? 'dt2-btn dt2-btn-accent dt2-composer-go' : 'dt2-btn dt2-composer-go';
-    this.go.disabled = this.starting || !ready;
+    this.go.disabled = this.starting;
     this.go.textContent = this.starting ? copy.starting : tray === 'wait' ? copy.books.wait : copy.start;
-    const why = this.goWhy(tray, missing, copy);
+    if (ready) this.showHint = false;
+    const why = ready ? undefined : this.goWhy(tray, missing, copy) ??
+      (this.first && copy.ideas[draft.kind].length ? copy.sayFirstIdeas : copy.sayFirst);
+    this.lacks.hidden = !this.showHint;
+    this.lacks.textContent = this.showHint ? why ?? '' : '';
     if (why) this.go.title = why;
     else this.go.removeAttribute('title');
     this.form.setAttribute('data-ready', String(ready));
@@ -291,11 +301,18 @@ export class ComposerComponent extends ObsidianComponent {
       this.trouble = undefined;
       this.store.setTopic(idea);
     }
-    if (!this.store.getSnapshot().ready) return Promise.resolve();
+    const { ready, tray, missing } = this.store.getSnapshot();
+    if (!ready) {
+      this.showHint = true;
+      this.render();
+      if (tray === 'none' && !missing) this.text.focus({ preventScroll: true });
+      return Promise.resolve();
+    }
     const payload = this.payload();
     return this.begin('start', () => this.actions.onStart(payload), () => {
       if (payload.source) this.dismissed = sourceKey(payload.source);
       // The course started: the tray is cleared and the topic box is empty again; the way of learning stays
+      this.picker.clearFolder();
       this.store.resetAfterStart();
     });
   }
@@ -303,7 +320,7 @@ export class ComposerComponent extends ObsidianComponent {
   private payload(): ComposerStartPayload {
     const { draft, books } = this.store.getSnapshot();
     const source = this.source ?? undefined;
-    return { goal: goalOf(this.locale, draft.topic, books), kind: draft.kind, books, ...(source ? { source } : {}) };
+    return { goal: goalOf(this.locale, draft.topic, books), kind: draft.kind, books: broughtBooks(books), ...(source ? { source } : {}) };
   }
 
   /** A `.json` course file someone shared, chosen or dropped. */
@@ -362,7 +379,7 @@ export class ComposerComponent extends ObsidianComponent {
     this.render();
   }
 
-  /** Why "Start" cannot be pressed yet, said on it. */
+  /** What is missing when Start is pressed. */
   private goWhy(tray: ComposerTrayState, missing: boolean, copy: ComposerCopy): string | undefined {
     if (tray === 'wait') return copy.books.wait;
     if (tray === 'scan') return copy.books.scan.first;

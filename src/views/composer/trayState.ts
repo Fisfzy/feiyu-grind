@@ -9,7 +9,7 @@
  */
 import type { CourseKind } from '../../contracts/controller';
 import type { GrindLocale } from '../../contracts/settings';
-import { countPages, mergeSpans, shortName } from '../../core/model/book/types';
+import { countPages, MAX_SPANS, mergeSpans, shortName } from '../../core/model/book/types';
 import { composerText } from './text';
 import type { ComposerBookItem, ComposerBookRole, ComposerPageSpan, ComposerTicked, ComposerTocNode } from './types';
 
@@ -114,11 +114,31 @@ function spansUnder(node: ComposerTocNode): ComposerPageSpan[] {
 /** The sheets the ticked chapters cover, neighbouring ones joined. */
 export const pickedSpans = (toc: readonly ComposerTocNode[]): ComposerPageSpan[] => mergeSpans(toc.flatMap(spansUnder));
 
+type RangeSource = Pick<ComposerBookItem, 'ranges' | 'selectedPages' | 'pages' | 'shift'>;
+
+export function rangesOf(book: RangeSource): ComposerPageSpan[] {
+  if (book.ranges?.length) return [...book.ranges];
+  if (book.selectedPages?.length) return [...book.selectedPages];
+  return book.pages ? [[1 + (book.shift ?? 0), book.pages]] : [];
+}
+
+export function nextSpan(book: RangeSource): number | undefined {
+  const spans = rangesOf(book);
+  if (!book.pages || spans.length > MAX_SPANS) return undefined;
+  const sorted = mergeSpans(spans);
+  const after = (sorted.at(-1)?.[1] ?? 0) + 1;
+  if (after <= book.pages) return after;
+  let next = 1 + (book.shift ?? 0);
+  for (const [from, to] of sorted) {
+    if (next < from) return next;
+    next = Math.max(next, to + 1);
+  }
+  return undefined;
+}
+
 export function selectedPagesOf(book: ComposerBookItem): ComposerPageSpan[] {
-  if (book.toc && book.toc.length > 0) return pickedSpans(book.toc);
-  if (book.selectedPages && book.selectedPages.length > 0) return mergeSpans(book.selectedPages);
-  const pages = book.pages ?? 0;
-  return pages > 0 ? [[1, pages]] : [];
+  if (!book.byPage && book.toc?.length) return pickedSpans(book.toc);
+  return mergeSpans(rangesOf(book));
 }
 /** Exams and papers are brought whole and do not count as chosen sheets. */
 export const pagesIn = (book: ComposerBookItem): number => (roleOf(book) === 'book' ? countPages(selectedPagesOf(book)) : 0);
@@ -137,18 +157,25 @@ export function onlyChapterOf(toc: readonly ComposerTocNode[]): string | undefin
 export function withSettledToc(book: ComposerBookItem): ComposerBookItem {
   if (!book.toc || book.toc.length === 0) return book;
   const toc = reconcileToc(book.toc);
-  return { ...book, toc, selectedPages: pickedSpans(toc) };
+  return { ...book, toc, selectedPages: book.byPage ? mergeSpans(rangesOf(book)) : pickedSpans(toc) };
 }
 
 /* ------------------------------------------------------------- can it start */
+
+export const leftOut = (book: ComposerBookItem): boolean =>
+  !!book.out && !book.byPage && roleOf(book) === 'book' && pagesIn(book) === 0;
+
+const withReferences = (books: readonly ComposerBookItem[]): boolean => examsIn(books).length + articlesIn(books).length > 0;
+export const broughtBooks = (books: readonly ComposerBookItem[]): readonly ComposerBookItem[] =>
+  withReferences(books) ? books : books.filter((book) => !leftOut(book));
 
 export function trayStateOf(books: readonly ComposerBookItem[], pending = 0): ComposerTrayState {
   const good = books.filter(({ status }) => status !== 'failed');
   if (good.length === 0 && pending === 0) return 'none';
   if (pending > 0 || good.some(({ status }) => status === 'reading')) return 'wait';
-  if (good.some(({ status }) => status === 'scan')) return 'scan';
-  // With exams or a paper along, the textbook is only there to look things up: it need not be ticked
-  if (good.some((book) => roleOf(book) === 'book' && pagesIn(book) === 0) && examsIn(books).length + articlesIn(books).length === 0) return 'pick';
+  const chosen = broughtBooks(good);
+  if (chosen.some(({ status }) => status === 'scan')) return 'scan';
+  if (!chosen.length || (!withReferences(good) && chosen.some((book) => pagesIn(book) === 0))) return 'pick';
   return 'ready';
 }
 
@@ -180,7 +207,7 @@ function titleOf(locale: GrindLocale, books: readonly ComposerBookItem[]): strin
   const names = (items: readonly ComposerBookItem[]): string[] => items.map((book) => shortName(book.name));
   if (articles.length > 0) return copy.article.title(articles.map((book) => shortName(book.name, 120)));
   if (exams.length > 0) return copy.examTitle(names(good.length > 0 ? good : exams), exams.length, good.length > 0);
-  const chapter = good.length === 1 && exams.length === 0 ? onlyChapterOf(good[0]!.toc ?? []) : undefined;
+  const chapter = good.length === 1 && !good[0]?.byPage && exams.length === 0 ? onlyChapterOf(good[0]!.toc ?? []) : undefined;
   return copy.title(names(good), chapter);
 }
 /** What the course is called: what the learner wrote, or else the names of what was brought. */
@@ -188,7 +215,7 @@ export function goalOf(locale: GrindLocale, topic: string, books: readonly Compo
   const written = topic.trim();
   if (written) return written;
   if (trayStateOf(books) === 'none') return '';
-  return titleOf(locale, books).slice(0, TOPIC_MAX);
+  return titleOf(locale, broughtBooks(books)).slice(0, TOPIC_MAX);
 }
 
 /* ------------------------------------------------------------- the tray itself */
@@ -311,18 +338,24 @@ export class ComposerStore {
     const book = this.books.find((one) => one.id === id);
     const toc = book?.toc ? toggledToc(book.toc, key) : undefined;
     if (!book || !toc) return;
-    this.books = this.books.map((one) => (one.id === id ? { ...one, toc, selectedPages: pickedSpans(toc) } : one));
-    this.reconcile();
-    this.emit();
+    this.choose(book, toc);
   }
 
   tickAll(id: string, on: boolean): void {
     const book = this.books.find((one) => one.id === id);
     if (!book?.toc) return;
     const toc = tickedToc(book.toc, on);
-    this.books = this.books.map((one) => (one.id === id ? { ...one, toc, selectedPages: pickedSpans(toc) } : one));
-    this.reconcile();
-    this.emit();
+    this.choose(book, toc);
+  }
+
+  private choose(book: ComposerBookItem, toc: ComposerTocNode[]): void {
+    const out = !withReferences(this.books) && pickedSpans(toc).length === 0;
+    this.updateBook({ ...book, toc, byPage: false, out });
+  }
+
+  setRanges(book: ComposerBookItem, ranges: readonly ComposerPageSpan[]): void {
+    if (!ranges.length || ranges.length > MAX_SPANS + 1) return;
+    this.updateBook({ ...book, ranges, byPage: true, selectedPages: mergeSpans(ranges) });
   }
 
   /** How many files the host is still reading. While there are any, starting waits. */

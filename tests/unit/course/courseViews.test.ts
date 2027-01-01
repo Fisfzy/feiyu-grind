@@ -64,6 +64,10 @@ describe('Native course views via GrindView shell', () => {
     const { containerEl: root } = await mountShell(h, { kind: 'course', courseId });
     const questions = sprintBasics('zh');
     await vi.waitFor(() => expect(root.querySelectorAll('.dsh-grind-intake .dt2-grill-dots > i')).toHaveLength(6));
+    expect(root.querySelector('.dsh-grind-intake-ahead')?.textContent).toContain('你点头才开讲');
+    clickOption(root, '速通复习');
+    root.querySelector<HTMLButtonElement>('[data-action="previous"]')!.click();
+    expect(buttonByText(root, '速通复习')?.getAttribute('aria-pressed')).toBe('true');
     clickOption(root, '速通复习');
     expect(root.querySelectorAll('.dsh-grind-intake .dt2-grill-dots > i')).toHaveLength(5);
     const answers = ['速通复习', '明天', questions[2]!.options[0]!, '学过，大部分忘光了', '及格就行'];
@@ -75,6 +79,50 @@ describe('Native course views via GrindView shell', () => {
     await vi.waitFor(() => expect(root.querySelector('[data-action="nudge-gauge"]')).toBeTruthy());
     expect(answer).toHaveBeenCalledWith(courseId, 'basics', answers, expect.anything());
     expect((await h.module.store.need(courseId)).course.basics?.map(entry => entry.answer)).toEqual(answers);
+  });
+
+  it('restores prior intake choices and custom text, keeping none exclusive', async () => {
+    harness = await createCourseHarness();
+    const h = harness;
+    const { courseId } = await h.controller.createCourse({ goal: '算法', kind: 'short' });
+    await h.controller.answerIntake(courseId, 'basics', basicsAnswersForShort());
+    const asked = await h.callTool(courseId, 'course_ask', { questions: [
+      { question: '哪些内容你能讲清？', multi: true, options: ['数组', '链表', '都还不行'] },
+      { question: '想先学哪一种？', multi: false, options: ['排序', '搜索'] },
+    ] });
+    expect(asked.isError).toBe(false);
+    const { containerEl: root } = await mountShell(h, { kind: 'course', courseId });
+    const selected = () => [...root.querySelectorAll('.dsh-grind-intake-option[aria-pressed="true"]')].map(el => el.getAttribute('data-option-index'));
+    const own = () => root.querySelector<HTMLInputElement>('[data-intake-own-input]')!;
+    await vi.waitFor(() => expect(own()).toBeTruthy());
+    clickOption(root, '数组');
+    clickOption(root, '都还不行');
+    expect(selected()).toEqual(['2']);
+    clickOption(root, '链表');
+    expect(selected()).toEqual(['1']);
+    own().value = '也学过树';
+    own().dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector<HTMLButtonElement>('[data-action="picked"]')!.click();
+    root.querySelector<HTMLButtonElement>('[data-action="previous"]')!.click();
+    expect(own().value).toBe('也学过树');
+    expect(selected()).toEqual(['1']);
+  });
+
+  it('keeps a failed route supplement editable and shows the error at the bottom', async () => {
+    harness = await createCourseHarness();
+    const h = harness;
+    const courseId = await buildOpenLesson(h);
+    vi.spyOn(h.module.course, 'supplementRoute').mockResolvedValue({ prompted: false, revision: 1 });
+    const view = await mountShell(h, { kind: 'course', courseId });
+    const root = view.containerEl;
+    const input = () => root.querySelector<HTMLInputElement>('[data-supplement-input]')!;
+    await vi.waitFor(() => expect(input()).toBeTruthy());
+    input().value = '再加一道练习';
+    input().dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector<HTMLButtonElement>('[data-action="supplement-route"]')!.click();
+    await vi.waitFor(() => expect(root.querySelector('.dt2-route > .dt2-route-trouble')?.textContent).toContain('写好的内容还在'));
+    await view.refresh();
+    expect(input().value).toBe('再加一道练习');
   });
 
   it('swaps lessons while keeping the days ordered and persists the new order after confirmation', async () => {

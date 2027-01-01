@@ -54,7 +54,7 @@ describe('the home composer, as the original draws it', () => {
     const go = action(ask, 'start-topic');
     expect(go.type).toBe('submit');
     expect(go.className).toBe('dt2-btn dt2-composer-go');
-    expect(go.disabled).toBe(true);
+    expect(go.disabled).toBe(false);
     expect(go.textContent).toBe('开始');
     expect(one(form, '.dt2-papers')).toBe(one(el, '.dt2-papers'));
 
@@ -199,13 +199,31 @@ describe('saying a topic', () => {
 describe('"Start"', () => {
   const go = (el: HTMLElement): HTMLButtonElement => action(el, 'start-topic');
 
+  it('explains an incomplete start and returns focus to the topic without losing the draft', () => {
+    const onStart = vi.fn();
+    const { el, store } = mount({ actions: { onStart }, first: true });
+    const hint = one(el, '.dt2-composer-lacks');
+    expect(hint.hidden).toBe(true);
+    go(el).click();
+    expect(onStart).not.toHaveBeenCalled();
+    expect(hint.hidden).toBe(false);
+    expect(hint.textContent).toContain('没想好');
+    expect(document.activeElement).toBe(el.querySelector('textarea'));
+    store.setTopic('复习');
+    expect(hint.hidden).toBe(true);
+    store.addBooks([book({ id: 's', name: '扫描', status: 'scan' })]);
+    go(el).click();
+    expect(hint.textContent).toContain('扫描');
+    expect(store.getSnapshot().draft.topic).toBe('复习');
+  });
+
   it('lights up only when there is something to start from', () => {
     const { el, component } = mount({ actions: { onStart: vi.fn() } });
     const form = one<HTMLFormElement>(el, 'form');
-    expect(go(el).disabled).toBe(true);
+    expect(go(el).disabled).toBe(false);
     expect(go(el).className).not.toContain('dt2-btn-accent');
     type('   ', el.querySelector('textarea')!);
-    expect(go(el).disabled).toBe(true);
+    expect(go(el).disabled).toBe(false);
 
     type('CPU', el.querySelector('textarea')!);
     expect(go(el).disabled).toBe(false);
@@ -216,12 +234,12 @@ describe('"Start"', () => {
     // Brought along: the topic may stay empty, but the material has to be ready
     type('', el.querySelector('textarea')!);
     component.store.addBooks([book({ id: 'r', name: '读.pdf', status: 'reading' })]);
-    expect(go(el).disabled).toBe(true);
+    expect(go(el).disabled).toBe(false);
     expect(go(el).textContent).toBe('还在读…');
     expect(go(el).title).toBe('还在读…');
 
     component.store.setBooks([book({ id: 'b', name: '书.pdf' })]);
-    expect(go(el).disabled).toBe(true);
+    expect(go(el).disabled).toBe(false);
     expect(go(el).textContent).toBe('开始');
     expect(go(el).title).toBe('先勾上要学的章节');
     expect(component.snapshot.tray).toBe('pick');
@@ -235,7 +253,7 @@ describe('"Start"', () => {
     // Reading a paper without one
     radio(el, 'paper').click();
     component.store.setBooks([]);
-    expect(go(el).disabled).toBe(true);
+    expect(go(el).disabled).toBe(false);
     expect(go(el).title).toBe('先把论文放进来');
   });
 

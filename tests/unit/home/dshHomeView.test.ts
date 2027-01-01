@@ -105,7 +105,7 @@ describe('DshHomeView container orchestration', () => {
     expect(design.backdropCleanups()).toBe(1);
   });
 
-  it('shows first-time layout with SampleCard below Composer slot and hides Shelf and Resume', async () => {
+  it('shows the sample first and focuses the original composer on completion', async () => {
     const fake = makeFakeProvider({ topics: [] });
     let sawFirst: boolean | undefined;
     const slot: HomeComposerSlot = (host, options) => {
@@ -123,11 +123,46 @@ describe('DshHomeView container orchestration', () => {
     expect(body?.querySelector('.dt2-today > .dt2-today-top + .dt2-home-new + .dt2-today-log')).toBeTruthy();
     expect(Array.from(body?.children ?? []).map(markerOf)).toEqual([
       'dt2-about-open',
-      'dt2-today',
       'dt2-sample',
+      'dt2-today',
       'dt2-home-credit',
     ]);
+    const topic = body!.querySelector('textarea')!;
+    let finish: (() => void) | undefined;
+    fake.provider.openSample = (onChooseTopic) => { finish = onChooseTopic; };
+    body!.querySelector<HTMLButtonElement>('[data-dt2-action="sample"]')!.click();
+    finish!();
+    expect(document.activeElement).toBe(topic);
+    expect(body?.querySelector('.dt2-sample')).toBeNull();
+    expect(body?.querySelector('.dt2-home-sample')).toBeTruthy();
     view.unload();
+  });
+
+  it('reloads dates, activity and recall at local midnight and after sleep, then stops on unload', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 31, 23, 59, 59));
+    const fake = makeFakeProvider({ topics: [] });
+    const view = new DshHomeView(document.body, { design: makeFakeDesign().kit, provider: fake.provider });
+    view.load();
+    await view.whenIdle();
+    const day = () => view.el.querySelector<HTMLElement>('[data-dt2-today]')?.dataset.dt2Today;
+    expect(day()).toBe('2026-12-31');
+    await vi.advanceTimersByTimeAsync(1000);
+    await view.whenIdle();
+    expect(day()).toBe('2027-01-01');
+    expect(fake.spies.loadActivity).toHaveBeenCalledTimes(2);
+    expect(fake.spies.loadRecall).toHaveBeenCalledTimes(2);
+    vi.setSystemTime(new Date(2027, 0, 3, 8));
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await view.whenIdle();
+    expect(day()).toBe('2027-01-03');
+    expect(fake.spies.loadActivity).toHaveBeenCalledTimes(3);
+    view.unload();
+    vi.setSystemTime(new Date(2027, 0, 4, 8));
+    window.dispatchEvent(new Event('focus'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.spies.loadRecall).toHaveBeenCalledTimes(3);
   });
 
   it('keeps a single draft while archiving and bringing back the only course', async () => {

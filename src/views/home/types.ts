@@ -39,7 +39,7 @@ export interface HomeDataProvider {
   eraseTopic(sessionId: string): HomeMaybePromise<boolean | void>;
   openTopic(sessionId: string, target?: HomeOpenTarget): HomeMaybePromise<void>;
   openRecall(): HomeMaybePromise<void>;
-  openSample?(): HomeMaybePromise<void>;
+  openSample?(onChooseTopic: () => void): HomeMaybePromise<void>;
   getVoiceSummary?(): HomeVoiceSummary;
 }
 

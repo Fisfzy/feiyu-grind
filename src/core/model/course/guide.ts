@@ -26,7 +26,7 @@ import { readerLines } from './reading.js'
 import { examDay, scheduleOf, timingNote } from './schedule.js'
 import { MAX_ROUNDS } from './schema.js'
 import type { PointTries } from './slips.js'
-import { keepsGoingWrong, pointKey, pointTries, slipLine } from './slips.js'
+import { heardEnd, keepsGoingWrong, pointKey, pointTries, slipLine } from './slips.js'
 import { isSprint } from './sprint.js'
 import type { Course, CoursePhase, CourseView, LessonView, PauseView, PlanLesson, PointView, Quiz, QuizItem, QuizView } from './types.js'
 import { dayDate, dayNumber, isAgain, isNewcomer, localDay, pointParts, waysOf } from './types.js'
@@ -63,7 +63,7 @@ function marksOf(lesson: PlanLesson, taught: boolean, lecture: LectureView | und
   const { current } = lecture ? progressOf(lecture) : { current: undefined }
   const cursor = lecture?.lecture.cursor
   const reached = current ? lecture!.segments.filter(({ kind, dropped, seq }) => kind === 'lesson' && !dropped && seq <= current.seq) : []
-  const over = ({ id, steps }: LectureView['segments'][number]): boolean => id !== current?.id || (cursor?.segmentId === id && cursor.step >= steps.length - 1)
+  const over = (part: LectureView['segments'][number]): boolean => part.id !== current?.id || heardEnd(part, cursor)
   const all = lecture?.segments.filter(({ kind, dropped }) => kind === 'lesson' && !dropped) ?? []
   const extra = lecture?.segments.filter(({ kind, heard, dropped }) => kind === 'answer' && heard && !dropped) ?? []
   const marked = all.some(({ covers }) => covers?.length)

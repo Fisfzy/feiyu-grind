@@ -9,7 +9,9 @@ import type { RecallService } from '@/core/recall/RecallService';
 import { design, renderPageBar, resultPips } from '@/views/course/design';
 import { renderQuestionCard } from '@/views/course/questionCard';
 import { createLine } from '@/views/design/words';
+import { watchToday } from '@/views/home/today';
 import { createDiv, createEl, createSpan } from '@/views/shared/dom';
+import { buzzOnTap } from '@/views/shared/press';
 import type { RouteRenderer } from '@/views/shell/types';
 
 const ROUND_SIZE = 10;
@@ -68,12 +70,14 @@ export function createRecallPageRouteRenderer({ recall }: RecallPageRendererOpti
       className: 'dsh-grind-recall-page dt2-home dt2-recall-page', attrs: { 'data-dt2-root': 'recall' },
     }, doc));
     ctx.component.register(design.applyBackdrop(root));
+    ctx.component.register(buzzOnTap(root));
     renderPageBar(root, {
       owner: ctx.component, locale, title: zh ? '今日回顾' : 'Review today',
       levels: [{ at: 'home', label: zh ? '主页' : 'Home', go: home }],
     });
     const canvas = root.appendChild(createDiv({ className: 'dt2-course' }, doc));
     let disposed = false;
+    let nextDay = false;
     let epoch = 0;
     let scope: Component | undefined;
     let selected: Picked | null | undefined;
@@ -171,6 +175,7 @@ export function createRecallPageRouteRenderer({ recall }: RecallPageRendererOpti
             render(model);
           } finally {
             submitting = false;
+            if (nextDay) void load();
           }
         },
         onNext: () => {
@@ -211,6 +216,12 @@ export function createRecallPageRouteRenderer({ recall }: RecallPageRendererOpti
     const load = async (): Promise<void> => {
       if (submitting || disposed || ctx.signal.aborted) return;
       const ticket = ++epoch;
+      nextDay = false;
+      if (scope) ctx.component.removeChild(scope);
+      scope = undefined;
+      canvas.replaceChildren(createDiv({
+        className: 'dsh-grind-empty-note', text: zh ? '正在读取今日回顾…' : 'Loading reviews…', attrs: { role: 'status' },
+      }, doc));
       try {
         const requested = ctx.route.kind === 'review' ? ctx.route.cardId : undefined;
         const model = await recall.view(undefined, ctx.signal, requested);
@@ -226,9 +237,18 @@ export function createRecallPageRouteRenderer({ recall }: RecallPageRendererOpti
         render(model);
       } catch (error) {
         if (disposed || ctx.signal.aborted || ticket !== epoch) return;
-        canvas.replaceChildren(createDiv({ className: 'dsh-grind-error', text: toGrindError(error).message }, doc));
+        const errorView = createDiv({ className: 'dsh-grind-error', text: toGrindError(error).message, attrs: { role: 'alert' } }, doc);
+        scope = ctx.component.addChild(new Component());
+        ctx.controls.button(errorView, scope, {
+          text: zh ? '重试' : 'Retry', className: 'dt2-btn', onClick: () => void load(),
+        }).el.dataset.action = 'reload-recall';
+        canvas.replaceChildren(errorView);
       }
     };
+    ctx.component.register(watchToday(doc, () => {
+      if (submitting) nextDay = true;
+      else void load();
+    }));
     ctx.component.register(ctx.events.subscribe('recall:updated', () => {
       if (!submitting && !replies.length && selected === undefined) void load();
     }));

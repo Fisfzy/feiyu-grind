@@ -192,7 +192,8 @@ describe('the tray itself', () => {
     store.tickAll('b', true);
     expect(store.getSnapshot().books[0]?.selectedPages).toEqual([[1, 90]]);
     store.tickAll('b', false);
-    expect(store.getSnapshot().tray).toBe('pick');
+    expect(store.getSnapshot().tray).toBe('ready');
+    expect(store.getSnapshot().books[0]?.out).toBe(true);
     // Adding what is already there replaces it and keeps the order
     store.addBooks([book({ id: 'c', name: '改名.pdf', pages: 10 }), book({ id: 'b', name: '书.pdf', toc: tickedToc(toc(), true) })]);
     expect(store.getSnapshot().books.map((one) => one.name)).toEqual(['书.pdf', '改名.pdf']);

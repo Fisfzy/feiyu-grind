@@ -81,12 +81,18 @@ function fromText(pages: readonly BookPage[]): Mark[] {
   return zhDedup.length > main.length ? zhDedup : main
 }
 
-/** 幻灯片：每张最大的那行字就是题目。 */
+/** 整行只有公式，没有一个像样的词。`sin`、`lim` 这样的不算词。 */
+export const isFormula = (text: string): boolean => /[=≡≈≅≠<>≤≥∑∏∫√∂∇∞∈∉⊂∀∃⇒⇔±×^∣α-ωΓΔΘΛΣΦΨΩ]/.test(text) && !/\p{Script=Han}{2}/u.test(text) && !/[A-Za-z]{4}/.test(text)
+
+/** 幻灯片：每张最大的那行字就是题目。公式常常比标题还大，不能当题目；除了它只剩正文的，这一张没有题目，跟着上一张走。 */
 function fromSlides(pages: readonly BookPage[]): Mark[] {
+  const body = bodyHeight(pages)
   return pages.flatMap(({ lines }, i) => {
     const top = lines.filter(({ y }) => y < 0.55)
-    const big = Math.max(0, ...top.map(({ h }) => h))
-    const title = squeeze(top.filter(({ h }) => h > big * 0.92).slice(0, 2).map(lineText).join(' '))
+    const words = top.filter((line) => !isFormula(lineText(line)))
+    const big = Math.max(0, ...words.map(({ h }) => h))
+    const plain = big < body * 1.12 && top.some(({ h }) => h > big)
+    const title = squeeze((plain ? words.filter(({ y }) => y < 0.15).slice(0, 1) : words.filter(({ h }) => h > big * 0.92).slice(0, 2)).map(lineText).join(' '))
     return title.length >= 2 && !SKIP.test(title) ? [{ title: title.slice(0, 60), page: i + 1, level: 1 }] : []
   }).filter(({ title }, i, all) => bare(title) !== bare(all[i - 1]?.title ?? ''))
 }

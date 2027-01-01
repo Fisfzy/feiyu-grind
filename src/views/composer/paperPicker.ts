@@ -8,13 +8,16 @@ import { Component as ObsidianComponent } from 'obsidian';
 
 import type { GrindLocale } from '../../contracts/settings';
 import { ACCEPT, officeOf } from '../../core/model/book/formats';
-import { onlyWords, pageName } from '../../core/model/book/types';
+import { onlyWords, pageName, shortName } from '../../core/model/book/types';
 import type { DesignKit } from '../design/contracts';
 import { createDiv, createEl, createSpan } from '../shared/dom';
+import type { Found } from './folder';
+import { chosenFolder, sortFolder, walkFolders } from './folder';
+import { drawPages, editRange } from './pageRanges';
 import type { ComposerCopy } from './text';
 import { composerText } from './text';
 import type { ComposerSnapshot, ComposerStore } from './trayState';
-import { articlesIn, examsIn, leafKeys, MUCH, nodeAt, pagesIn, roleOf, selectedPagesOf, SHORT_TOC } from './trayState';
+import { articlesIn, booksIn, examsIn, leafKeys, leftOut, MUCH, nodeAt, pagesIn, roleOf, SHORT_TOC } from './trayState';
 import type {
   ComposerActions,
   ComposerBookItem,
@@ -345,7 +348,8 @@ class PaperCard {
       else {
         const count = pagesIn(book);
         const chosen = createSpan({}, this.doc);
-        if (lax && count === 0) chosen.textContent = lax === 'exam' ? books.exam.whole : books.article.whole;
+        if (!lax && leftOut(book)) chosen.textContent = books.leftOut;
+        else if (lax && count === 0) chosen.textContent = lax === 'exam' ? books.exam.whole : books.article.whole;
         else {
           // Nothing chosen stands out in amber
           if (count === 0) chosen.setAttribute('data-none', '');
@@ -383,7 +387,7 @@ class PaperCard {
     else if (!error) hint.after(createEl('p', { attrs: { role: 'alert' }, text: book.error }, this.doc));
     else if (error.textContent !== book.error) error.textContent = book.error;
     button.textContent = phase === 'scanning' ? copy.books.scan.reading : copy.books.scan.read(book.pages ?? 0);
-    button.disabled = typeof book.progress === 'number';
+    button.disabled = phase === 'scanning';
   }
 
   private drawProgress(book: ComposerBookItem, phase: Phase): void {
@@ -441,7 +445,7 @@ class PaperCard {
   private drawBody(book: ComposerBookItem, phase: Phase, role: ComposerBookRole, ctx: CardContext): void {
     const key =
       phase !== 'ready' ? ''
-      : role === 'book' ? (book.toc?.length ? 'toc' : 'pages')
+      : role === 'book' ? (book.toc?.length && !book.byPage ? 'toc' : 'pages')
       : role === 'exam' ? 'exam'
       : this.id === ctx.lastArticle ? 'article' : '';
     if (key !== this.bodyKey) {
@@ -453,7 +457,7 @@ class PaperCard {
         const toc = book.toc ?? [];
         this.toc = new TocView(this.doc, this.kit, book.id, countNodes(toc) <= SHORT_TOC);
         this.body = this.toc.el;
-      } else if (key === 'pages') this.body = createEl('p', { className: 'dt2-toc-pages' }, this.doc);
+      } else if (key === 'pages') this.body = createDiv({ className: 'dt2-toc-spans' }, this.doc);
       else if (key === 'exam') this.body = createDiv({ className: 'dt2-snips', attrs: { 'data-dt2-snips': '0' } }, this.doc);
       else if (key === 'article') this.body = createDiv({ className: 'dt2-snips', attrs: { 'data-dt2-pieces': '' } }, this.doc);
       if (this.body) this.el.appendChild(this.body);
@@ -462,11 +466,17 @@ class PaperCard {
     if (!body) return;
     const { copy, locale, lax } = ctx;
     const { books } = copy;
+    if (role === 'book' && book.toc?.length && book.pages) {
+      const toggle = body.querySelector('.dt2-range-mode') ?? body.appendChild(createEl('button', {
+        className: 'dt2-btn-link dt2-range-mode', attrs: { type: 'button', 'data-dt2-action': 'toggle-pages' },
+      }, this.doc));
+      toggle.textContent = book.byPage ? books.byChapter : books.byPage;
+    }
     if (this.toc) {
       const ask = lax === 'exam' ? books.exam.which : lax === 'article' ? books.article.lookup : book.kind === 'web' ? books.whichWeb : books.which;
       this.toc.update(book.toc ?? [], ask, book.kind, copy, locale);
     } else if (key === 'pages') {
-      this.drawPages(body, book, ctx);
+      drawPages(body, book, locale);
     } else if (key === 'exam') {
       body.querySelector(':scope > small')?.remove();
       body.replaceChildren(createEl('p', { text: books.exam.later }, this.doc));
@@ -476,37 +486,6 @@ class PaperCard {
     }
   }
 
-  private drawPages(body: HTMLElement, book: ComposerBookItem, { copy, locale }: CardContext): void {
-    const spans = selectedPagesOf(book);
-    const pages = book.pages ?? 0;
-    if (!pages || !spans.length) {
-      body.textContent = spans.map(([from, to]) => pageName(book, from, to, locale)).join(locale === 'zh' ? '、' : ', ');
-      return;
-    }
-    const { books } = copy;
-    // Keep the actual controls in place during draft edits and when tabbing between bounds.
-    if (body.lang !== locale || body.querySelectorAll('input').length !== spans.length * 2) {
-      body.lang = locale;
-      body.replaceChildren(createSpan({ text: books.noChapters }, this.doc));
-      for (const [index] of spans.entries()) {
-        const field = (edge: 'from' | 'to') => createEl('input', {
-          className: 'dt2-input',
-          attrs: { type: 'number', min: '1', 'aria-label': books[edge], 'data-range': String(index), 'data-edge': edge },
-        }, this.doc);
-        if (index > 0) body.append(locale === 'zh' ? '、' : ', ');
-        body.append(field('from'), createSpan({ text: books.until }, this.doc), field('to'));
-      }
-    }
-    const bounds = spans.flat();
-    body.querySelectorAll('input').forEach((input, index) => {
-      input.max = String(pages);
-      const value = String(bounds[index]);
-      if (input.defaultValue !== value) {
-        input.defaultValue = value;
-        input.value = value;
-      }
-    });
-  }
 }
 
 /* ---------------------------------------------------------------------------------------- the panels */
@@ -553,6 +532,9 @@ export class PaperPickerComponent extends ObsidianComponent {
 
   private readonly cards = new Map<string, PaperCard>();
   private list: HTMLUListElement | undefined;
+  private folder: { beside: readonly File[]; skipped: number } | undefined;
+  private folderNote: HTMLParagraphElement | undefined;
+  private missingNote: HTMLParagraphElement | undefined;
   private muchNote: HTMLParagraphElement | undefined;
   private seen = 0;
   /** Batches of files the host is still reading; while there are any, starting waits. */
@@ -643,6 +625,7 @@ export class PaperPickerComponent extends ObsidianComponent {
     this.closeWeb();
     this.closeVault();
     this.turn += 1;
+    this.clearFolder();
     this.isLoaded = false;
     this.el.remove();
     super.onunload();
@@ -661,10 +644,46 @@ export class PaperPickerComponent extends ObsidianComponent {
     const ctx: CardContext = { copy, locale, lax, lastExam: exams.at(-1)?.id, lastArticle: articles.at(-1)?.id };
     this.drawCards(books, ctx);
     this.drawMuch(books, copy);
+    const missing = !lax && books.length > 1 ? booksIn(books).filter(book => !leftOut(book) && pagesIn(book) === 0) : [];
+    this.missingNote = this.line(this.missingNote, !!missing.length, 'dt2-papers-note', copy.books.unpicked(missing.map(book => shortName(book.name, 16))), 'status');
+    if (this.missingNote) this.missingNote.dataset.dt2Unpicked = String(missing.length);
+    const { beside = [], skipped = 0 } = this.folder ?? {};
+    this.folderNote = this.line(this.folderNote, !!(beside.length || skipped), 'dt2-papers-note', skipped ? copy.books.skipped(skipped) : '', 'status');
+    if (this.folderNote && beside.length) {
+      this.folderNote.append(' ' + copy.books.beside(beside.length) + ' ', createEl('button', {
+        className: 'dt2-btn-link', text: copy.books.takeBeside(beside.length),
+        attrs: { type: 'button', 'data-dt2-action': 'take-beside' },
+      }, this.el.ownerDocument));
+    }
     this.drawRow(snapshot, copy);
     this.drawWeb();
     this.drawVault(copy);
-    lineUp(this.el, [this.list, this.muchNote, this.row, this.web?.wrap, this.vault?.wrap]);
+    lineUp(this.el, [this.list, this.muchNote, this.missingNote, this.folderNote, this.row, this.web?.wrap, this.vault?.wrap]);
+  }
+
+  clearFolder(): void {
+    this.folder = undefined;
+  }
+
+  async dropFolders(entries: readonly FileSystemEntry[]): Promise<void> {
+    this.setPending(this.pending + 1);
+    try {
+      const found = await walkFolders(entries);
+      if (this.isLoaded) await this.attachFolderFiles(found);
+    } finally {
+      this.setPending(this.pending - 1);
+    }
+  }
+
+  private async attachFolderFiles(found: readonly Found[]): Promise<void> {
+    const { docs, photos, beside, skipped } = sortFolder(found);
+    this.folder = { beside, skipped };
+    this.render();
+    await this.attachFiles(docs.map(({ file }) => file));
+    for (const album of photos) {
+      if (!this.isLoaded) return;
+      await this.attachFiles(album.files);
+    }
   }
 
   /** Local files, chosen or dropped. Each comes back as a book on the tray. */
@@ -688,7 +707,7 @@ export class PaperPickerComponent extends ObsidianComponent {
     const recognize = this.actions.onRecognizeScan?.bind(this.actions);
     if (!recognize || this.isLocked()) return;
     const book = this.store.getSnapshot().books.find((one) => one.id === bookId);
-    if (!book || book.status !== 'scan' || book.progress !== undefined) return;
+    if (!book || book.status !== 'scan' || phaseOf(book) === 'scanning') return;
     this.store.updateBook({ ...book, progress: 0.05, error: undefined });
     try {
       const updated = await recognize(book);
@@ -706,6 +725,7 @@ export class PaperPickerComponent extends ObsidianComponent {
   async dropFiles(files: readonly File[]): Promise<void> {
     const course = this.importCourse ? files.find(isCourseFile) : undefined;
     if (course) await this.importCourse?.(course);
+    else if (files.some(file => file.webkitRelativePath)) await this.attachFolderFiles(chosenFolder(files));
     else await this.attachFiles(files);
   }
 
@@ -1112,6 +1132,13 @@ export class PaperPickerComponent extends ObsidianComponent {
       return;
     }
     switch (pressed) {
+      case 'take-beside': {
+        if (!this.folder?.beside.length) return;
+        const { beside, skipped } = this.folder;
+        this.folder = { beside: [], skipped };
+        void this.attachFiles(beside);
+        return;
+      }
       case 'put-papers':
         this.fileInput.click();
         return;
@@ -1133,6 +1160,19 @@ export class PaperPickerComponent extends ObsidianComponent {
           this.actions.onRemoveBook?.(card.id);
         }
         return;
+      case 'add-span':
+      case 'drop-span':
+      case 'toggle-pages': {
+        const book = this.store.getSnapshot().books.find(one => one.id === card?.id);
+        if (!book) return;
+        if (pressed === 'toggle-pages' && book.byPage) {
+          this.store.updateBook({ ...book, byPage: false });
+          return;
+        }
+        const ranges = editRange(book, target);
+        if (ranges) this.store.setRanges(book, ranges);
+        return;
+      }
       case 'tick-all': {
         const toc = card ? this.store.getSnapshot().books.find((one) => one.id === card.id)?.toc : undefined;
         if (card && toc) this.store.tickAll(card.id, nothingTicked(toc));
@@ -1157,7 +1197,8 @@ export class PaperPickerComponent extends ObsidianComponent {
     if (target === this.fileInput) {
       const files = [...(target.files ?? [])];
       target.value = '';
-      void this.attachFiles(files);
+      if (files.some(file => file.webkitRelativePath)) void this.attachFolderFiles(chosenFolder(files));
+      else void this.attachFiles(files);
       return;
     }
     if (target === this.courseInput) {
@@ -1169,18 +1210,9 @@ export class PaperPickerComponent extends ObsidianComponent {
     if (target.matches('.dt2-toc-pages > input[type="number"]')) {
       const id = this.cardOf(target)?.id;
       const book = this.store.getSnapshot().books.find((one) => one.id === id);
-      if (!book?.pages || book.toc?.length) return;
-      const spans = selectedPagesOf(book);
-      const index = Number(target.dataset.range);
-      const range = spans[index];
-      if (!range) return;
-      const start = target.dataset.edge === 'from';
-      const value = Number.isFinite(target.valueAsNumber)
-        ? Math.min(book.pages, Math.max(1, Math.round(target.valueAsNumber)))
-        : range[start ? 0 : 1];
-      target.value = String(value);
-      spans[index] = start ? [value, Math.max(value, range[1])] : [Math.min(range[0], value), value];
-      this.store.updateBook({ ...book, selectedPages: spans });
+      if (!book?.pages || (book.toc?.length && !book.byPage)) return;
+      const spans = editRange(book, target);
+      if (spans) this.store.setRanges(book, spans);
       return;
     }
     // Notes ticked in the vault panel

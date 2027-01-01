@@ -103,6 +103,18 @@ describe('Shelf grouping, filter, search and expand', () => {
 });
 
 describe('Shelf menu actions: pin, rename, away, remove, restore and erase', () => {
+  it('returns focus to the matching opener when Escape closes menu or confirmation', () => {
+    const { shelf } = mountShelf([makeTopic('one'), makeTopic('two')]);
+    for (const confirm of [false, true]) {
+      openMenuFor(shelf, 'two');
+      if (confirm) shelf.el.querySelector<HTMLButtonElement>('[data-dt2-do="trash"]')!.click();
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(shelf.el.querySelector('.dt2-menu')).toBeNull();
+      expect(document.activeElement).toBe(shelf.el.querySelector('[data-dt2-manage="two"]'));
+    }
+    shelf.unload();
+  });
+
   function openMenuFor(shelf: Shelf, sessionId: string): void {
     const rowBtn = shelf.el.querySelector(`[data-dt2-topic="${sessionId}"]`);
     const row = rowBtn?.closest('li');

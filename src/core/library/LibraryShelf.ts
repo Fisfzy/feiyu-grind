@@ -29,6 +29,7 @@ import {
   transformWikilinksOutsideMath,
   wordsOf,
 } from './markdown';
+import { renamed, settledIndex } from './rename';
 import { picksForChapterNumbers, resolveChapterSelection, validatePicks } from './selection';
 import type {
   ChapterSelectionInput,
@@ -166,7 +167,7 @@ export class LibraryShelf {
 
   async listBooks(signal?: AbortSignal): Promise<readonly LibraryBook[]> {
     this.assertOpen();
-    const books = await this.repository.listBooks(signal);
+    const books = (await this.repository.listBooks(signal)).map(settledIndex);
     for (const book of books) this.access.rememberBook(book);
     return [...books].sort((a, b) => b.addedAt.localeCompare(a.addedAt) || a.name.localeCompare(b.name, 'zh-Hans-CN'));
   }
@@ -174,8 +175,10 @@ export class LibraryShelf {
   async getBook(bookId: string, signal?: AbortSignal): Promise<LibraryBook | null> {
     this.assertOpen();
     const snapshot = await this.repository.loadBook(bookId, signal);
-    if (snapshot) this.access.rememberBook(snapshot.value);
-    return snapshot?.value ?? null;
+    if (!snapshot) return null;
+    const book = settledIndex(snapshot.value);
+    this.access.rememberBook(book);
+    return book;
   }
 
   async requireBook(bookId: string, signal?: AbortSignal): Promise<LibraryBook> {
@@ -457,7 +460,7 @@ export class LibraryShelf {
       const snapshot = await this.repository.loadBook(bookId, signal);
       if (!snapshot) throw new GrindError('not_found', `书架中没有资料：${bookId}`);
       const validated = validatePicks(picks, snapshot.value.pages);
-      const next: LibraryBook = { ...snapshot.value, picks: validated };
+      const next: LibraryBook = { ...settledIndex(snapshot.value), picks: validated };
       try {
         const saved = await this.repository.saveBook(bookId, next, snapshot.revision, signal);
         this.access.rememberBook(saved.value);
@@ -769,8 +772,18 @@ export class LibraryShelf {
     if (!snapshot) return null;
     const text = await this.repository.loadBookText(id, signal);
     if (!text) return null;
-    this.access.rememberBook(snapshot.value);
-    return snapshot.value;
+    const updated = renamed(settledIndex(snapshot.value), text.value);
+    if (updated !== snapshot.value) {
+      try {
+        await this.repository.saveBook(id, updated, snapshot.revision, signal);
+      } catch (error) {
+        if (!GrindError.is(error) || error.code !== 'revision_conflict') throw error;
+        // A simultaneous reimport or edit wins. Never overwrite its picks.
+        return this.getBook(id, signal);
+      }
+    }
+    this.access.rememberBook(updated);
+    return updated;
   }
 
   private async persistNewBook(

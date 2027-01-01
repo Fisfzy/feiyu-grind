@@ -42,6 +42,12 @@ export interface ComposerBookItem {
   readonly pages?: number | undefined;
   /** Without a table of contents, the editable range defaults to the whole item. */
   readonly toc?: readonly ComposerTocNode[] | undefined;
+  /** Keep editable ranges separate from the merged selection, including when adjacent. */
+  readonly ranges?: readonly ComposerPageSpan[] | undefined;
+  readonly byPage?: boolean | undefined;
+  /** Explicitly cleared by the learner, distinct from an untouched table of contents. */
+  readonly out?: boolean | undefined;
+  readonly shift?: number | undefined;
   /** The sheets to learn. Follows the ticks when there is a table of contents. */
   readonly selectedPages?: readonly ComposerPageSpan[] | undefined;
   /** Why it could not be read, shown under its name. */

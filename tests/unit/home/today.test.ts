@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ActivityDay } from '../../../src/core/model/study';
 import { RELEASES, serial } from '../../../src/views/home/releases';
 import { progressText, quoteOf, resumeText, studyText, whenText } from '../../../src/views/home/text';
-import { levelOf, Today } from '../../../src/views/home/today';
+import { levelOf, shortDate, Today } from '../../../src/views/home/today';
 import { fixedNow, makeCourse, makeFakeDesign, makeTopic } from './helpers';
 
 function mountToday(design = makeFakeDesign(), activity: { firstAt: string | null; days: readonly ActivityDay[] } | null = null) {
@@ -20,6 +20,12 @@ afterEach(() => {
 });
 
 describe('home Today and Releases', () => {
+  it('includes the year only across a year boundary and abbreviates English months', () => {
+    const then = new Date(2026, 11, 1);
+    expect(shortDate(then, 'en', new Date(2027, 0, 1))).toBe('Dec 1, 2026');
+    expect(shortDate(then, 'zh', new Date(2027, 0, 1))).toBe('2026年12月1日');
+    expect(shortDate(then, 'en', new Date(2026, 11, 9))).toBe('Dec 1');
+  });
   it('computes five activity levels with double weight for answers', () => {
     expect(levelOf(undefined)).toBe(0);
     expect(levelOf({ date: '2026-12-31', steps: 0, answers: 0 })).toBe(0);

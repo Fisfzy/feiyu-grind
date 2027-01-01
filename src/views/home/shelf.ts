@@ -226,7 +226,7 @@ export class JustRemoved extends Component {
     this.design = options.design;
     this.el = make(this.doc, 'div', 'dt2-removed');
     this.el.setAttribute('role', 'status');
-    this.register(() => this.clearTimer());
+    this.register(() => this.hide());
     onClick(this, this.el, (event) => {
       const target = event.target;
       if (!(target instanceof Element) || !target.closest('[data-dt2-action="undo-remove"]')) return;
@@ -242,7 +242,20 @@ export class JustRemoved extends Component {
     return this.topic?.sessionId ?? null;
   }
 
+  showUnsaved(): void {
+    this.hide();
+    this.el.setAttribute('role', 'alert');
+    this.el.classList.add('dt2-error');
+    this.el.dataset.dt2Unsaved = '';
+    this.el.textContent = this.copy.removing.unsaved;
+    this.host.appendChild(this.el);
+    this.timer = window.setTimeout(() => this.hide(), UNDO_SHOWN_MS);
+  }
+
   show(topic: StudyTopic): void {
+    this.el.setAttribute('role', 'status');
+    this.el.classList.remove('dt2-error');
+    delete this.el.dataset.dt2Unsaved;
     this.clearTimer();
     this.topic = topic;
     const doc = this.doc;
@@ -285,6 +298,7 @@ export interface ShelfOptions {
   readonly onRemoved?: (topic: StudyTopic) => void;
   readonly onRestored?: (sessionId: string) => void;
   readonly onDismissRemoved?: () => void;
+  readonly onUnsaved?: () => void;
 }
 
 export class Shelf extends Component {
@@ -296,7 +310,7 @@ export class Shelf extends Component {
   private readonly locale: 'zh' | 'en';
   private readonly copy: StudyCopy;
   private readonly nowFn: () => Date;
-  private readonly callbacks: Pick<ShelfOptions, 'onTopicsChange' | 'onRemoved' | 'onRestored' | 'onDismissRemoved'>;
+  private readonly callbacks: Pick<ShelfOptions, 'onTopicsChange' | 'onRemoved' | 'onRestored' | 'onDismissRemoved' | 'onUnsaved'>;
 
   private topics: readonly StudyTopic[];
   private chosen: ShelfKind | undefined;
@@ -334,6 +348,7 @@ export class Shelf extends Component {
       ...(options.onTopicsChange ? { onTopicsChange: options.onTopicsChange } : {}),
       ...(options.onRemoved ? { onRemoved: options.onRemoved } : {}),
       ...(options.onRestored ? { onRestored: options.onRestored } : {}),
+      ...(options.onUnsaved ? { onUnsaved: options.onUnsaved } : {}),
       ...(options.onDismissRemoved ? { onDismissRemoved: options.onDismissRemoved } : {}),
     };
 
@@ -556,6 +571,7 @@ export class Shelf extends Component {
 
   private rollback(previous: readonly StudyTopic[]): void {
     if (this.disposed) return;
+    this.callbacks.onUnsaved?.();
     this.topics = previous;
     this.renderHeader();
     this.renderResults();

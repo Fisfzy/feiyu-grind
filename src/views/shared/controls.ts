@@ -224,6 +224,9 @@ export function createShellControls(): ShellControlFactory {
     },
 
     select(parent, owner, options) {
+      const describe = (el: HTMLSelectElement): void => {
+        el.title = el.selectedOptions[0]?.textContent ?? '';
+      };
       const onChange = options.onChange;
       if (NativeControls.DropdownComponent) {
         const component = new NativeControls.DropdownComponent(parent);
@@ -232,12 +235,17 @@ export function createShellControls(): ShellControlFactory {
         const selectEl = component.selectEl;
         selectEl.classList.add(grindClass('select'));
         withAriaLabel(selectEl, options.ariaLabel);
-        if (onChange) owner.registerDomEvent(selectEl, 'change', () => onChange(selectEl.value));
+        describe(selectEl);
+        owner.registerDomEvent(selectEl, 'change', () => {
+          describe(selectEl);
+          onChange?.(selectEl.value);
+        });
         return {
           el: selectEl,
           getValue: () => component.getValue(),
           setValue: (value) => {
             component.setValue(value);
+            describe(selectEl);
           },
           setDisabled: (disabled) => { component.setDisabled(disabled); },
         };
@@ -249,12 +257,17 @@ export function createShellControls(): ShellControlFactory {
       if (options.value !== undefined) selectEl.value = options.value;
       withAriaLabel(selectEl, options.ariaLabel);
       parent.appendChild(selectEl);
-      if (onChange) owner.registerDomEvent(selectEl, 'change', () => onChange(selectEl.value));
+      describe(selectEl);
+      owner.registerDomEvent(selectEl, 'change', () => {
+        describe(selectEl);
+        onChange?.(selectEl.value);
+      });
       return {
         el: selectEl,
         getValue: () => selectEl.value,
         setValue: (value) => {
           selectEl.value = value;
+          describe(selectEl);
         },
         setDisabled: (disabled) => {
           selectEl.disabled = disabled;
