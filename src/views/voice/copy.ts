@@ -190,14 +190,15 @@ export const RETELL_COPY = {
 
 export function troubleMessageForKey(locale: 'zh' | 'en', problem: string, detail?: string): string {
   const zh = locale === 'zh';
+  const extra = detail ? ` (${detail.slice(0, 160)})` : '';
   switch (problem) {
-    case 'no-account': return zh ? '未配置对应服务的 API Key（SecretStorage）。' : 'API key missing in SecretStorage.';
-    case 'no-balance': return zh ? '服务余额不足（费用问题），请充值或改用其他声音。' : 'Provider balance insufficient. Top up or switch voice.';
-    case 'busy': return zh ? '合成服务正忙或限流。' : 'Synthesis service busy or rate-limited.';
-    case 'offline': return zh ? '连不上合成服务，请检查网络或服务地址。' : 'Cannot reach synthesis service.';
-    case 'timeout': return zh ? '合成超时。' : 'Synthesis timed out.';
+    case 'no-account': return `${zh ? '未配置对应服务的 API Key（SecretStorage）或 Key 无效。' : 'API key missing in SecretStorage or rejected.'}${extra}`;
+    case 'no-balance': return `${zh ? '服务余额不足（费用问题），请充值或改用其他声音。' : 'Provider balance insufficient. Top up or switch voice.'}${extra}`;
+    case 'busy': return `${zh ? '合成服务正忙或限流。' : 'Synthesis service busy or rate-limited.'}${extra}`;
+    case 'offline': return `${zh ? '连不上合成服务，请检查网络或服务地址。' : 'Cannot reach synthesis service.'}${extra}`;
+    case 'timeout': return `${zh ? '合成超时。' : 'Synthesis timed out.'}${extra}`;
     case 'cancelled': return zh ? '已取消。' : 'Cancelled.';
-    case 'not-configured': return zh ? '音色或端点尚未正确配置。' : 'Voice or endpoint not configured.';
+    case 'not-configured': return `${zh ? '音色或端点尚未正确配置。' : 'Voice or endpoint not configured.'}${extra}`;
     default: return detail ? `${zh ? '合成失败' : 'Synthesis failed'}: ${detail.slice(0, 160)}` : (zh ? '合成失败。' : 'Synthesis failed.');
   }
 }

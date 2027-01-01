@@ -18,6 +18,7 @@ import type {
   OpenAiTtsEndpointView,
   TtsConfig,
 } from '../model/tts-types';
+import { kindOf } from '../model/voices/kinds';
 import { detectAudioFormat } from './audio';
 import type { VoiceSecrets } from './keys';
 
@@ -39,11 +40,28 @@ export function makeVoiceId(prefix: string): string {
   return `${prefix}-${randomBytes(4).toString('hex')}`;
 }
 
+export function isSecretExtraField(id: string): boolean {
+  return /^(?:apikey|secret|secretkey)$/i.test(id);
+}
+
+export function secretExtraFieldIds(kindId: string | undefined): readonly string[] {
+  const fromKind = (kindOf(kindId)?.fields ?? []).map((field) => field.id).filter(isSecretExtraField);
+  return [...new Set(['apikey', ...fromKind])];
+}
+
+function stripEndpointSecrets(endpoint: OpenAiTtsEndpoint): OpenAiTtsEndpoint {
+  const { apiKey: _apiKey, extra, ...rest } = endpoint;
+  const cleanExtra = Object.fromEntries(
+    Object.entries(extra ?? {}).filter(([key, value]) => !isSecretExtraField(key) && value !== undefined),
+  );
+  return { ...rest, ...(Object.keys(cleanExtra).length > 0 ? { extra: cleanExtra } : {}) };
+}
+
 function withoutKeys(config: TtsConfig): TtsConfig {
   return {
     v: 1,
     gptsovits: { ...config.gptsovits, apiKey: undefined },
-    openai: config.openai.map(({ apiKey: _apiKey, ...rest }) => rest),
+    openai: config.openai.map(stripEndpointSecrets),
   };
 }
 
@@ -98,9 +116,23 @@ export class VoiceConfigStore {
         raw.gptsovits = strip(raw.gptsovits as Record<string, unknown>, 'apiKey');
       }
       if (Array.isArray(raw.openai)) {
-        raw.openai = (raw.openai as unknown[]).map((item: unknown) =>
-          item && typeof item === 'object' ? strip(item as Record<string, unknown>, 'apiKey') : item,
-        );
+        raw.openai = (raw.openai as unknown[]).map((item: unknown) => {
+          if (!item || typeof item !== 'object') return item;
+          const record = strip(item as Record<string, unknown>, 'apiKey');
+          if (record.extra && typeof record.extra === 'object' && !Array.isArray(record.extra)) {
+            const extra: Record<string, unknown> = { ...(record.extra as Record<string, unknown>) };
+            const id = typeof record.id === 'string' ? record.id : '';
+            for (const key of Object.keys(extra)) {
+              if (!isSecretExtraField(key)) continue;
+              const value = extra[key];
+              if (id && typeof value === 'string' && value.trim()) this.secrets.setEndpointExtraSecret(id, key, value);
+              delete extra[key];
+            }
+            if (Object.keys(extra).length > 0) record.extra = extra;
+            else delete record.extra;
+          }
+          return record;
+        });
       }
       this.#config = TtsConfigSchema.parse(raw);
       void force;
@@ -117,8 +149,17 @@ export class VoiceConfigStore {
       v: 1,
       gptsovits: { ...this.#config.gptsovits, ...(key ? { apiKey: key } : {}) },
       openai: this.#config.openai.map((endpoint) => {
-        const own = this.secrets.openAiKey(endpoint.id);
-        return { ...endpoint, ...(own ? { apiKey: own } : {}) };
+        const own = this.mainKeyFor(endpoint.kind, endpoint.id);
+        const extra = { ...(endpoint.extra ?? {}) };
+        for (const field of secretExtraFieldIds(endpoint.kind)) {
+          const secret = this.secrets.endpointExtraSecret(endpoint.id, field);
+          if (secret) extra[field] = secret;
+        }
+        return {
+          ...endpoint,
+          ...(own ? { apiKey: own } : {}),
+          ...(Object.keys(extra).length > 0 ? { extra } : {}),
+        };
       }),
     };
   }
@@ -212,7 +253,11 @@ export class VoiceConfigStore {
       voice: voice.voice,
       ...(voice.model?.trim() ? { model: voice.model.trim() } : {}),
     }));
-    const endpoint = OpenAiTtsEndpointSchema.parse({ ...input, id, apiKey: undefined, voices });
+    for (const [field, value] of Object.entries(input.extra ?? {})) {
+      if (isSecretExtraField(field) && value.trim()) this.secrets.setEndpointExtraSecret(id, field, value.trim());
+    }
+    const cleanInput = stripEndpointSecrets({ ...input, id, apiKey: undefined, voices, name: input.name, model: input.model, responseFormat: input.responseFormat, baseUrl: input.baseUrl });
+    const endpoint = OpenAiTtsEndpointSchema.parse({ ...cleanInput, apiKey: undefined, voices });
     const openai = existing
       ? this.#config.openai.map((one) => (one.id === id ? endpoint : one))
       : [...this.#config.openai, endpoint];
@@ -222,9 +267,14 @@ export class VoiceConfigStore {
 
   async deleteOpenAiEndpoint(id: string): Promise<boolean> {
     await this.reload();
-    if (!this.#config.openai.some((one) => one.id === id)) return false;
+    const target = this.#config.openai.find((one) => one.id === id);
+    if (!target) return false;
     await this.#write({ ...this.#config, openai: this.#config.openai.filter((one) => one.id !== id) });
     this.secrets.setOpenAiKey('', id);
+    this.secrets.setEndpointKey(id, '');
+    for (const field of secretExtraFieldIds(target.kind)) {
+      this.secrets.setEndpointExtraSecret(id, field, '');
+    }
     return true;
   }
 
@@ -254,8 +304,12 @@ export class VoiceConfigStore {
   toOpenAiViews(): OpenAiTtsEndpointView[] {
     return this.#config.openai.map(({ apiKey: _apiKey, ...rest }) => ({
       ...rest,
-      hasKey: this.secrets.openAiKey(rest.id) !== null,
+      hasKey: this.mainKeyFor(rest.kind, rest.id) !== null,
     }));
+  }
+
+  mainKeyFor(kind: string | undefined, id: string): string | null {
+    return !kind || kind === 'openai-like' ? this.secrets.openAiKey(id) : this.secrets.endpointKey(id);
   }
 
   async #write(next: TtsConfig): Promise<void> {

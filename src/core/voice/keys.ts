@@ -16,6 +16,12 @@ export function openAiEndpointSecretId(endpointId: string): string {
   return `openai-tts-${clean || 'default'}`;
 }
 
+export function serviceExtraSecretId(endpointId: string, field: string): string {
+  const cleanEndpoint = endpointId.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  const cleanField = field.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
+  return `tts-extra-${cleanEndpoint || 'default'}-${cleanField || 'field'}`;
+}
+
 /** Reads API keys exclusively from Obsidian SecretStorage; keys never enter config files. */
 export class VoiceSecrets {
   constructor(private readonly storage: SecretStorageLike | undefined) {}
@@ -60,6 +66,23 @@ export class VoiceSecrets {
 
   setGptSovitsKey(value: string): void {
     this.storage?.setSecret(VOICE_SECRET_IDS.gptSovitsApiKey, value.trim());
+  }
+
+  /** Endpoint-specific key only, with no fallback to the legacy global OpenAI key. */
+  endpointKey(endpointId: string): string | null {
+    return this.read(openAiEndpointSecretId(endpointId));
+  }
+
+  setEndpointKey(endpointId: string, value: string): void {
+    this.storage?.setSecret(openAiEndpointSecretId(endpointId), value.trim());
+  }
+
+  endpointExtraSecret(endpointId: string, field: string): string | null {
+    return this.read(serviceExtraSecretId(endpointId, field));
+  }
+
+  setEndpointExtraSecret(endpointId: string, field: string, value: string): void {
+    this.storage?.setSecret(serviceExtraSecretId(endpointId, field), value.trim());
   }
 
   secretValues(): readonly string[] {

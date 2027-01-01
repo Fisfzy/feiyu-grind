@@ -12,7 +12,8 @@ import {
   isAllowedTtsUrl,
   OPENAI_FORMATS,
   SAFE_TTS_ID,
-} from './tts-types.js'
+} from './tts-types'
+import { kindOf } from './voices/kinds'
 
 export type { CommunityEntry, CommunityJobView, GptSovitsConfig, GptSovitsDevice, GptSovitsInstallJobView, GptSovitsLang, GptSovitsMirror, GptSovitsPhase, GptSovitsPipMirror, GptSovitsStatus, GptSovitsVersion, GptSovitsView, GptSovitsVoice, GptSovitsVoiceView, InstallJobState, OpenAiAudioFormat, OpenAiTtsEndpoint, OpenAiTtsEndpointView, OpenAiTtsVoice, ParsedVoiceChoice, SetupCheckView, TtsConfig, TtsProvider, TtsStateView } from './tts-types.js'
 export { GPTSOVITS_DEVICES, GPTSOVITS_INSTALLABLE, GPTSOVITS_LANGS, GPTSOVITS_MIRRORS, GPTSOVITS_PIP_MIRRORS, GPTSOVITS_VERSIONS, inferVoiceVersion, isAllowedTtsUrl, isLocalOrLanHost, OPENAI_FORMATS, parseVoiceChoice,PIP_MIRROR_URLS, SAFE_TTS_ID, TTS_PROVIDERS, VOICE_PREF_RE } from './tts-types.js'
@@ -59,12 +60,17 @@ export const OpenAiTtsVoiceSchema = z.object({
   model: z.string().trim().max(160).optional(),
 })
 
+export const VoiceKindSchema = z.string().refine((id) => kindOf(id) !== undefined, { error: 'unknown voice service' })
+export const VoiceExtraSchema = z.record(z.string().regex(/^[a-zA-Z]{1,24}$/), z.string().max(4000))
+
 export const OpenAiTtsEndpointSchema = z.object({
   id: z.string().regex(SAFE_TTS_ID),
+  kind: z.string().max(40).optional(),
+  extra: VoiceExtraSchema.optional(),
   name: z.string().trim().min(1).max(80),
   baseUrl: TtsUrlSchema,
-  apiKey: z.string().trim().max(400).optional(),
-  model: z.string().trim().min(1).max(160).default('tts-1'),
+  apiKey: z.string().trim().max(4000).optional(),
+  model: z.string().trim().max(160).default('tts-1'),
   responseFormat: z.enum(OPENAI_FORMATS).default('wav'),
   voices: z.array(OpenAiTtsVoiceSchema).max(64).default([]),
 })

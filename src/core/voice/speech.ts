@@ -3,13 +3,16 @@ import { createHash } from 'node:crypto';
 import { CLOUD_VOICES } from '../model/lecture/timing';
 import { isAllowedTtsUrl, parseVoiceChoice } from '../model/tts';
 import type { OpenAiTtsEndpoint, OpenAiTtsVoice } from '../model/tts-types';
-import { EXT_BY_MIME, fixLength, looksLikeAudio, MIME_BY_FORMAT } from './audio';
+import type { VoiceRow } from '../model/voices/kind';
+import { EXT_BY_MIME, fixLength, MIME_BY_FORMAT } from './audio';
 import { type AudioCacheLike, type AudioClip, MemoryAudioCache } from './cache';
 import type { VoiceConfigStore } from './configStore';
-import { SpeechError } from './errors';
+import { redactSecrets, SpeechError } from './errors';
 import type { GptSovitsRuntime, QueuePriority } from './gptsovits';
 import type { VoiceSecrets } from './keys';
-import { headerValue, requestUrlTransport, sleepWithSignal, type VoiceTransport } from './transport';
+import { say, VoiceFault,voicesFrom } from './services/index';
+import { openAiSpeechUrl as serviceOpenAiSpeechUrl } from './services/openai';
+import { requestUrlTransport, sleepWithSignal, type VoiceTransport } from './transport';
 
 export const DEEPSEEK_TTS_ENDPOINT = 'https://api.deepseek.com/v1/tools/tts';
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -29,10 +32,17 @@ const PROBLEMS: Readonly<Record<number, SpeechProblem>> = {
 type SpeechProblem = SpeechError['code'];
 
 export function openAiSpeechUrl(baseUrl: string): string {
-  const clean = baseUrl.trim().replace(/\/+$/, '');
-  if (clean.endsWith('/audio/speech')) return clean;
-  if (clean.endsWith('/v1')) return `${clean}/audio/speech`;
-  return `${clean}/v1/audio/speech`;
+  return serviceOpenAiSpeechUrl(baseUrl);
+}
+
+export interface ServiceVoiceRequest {
+  readonly kind?: string | undefined;
+  readonly baseUrl: string;
+  readonly apiKey?: string | undefined;
+  readonly extra?: Readonly<Record<string, string>> | undefined;
+  readonly model: string;
+  readonly responseFormat: OpenAiTtsEndpoint['responseFormat'];
+  readonly id?: string | undefined;
 }
 
 export interface SpeakChoiceOptions {
@@ -123,12 +133,14 @@ export class Speech {
     }
 
     if (parsed.provider === 'openai') {
-      const endpoint = this.#requireStore().config.openai.find((one) => one.id === parsed.endpointId);
+      const store = this.#requireStore();
+      await store.reload();
+      const endpoint = store.configWithKeys().openai.find((one) => one.id === parsed.endpointId);
       const voice = endpoint?.voices.find((one) => one.id === parsed.voiceId);
-      if (!endpoint || !voice) throw new SpeechError('not-configured', 'OpenAI TTS voice not found');
+      if (!endpoint || !voice) throw new SpeechError('not-configured', 'Voice service endpoint or voice not found');
       const model = voice.model || endpoint.model;
       const contentType = MIME_BY_FORMAT[endpoint.responseFormat];
-      const fingerprint = JSON.stringify(['openai', endpoint.baseUrl, model, voice.voice, endpoint.responseFormat, clean]);
+      const fingerprint = JSON.stringify(['openai', endpoint.kind ?? '', endpoint.baseUrl, endpoint.extra ?? {}, model, voice.voice, endpoint.responseFormat, clean]);
       return this.#cached(
         fingerprint,
         contentType,
@@ -141,11 +153,15 @@ export class Speech {
   }
 
   async testOpenAiEndpoint(endpoint: OpenAiTtsEndpoint, voice?: OpenAiTtsVoice, signal?: AbortSignal): Promise<{ ok: boolean; ms: number; bytes?: number; code?: string; detail?: string }> {
-    const target = voice ?? endpoint.voices[0];
+    const stored = this.store?.configWithKeys().openai.find((one) => one.id === endpoint.id);
+    const resolved: OpenAiTtsEndpoint = stored
+      ? { ...stored, ...(endpoint.apiKey ? { apiKey: endpoint.apiKey } : {}), extra: { ...(stored.extra ?? {}), ...(endpoint.extra ?? {}) } }
+      : endpoint;
+    const target = voice ?? resolved.voices[0];
     if (!target) return { ok: false, ms: 0, code: 'not-configured', detail: 'no voice configured' };
     const start = Date.now();
     try {
-      const clip = await this.#synthesizeOpenAi(endpoint, target, 'Hello.', signal);
+      const clip = await this.#synthesizeOpenAi(resolved, target, 'Hello.', signal);
       return { ok: true, ms: Date.now() - start, bytes: clip.audio.byteLength };
     } catch (error) {
       const code = error instanceof SpeechError ? error.code : 'failed';
@@ -284,61 +300,89 @@ export class Speech {
     }
   }
 
+  /** 拉取一家服务的全部音色列表；草稿未重新填 Key 时复用已存于 SecretStorage 的 Key。 */
+  async listServiceVoices(service: ServiceVoiceRequest, locale: 'zh' | 'en' = 'zh', signal?: AbortSignal): Promise<VoiceRow[]> {
+    if (!isAllowedTtsUrl(service.baseUrl)) throw new SpeechError('not-configured', 'endpoint URL must be HTTPS or local/LAN HTTP');
+    this.#assertAlive(signal);
+    if (this.store) await this.store.reload();
+    const saved = service.id && this.store
+      ? this.store.configWithKeys().openai.find((one) => one.id === service.id)
+      : undefined;
+    const extra = {
+      ...(saved?.extra ?? {}),
+      ...Object.fromEntries(Object.entries(service.extra ?? {}).filter(([, value]) => value.trim())),
+    };
+    const apiKey = service.apiKey?.trim() || saved?.apiKey || undefined;
+    const target = { ...service, extra, ...(apiKey ? { apiKey } : {}) };
+    try {
+      return await voicesFrom(target, locale === 'zh' ? '你好' : 'the voice', {
+        transport: this.transport,
+        timeoutMs: this.timeoutMs,
+        ...(signal ? { signal } : {}),
+      });
+    } catch (error) {
+      throw this.#serviceProblem(target, error, signal).as;
+    }
+  }
+
+  /** Alias matching the upstream host method name. */
+  async voicesOf(service: ServiceVoiceRequest, locale: 'zh' | 'en' = 'zh', signal?: AbortSignal): Promise<VoiceRow[]> {
+    return this.listServiceVoices(service, locale, signal);
+  }
+
+  #serviceProblem(
+    service: Pick<OpenAiTtsEndpoint, 'apiKey' | 'extra'>,
+    error: unknown,
+    signal?: AbortSignal,
+  ): { readonly as: SpeechError; readonly why: string; readonly again: boolean } {
+    if (signal?.aborted || (error instanceof SpeechError && error.code === 'cancelled')) {
+      return { as: new SpeechError('cancelled'), why: 'cancelled', again: false };
+    }
+    const secretValues = [
+      service.apiKey ?? '',
+      ...Object.values(service.extra ?? {}),
+    ];
+    const scrub = (text: string): string => redactSecrets(text, secretValues);
+    if (error instanceof SpeechError) {
+      const detail = error.detail ? scrub(error.detail) : undefined;
+      const as = new SpeechError(error.code, detail);
+      return { as, why: error.code, again: error.code === 'offline' };
+    }
+    if (!(error instanceof VoiceFault)) {
+      const message = error instanceof Error ? scrub(error.message) : '';
+      return { as: new SpeechError('offline', message || undefined), why: 'offline', again: true };
+    }
+    const said = scrub(error.said);
+    const status = error.status;
+    if (status === undefined || status < 400) {
+      const timeout = /timed out/i.test(said);
+      const as = new SpeechError(timeout ? 'timeout' : 'failed', said || (timeout ? 'timeout' : 'no audio in the reply'));
+      return { as, why: timeout ? 'timeout' : 'failed', again: false };
+    }
+    const code: SpeechProblem = status in PROBLEMS ? PROBLEMS[status]! : status === 429 ? 'busy' : 'failed';
+    const detail = `HTTP ${status}${said ? `: ${said}` : ''}`;
+    return { as: new SpeechError(code, detail), why: `http-${status}`, again: status === 500 || status === 502 || status === 503 };
+  }
+
   async #synthesizeOpenAi(endpoint: OpenAiTtsEndpoint, voice: OpenAiTtsVoice, text: string, signal?: AbortSignal): Promise<AudioClip> {
     if (!isAllowedTtsUrl(endpoint.baseUrl)) throw new SpeechError('not-configured', 'endpoint URL must be HTTPS or local/LAN HTTP');
-    const url = openAiSpeechUrl(endpoint.baseUrl);
-    const model = voice.model || endpoint.model;
-    const expectedMime = MIME_BY_FORMAT[endpoint.responseFormat];
-    const apiKey = this.secrets.openAiKey(endpoint.id) ?? endpoint.apiKey ?? undefined;
     for (let tries = 1; ; tries += 1) {
       const started = Date.now();
-      let status: number | undefined;
-      let why = 'failed';
-      let detail: string | undefined;
       try {
-        const reply = await this.transport({
-          url,
-          method: 'POST',
+        const clip = await say(endpoint, voice, text, {
+          transport: this.transport,
           timeoutMs: this.timeoutMs,
           ...(signal ? { signal } : {}),
-          headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
-          body: JSON.stringify({ model, input: text, voice: voice.voice, response_format: endpoint.responseFormat }),
         });
-        status = reply.status;
-        if (reply.status >= 200 && reply.status < 300) {
-          const bytes = new Uint8Array(reply.arrayBuffer);
-          if (!looksLikeAudio(bytes, headerValue(reply.headers, 'content-type') ?? expectedMime)) {
-            throw new SpeechError('failed', 'response is not audio');
-          }
-          const isWav = bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
-          const headerType = (headerValue(reply.headers, 'content-type') ?? '').split(';')[0]?.trim() ?? '';
-          return { audio: isWav ? fixLength(bytes) : bytes, contentType: isWav ? 'audio/wav' : headerType.startsWith('audio/') ? headerType : expectedMime };
-        }
-        const snippet = reply.text.trim().slice(0, 200);
-        const safe = apiKey ? snippet.split(apiKey).join('***') : snippet;
-        detail = `HTTP ${status}${safe ? `: ${safe}` : ''}`;
-        why = status === 429 || status === 503 ? 'busy' : status === 408 ? 'timeout' : status === 401 || status === 403 ? 'no-account' : status === 402 ? 'no-balance' : 'failed';
+        this.#note({ at: new Date().toISOString(), provider: endpoint.kind ?? 'openai', why: 'ok', ms: Date.now() - started, chars: text.length, tries });
+        const isWav = clip.contentType === 'audio/wav' && clip.audio[0] === 0x52 && clip.audio[1] === 0x49;
+        return { audio: isWav ? fixLength(clip.audio) : clip.audio, contentType: isWav ? 'audio/wav' : clip.contentType };
       } catch (error) {
-        if (error instanceof SpeechError) {
-          if (error.code === 'cancelled' || signal?.aborted) throw new SpeechError('cancelled');
-          why = error.code === 'timeout' ? 'timeout' : error.code === 'failed' && error.detail ? 'failed' : 'offline';
-          detail = error.detail;
-        } else {
-          why = signal?.aborted ? 'cancelled' : 'offline';
-        }
+        const { as, why, again } = this.#serviceProblem(endpoint, error, signal);
+        this.#note({ at: new Date().toISOString(), provider: endpoint.kind ?? 'openai', why, ms: Date.now() - started, chars: text.length, tries });
+        if (tries > 1 || !again) throw as;
+        await this.sleep(this.retryDelayMs, signal);
       }
-      this.#note({ at: new Date().toISOString(), provider: 'openai', why, ms: Date.now() - started, chars: text.length, tries });
-      if (why === 'cancelled') throw new SpeechError('cancelled');
-      const again = tries === 1 && (why === 'busy' && status !== 429 || (status === undefined && why === 'offline'));
-      if (!again) {
-        const mapped: SpeechProblem =
-          why === 'timeout' ? 'timeout' :
-          why === 'busy' ? 'busy' :
-          why === 'offline' ? 'offline' :
-          status === undefined ? 'failed' : PROBLEMS[status] ?? (status === 429 ? 'busy' : 'failed');
-        throw new SpeechError(mapped, detail);
-      }
-      await this.sleep(this.retryDelayMs, signal);
     }
   }
 
