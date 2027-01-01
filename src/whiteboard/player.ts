@@ -4,7 +4,7 @@ import type { Beat } from '../core/model/lecture/order';
 import { orderBeats } from '../core/model/lecture/order';
 import { linesOf } from '../core/model/lecture/said';
 import { aloudOf } from '../core/model/lecture/said';
-import { actionMs, speechMs } from '../core/model/lecture/timing';
+import { drawingMs, speechMs } from '../core/model/lecture/timing';
 import type { Cursor, Guess, Segment } from '../core/model/lecture/types';
 import type { Breakpoint, Pace, Phase, PlayerHooks, PlayerLine, PlayerView } from './playing';
 import { anchorsFor, beatLines, breakpoint, BREATH_MS, comingUp, cueOf, GAP_MS, GATE_MS, goesOn, isYours, repliedTo, restPhaseOf, saidIn, spokenOf, stoppedAt } from './playing';
@@ -89,7 +89,7 @@ export class LecturePlayer {
     if (this.instant) return 1;
     const elapsed = this.elapsedOf(beat);
     if (elapsed === Infinity || (beat < this.active && !this.heldAt(beat))) return 1;
-    const duration = this.durationOf(beat) || actionMs(this.order[beat]?.step.do, speechMs(aloudOf(this.order[beat]?.step.say ?? ''), this.rate));
+    const duration = this.durationOf(beat) || drawingMs(this.order[beat]?.step ?? { say: "" }, speechMs(aloudOf(this.order[beat]?.step.say ?? ''), this.rate));
     if (duration <= 0) return 1;
     return Math.max(0, Math.min(1, elapsed / duration));
   }
@@ -285,7 +285,7 @@ export class LecturePlayer {
     this.sentenceMs += dt;
     if (!this.live) { this.waited += dt; if (this.waited > GATE_MS) this.live = true; }
     if (this.live && !this.drawing) {
-      this.drawing = this.speechDone || spokenOf(this.sentences, this.sentence, this.heard, this.sentenceMs, this.rate) >= cueOf(this.order[this.active]?.step.do, this.sentences);
+      this.drawing = this.speechDone || !!this.order[this.active]?.step.beside || spokenOf(this.sentences, this.sentence, this.heard, this.sentenceMs, this.rate) >= cueOf(this.order[this.active]?.step.do, this.sentences);
     }
     if (this.drawing) this.elapsed += dt;
     if (this.sentence === -1 && this.elapsed >= this.duration) { this.say(0); this.emit(); return; }
@@ -319,7 +319,7 @@ export class LecturePlayer {
     else if (this.held === beat.key) this.held = undefined;
     const guess = this.guessAt(index);
     this.sentences = invite === undefined ? beatLines(beat, guess, this.hooks.verdict) : linesOf(invite, saidIn(beat));
-    this.duration = this.instant || invite !== undefined ? 0 : actionMs(beat.step.do, speechMs(aloudOf(beat.step.say), this.rate));
+    this.duration = this.instant || invite !== undefined ? 0 : drawingMs(beat.step, speechMs(aloudOf(beat.step.say), this.rate));
     this.elapsed = 0;
     this.drawing = false;
     this.finished = false;

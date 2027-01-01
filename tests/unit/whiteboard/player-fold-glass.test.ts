@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { orderBeats } from '@/core/model/lecture/order';
 import type { Segment, Step } from '@/core/model/lecture/types';
 import {
-  diagramValues, foldBoard, idOf, isCopy, planeStateAt, sampleSketch41, sceneStateOf, tableState,
+  diagramValues, focusOf, foldBoard, idOf, isCopy, planeStateAt, sampleSketch41, sceneStateOf, tableState,
 } from '@/whiteboard';
 import { createLiquidGlass,edgeAt, solidity } from '@/whiteboard/glass';
 import { LecturePlayer } from '@/whiteboard/player';
@@ -257,5 +257,47 @@ describe('foldBoard, boardModel and glass helpers', () => {
     expect(sampled[0]).toBe(0);
     expect(sampled.at(-1)).toBeCloseTo(10, 5);
     expect(sampled[20]).toBeCloseTo(5, 5);
+  });
+});
+
+describe('compound lecture steps', () => {
+  it('orders the beside picture, main writing and accent and plans upcoming points', () => {
+    const segment = seg('both', 1, [
+      {say:'Draw',beside:{type:'plot', id:'plot', fn:'x^2', xMin:-2,xMax:2},do:{type:'write',id:'w',text:'Parabola'},accent:{type:'point',target:'plot',x:0}},
+      {say:'Shade',do:{type:'write',id:'w2',text:'Under the curve'},accent:{type:'area',target:'plot',from:0,to:1}},
+    ]);
+    const beats = orderBeats([segment],new Map(),new Set());
+    const groups = foldBoard(beats);
+    const items = groups[0]!.items;
+    expect(items.map(item=>item.at)).toEqual(['both:0:v','both:0','both:1']);
+    expect(items[0]).toMatchObject({kind:'plot',points:[{beat:0}],areas:[{beat:1}],planned:[segment.steps[0]!.accent]});
+    expect(focusOf(groups,beats,0)).toBe('both:0:v');
+    expect(foldBoard(beats.slice(0,1))[0]!.items[0]).toMatchObject({areas:[]});
+  });
+
+  it('copies chalk history into the next part without editing the older state', () => {
+    const first = seg('one',1,[
+      {say:'First',beside:{type:'chalk',id:'m',domain:'math',parts:[{id:'f',kind:'curve',fn:'x'}]},do:{type:'write',id:'law',text:'y=x'}},
+      {say:'Revise',do:{type:'revise',target:'m',set:[{id:'f',fn:'2*x'}]}},
+    ]);
+    const second = seg('two',2,[{say:'Compare',beside:{type:'revise',target:'m',compare:true,set:[{id:'f',fn:'3*x'}]},do:{type:'write',id:'result',text:'y=3x'}}]);
+    const groups = foldBoard(orderBeats([first,second],new Map(),new Set()));
+    expect(groups[0]!.items[0]).toMatchObject({kind:'chalk',moves:[{beat:1}]});
+    expect(groups[1]!.items[0]).toMatchObject({kind:'chalk',beat:-1,moves:[{beat:1},{beat:2,action:{compare:true}}]});
+  });
+
+  it('preserves apparatus ports through scene growth and backward replay', () => {
+    const part = seg('apparatus',1,[
+      {say:'Flask',do:{type:'scene',id:'chem',parts:[{id:'a',is:'ware',ware:'flask',x:16,y:38}]}},
+      {say:'Tube',beside:{type:'grow',target:'chem',add:[{id:'b',is:'ware',ware:'bottle',x:53,y:40},{id:'p',is:'pipe',from:'a-mouth',to:'b-liquid'}]}},
+    ]);
+    const beats = orderBeats([part],new Map(),new Set());
+    const scene = foldBoard(beats)[0]!.items[0]!;
+    if(scene.kind!=='scene') throw Error('missing scene');
+    const state = sceneStateOf(scene);
+    expect(state.parts.filter(p=>!p.port).map(p=>p.is)).toEqual(['ware','ware','pipe']);
+    expect(state.places.has('a-mouth')).toBe(true);
+    expect(state.places.has('b-liquid')).toBe(true);
+    expect(foldBoard(beats.slice(0,1))[0]!.items[0]).toMatchObject({grows:[]});
   });
 });

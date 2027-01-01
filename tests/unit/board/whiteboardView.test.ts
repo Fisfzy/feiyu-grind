@@ -46,7 +46,10 @@ beforeEach(() => {
   } as never);
 });
 
+const boards = new Set<MockComponent>();
 afterEach(() => {
+  for (const owner of boards) owner.unload();
+  boards.clear();
   vi.restoreAllMocks();
 });
 
@@ -92,6 +95,7 @@ async function harness(options: { exportLesson?: LessonExportPort } = {}) {
   const container = document.createElement('div');
   document.body.appendChild(container);
   owner.load();
+  boards.add(owner);
   const view = new WhiteboardClassroomView({
     parentEl: container,
     courseId,
@@ -112,6 +116,7 @@ describe('WhiteboardClassroomView', () => {
     const { view, voice, container, service, sessionKey } = await harness();
     expect(view.player.getView().phase).toBe('ready');
     expect(container.querySelector('canvas.dsh-grind-wb-jot-canvas')).not.toBeNull();
+    expect(container.querySelector('.dsh-grind-wb-askbar [data-dt2-wb-act="symbols"]')).not.toBeNull();
     expect(container.querySelector('svg.dsh-grind-glass-defs')).not.toBeNull();
 
     view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-play')!.click();

@@ -10,17 +10,7 @@ import { MOLECULES } from '../lecture/molecule.js'
 import type { Action } from '../lecture/types.js'
 
 export const FIGURE_TYPES = ['chalk', 'scene', 'plot', 'diagram', 'plane', 'table', 'bars', 'ray', 'molecule'] as const
-// The quiz schema and renderer currently support only two-part chalk inclines.
-export interface Incline {
-  type: 'chalk'
-  domain: 'incline'
-  id: string
-  parts: [
-    { kind: 'plane'; id: string; angle: number; mu?: number | undefined; static?: number | undefined; g?: number | undefined },
-    { kind: 'block'; id: string; on: string; m: number; state: 'rest' | 'up' | 'down' },
-  ]
-}
-export type Figure = Incline | Extract<Action, { type: Exclude<(typeof FIGURE_TYPES)[number], 'chalk'> }>
+export type Figure = Extract<Action, { type: (typeof FIGURE_TYPES)[number] }>
 export interface Pictured { readonly circuit?: Circuit | undefined; readonly lab?: LabFigure | undefined; readonly figure?: Figure | undefined }
 
 /** 把题上的图抄一份。`asking`：还没答，电路图里要遮的先遮上。 */

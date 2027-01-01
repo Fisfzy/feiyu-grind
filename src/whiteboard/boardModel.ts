@@ -75,10 +75,9 @@ export interface SceneState {
 }
 
 export function sceneStateOf(item: Extract<Item, { kind: 'scene' }>): SceneState {
-  let parts: ScenePart[] = [...item.action.parts];
+  let parts: ScenePart[] = item.action.parts.flatMap(opened);
   for (const { action } of item.grows) parts = grown(parts, action);
-  const expanded = parts.flatMap((part) => part.is === 'solid' ? opened(part) : [part]);
-  return { parts: expanded, places: placesOf(expanded) };
+  return { parts, places: placesOf(parts) };
 }
 
 export function markRangeFor(actionText: string, snippet: string): { from: number; to: number } | null {
