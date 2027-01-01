@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
 import { domains } from '@/core/model/lecture/chalk/names'
-import { planQuestion } from '@/core/model/lecture/chalk/prepare'
+import { planQuestion, whatIf } from '@/core/model/lecture/chalk/prepare'
 import { engineOf, engines } from '@/core/model/lecture/chalk/registry'
 import { inspect, revise } from '@/core/model/lecture/chalk/state'
 import type { Chalk, ChalkDomain } from '@/core/model/lecture/chalk/types'
 import { ChalkSchema, ReviseSchema } from '@/core/model/lecture/chalk-schema'
 import { StepSchema } from '@/core/model/lecture/schema'
 
-// One complete learner question per engine, including the two synchronized panes.
+// The kit engine takes a new set of conditions for an existing drawing.
 const questions = {
   graph: '有向图 V={北,东,西,南,中}，E={(北,西),(北,东),(西,南),(东,南)}，从北做 BFS。',
   math: '函数 y=kx+1，k=3 和 y=-2x+4 的交点',
@@ -31,6 +31,7 @@ const questions = {
   sightline: '从正上方看 3 米深的池底，水的折射率为 4/3，视深是多少？',
   linear: '把 7,8,7 依次入队，再出队两次',
   linked: '6 V 电源接 12 Ω 电阻，通电 8 秒，产生多少热量？',
+  kit: '把 b 改成 6，c 改成 5',
 } satisfies Record<ChalkDomain, string>
 
 describe('chalk registry and replay', () => {
@@ -40,7 +41,14 @@ describe('chalk registry and replay', () => {
     for (const engine of engines) expect(engineOf(engine.domain)).toBe(engine)
   })
 
-  it.each(domains)('routes, validates and replays %s', domain => {
+  it('routes a kit question to the board the learner is editing', () => {
+    const board: Chalk = { type: 'chalk', domain: 'kit', id: 'demo', parts: [{ id: 'm', kind: 'use', of: 'parabola', a: 1, b: 2, c: -8 }] }
+    const edited = whatIf(board, questions.kit, true)
+    expect(edited).toMatchObject({ ok: true, state: { scene: { id: 'demo', domain: 'kit', parts: [{ b: 6, c: 5 }] } } })
+    expect(board.parts[0]).toMatchObject({ b: 2, c: -8 })
+  })
+
+  it.each(domains.filter(domain => domain !== 'kit'))('routes, validates and replays %s', domain => {
     const plan = planQuestion({ text: questions[domain], id: 'demo', context: '', zh: true })
     expect(plan.why).toBeUndefined()
     expect(plan.steps[0]?.do).toMatchObject({ type: 'chalk', domain, id: 'demo' })

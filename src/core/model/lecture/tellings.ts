@@ -3,7 +3,8 @@
  * 所以段、停下来的地方、自己讲过的几遍，编号都不会撞。
  */
 import { progressOf, summarizeLecture } from './guide.js'
-import type { Lecture, LectureView, Segment, Telling } from './types.js'
+import type { Cursor, Lecture, LectureView, Segment, Telling } from './types.js'
+import { answersHand, heardEnd, stepKey } from './types.js'
 
 /** `segments` 是这个编号下的所有段。旧的在前，最后一个是现在这一遍。 */
 export function tellingsOf({ lecture, segments }: LectureView): LectureView[] {
@@ -25,6 +26,38 @@ export function startedAgain(lecture: Lecture, last: number, rules: number, want
   return { v, sessionId, topic, background, locale, rate, handCount: lecture.handCount, past: heard ? [...past, heard] : past, from: last + 1, rules, want, createdAt: new Date().toISOString() }
 }
 
+/** 眼前的位置仍供举手和板书用。只有它落后或切到回答时，才另存正课的位置。 */
+export function keepAhead({ lecture, segments }: LectureView, part: Segment, cursor: Cursor): Cursor | undefined {
+  const at = lecture.furthest ?? lecture.cursor
+  if (!at || lecture.finishedAt) return
+  const old = segments.find(s => s.id === at.segmentId && s.kind === 'lesson' && !s.dropped)
+  if (!old) return
+  if (part.kind === 'answer' || old.seq > part.seq) return at
+  if (old.id === part.id && (at.step > cursor.step || (at.step === cursor.step && !at.playing && cursor.playing))) return at
+  return undefined
+}
+
+/** 回头重听时，重排和续讲也要保留听了一半的那一段。 */
+export function keepThrough({ lecture, segments }: LectureView): number {
+  const part = segments.find(s => s.id === lecture.furthest?.segmentId && !s.dropped)
+  return Math.max(lecture.heardTo ?? 0, part?.seq ?? 0)
+}
+
+/** 只在重新打开时把板书和举手的位置一起移回最远处，不计作新听的一步。回答先听完。 */
+export function resumeLesson({ lecture, segments }: LectureView): Lecture {
+  const { cursor, furthest } = lecture
+  if (!furthest) return lecture
+  const part = segments.find(s => s.id === cursor?.segmentId)
+  if (part?.kind === 'answer') {
+    // 普通点评听完才回到最远处；插话还有自己的断点。
+    if (!heardEnd(part, cursor) || part.more || answersHand(part)) return lecture
+    if (segments.some(s => s.more && part.replyTo?.includes(s.id))) return lecture
+    if (part.anchor === stepKey(furthest.segmentId, furthest.step)) return lecture
+  }
+  const valid = segments.some(s => s.id === furthest.segmentId && s.kind === 'lesson' && !s.dropped && s.steps[furthest.step])
+  return { ...lecture, cursor: valid ? furthest : cursor, furthest: undefined }
+}
+
 export interface Halfway {
   /** 听到过的最后一段，和它是第几段。 */
   readonly upto: Segment
@@ -37,7 +70,7 @@ export function halfwayOf(view: LectureView): Halfway | undefined {
   const { current } = progressOf(view)
   if (!current || summarizeLecture(view).finished) return undefined
   const lessons = view.segments.filter(({ kind, dropped }) => kind === 'lesson' && !dropped).sort((a, b) => a.seq - b.seq)
-  const reached = Math.max(current.seq, view.lecture.heardTo ?? 0)
+  const reached = Math.max(current.seq, keepThrough(view))
   const heard = lessons.filter(({ seq }) => seq <= reached)
   return { upto: heard.at(-1) ?? current, part: heard.length, ahead: lessons.filter(({ seq }) => seq > reached) }
 }

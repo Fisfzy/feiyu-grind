@@ -4,6 +4,7 @@ import { GrindError } from '../../../contracts/errors';
 import type { TeachingTool } from '../../../contracts/tools';
 import { resolveEdits } from '../../lecture/board-references';
 import { liveFacts } from '../../lecture/live-board';
+import { drawingNudge } from '../../lecture/nudge';
 import { openingAnswer } from '../../lecture/opening';
 import { LocalDrafts } from '../../lecture/rejected';
 import { type Cues, takeCues } from '../../lecture/semantic-position';
@@ -14,23 +15,22 @@ import { answerConflicts } from '../../model/lecture/ask';
 import { broughtAlong } from '../../model/lecture/bring';
 import type { CheckInput } from '../../model/lecture/check';
 import { actionsOf, checkSteps, elementsOf, issueLines, salvage } from '../../model/lecture/check';
+import { codeLine } from '../../model/lecture/code-line';
 import { unechoed } from '../../model/lecture/echo';
 import { listeningMs, nextHint, playedParts, progressOf } from '../../model/lecture/guide';
 import { handFrame, handFrameIssue } from '../../model/lecture/hand-frame';
 import { handsOf, pending } from '../../model/lecture/pending';
-import { labHint, omittedModel } from '../../model/lecture/physics/choose';
 import { modelOf } from '../../model/lecture/physics/registry';
-import { unpictured } from '../../model/lecture/pictured';
 import type { TeachArgs } from '../../model/lecture/schema';
 import { MAX_STEPS, TeachArgsSchema } from '../../model/lecture/schema';
-import { CALM_MS, unseen, unshown } from '../../model/lecture/seen';
+import { CALM_MS, unshown } from '../../model/lecture/seen';
 import { spokenAdvice } from '../../model/lecture/spoken';
 import { cardOf, checkTalk } from '../../model/lecture/talk';
 import { pacing, stillTheirs } from '../../model/lecture/turns';
 import type { LectureView, Step } from '../../model/lecture/types';
 import { wrongWork } from '../../model/lecture/worked';
 import { TOOL_DESCRIPTION } from '../../protocols/lecture';
-import { measurements, motionless } from '../../protocols/physics';
+import { measurements } from '../../protocols/physics';
 import { tidyTeach } from './mend';
 import { mixAsk } from './mix';
 import { hasLooked } from './pictures';
@@ -40,6 +40,7 @@ export const TEACH_TOOL_NAME = 'whiteboard_teach';
 const STRICT_TRIES = 2;
 
 export function checkTex(tex: string): string | null {
+  if (codeLine(tex) !== undefined) return null;
   try {
     katex.renderToString(tex, { throwOnError: true, strict: 'ignore', trust: false, output: 'mathml' });
     return null;
@@ -128,6 +129,7 @@ export function createTeachTool(options: LectureToolsOptions): TeachingTool<Teac
   const drafts = new LocalDrafts();
   const failures = new Map<string, number>();
   const nagged = new Set<string>();
+  const nudge = drawingNudge();
   return {
     name: TEACH_TOOL_NAME,
     description: TOOL_DESCRIPTION,
@@ -227,6 +229,7 @@ export function createTeachTool(options: LectureToolsOptions): TeachingTool<Teac
         const ways = options.ways?.(sessionKey);
         const points = classroom.pointsOf(sessionKey);
         const meta = classroom.metaOf(sessionKey);
+        const subject = options.subject?.(sessionKey) ?? [];
         const talk =
           pedagogy && (edited || !nagged.has(failKey))
             ? checkTalk({
@@ -243,23 +246,20 @@ export function createTeachTool(options: LectureToolsOptions): TeachingTool<Teac
                 ...(ways?.learn !== undefined ? { learn: ways.learn } : {}),
                 ...(points ? { points } : {}),
                 topic: before.lecture.topic,
+                asked: subject[0],
                 zh: before.lecture.locale === 'zh',
                 before: standing,
               })
             : [];
         const opening = args.kind === 'lesson' && !standing.some((part) => part.kind === 'lesson' && !part.dropped);
-        const lab =
-          pedagogy && tries === 0
-            ? omittedModel(args.title, shown, opening ? before.lecture.topic : '', [
-                before.lecture.topic,
-                ...(options.subject?.(sessionKey) ?? []),
-              ])
-            : undefined;
-        const bare = lab
-          ? labHint(lab)
-          : pedagogy && tries === 0
-            ? (motionless(shown, onBoard) ?? unseen({ kind: args.kind, steps: shown, last: args.last, onBoard }))
-            : undefined;
+        const { bare, undrawn } = pedagogy && tries < STRICT_TRIES && !nagged.has(failKey)
+          ? nudge(
+              `${sessionKey} ${before.lecture.createdAt}`,
+              { kind: args.kind, title: args.title, steps: shown, last: args.last, onBoard },
+              opening ? before.lecture.topic : '',
+              [before.lecture.topic, ...subject],
+            )
+          : {};
         const calm = args.kind === 'lesson' && listeningMs(before) >= CALM_MS;
         const missingAtEnd = (steps: readonly Step[]): string => {
           if (args.kind !== 'lesson' || !args.last) return '';
@@ -271,7 +271,6 @@ export function createTeachTool(options: LectureToolsOptions): TeachingTool<Teac
             : '';
         };
         const owes = missingAtEnd(shown);
-        const undrawn = pedagogy && tries === 0 ? unpictured({ kind: args.kind, steps: shown, onBoard }) : undefined;
         if (undrawn && !nagged.has(failKey)) {
           talk.push({ step: 0, message: `${undrawn}. If every line is clear without that, send the same part again unchanged` });
         }
@@ -281,7 +280,7 @@ export function createTeachTool(options: LectureToolsOptions): TeachingTool<Teac
             message: `${owes}. Show each missing observation at the line that explains it, or in one more part before the last one. Keep the same example and conditions. If the lesson turned out not to need it, send the same part again unchanged`,
           });
         }
-        if (bare && calm && !nagged.has(failKey)) {
+        if (bare && bare !== undrawn && calm && !nagged.has(failKey)) {
           talk.push({ step: 0, message: `${bare}. If every line is clear without that, send the same part again unchanged` });
         }
         if (talk.length > 0) nagged.add(failKey);

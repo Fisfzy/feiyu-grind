@@ -3,6 +3,7 @@ import type { Figure, Pictured } from '../model/course/figure.js'
 import { FIGURE_TYPES, hasPicture, wordsOn } from '../model/course/figure.js'
 import type { QuizArgs } from '../model/course/schema.js'
 import { FigureSchema } from '../model/course/schema.js'
+import { materialLine, materialsIn } from '../model/lecture/chalk/kit-shelf.js'
 import { checkSteps } from '../model/lecture/check.js'
 import { checkTex } from '../model/lecture/check-tex.js'
 import { mendAction } from '../tools/lecture/mend.js'
@@ -46,7 +47,9 @@ export function undrawn(args: QuizArgs): string[] {
   const lacks = (name: string, text: string, own: Pictured | { figure?: unknown }): string[] => {
     if (hasPicture(own as Pictured) || !concrete(text)) return []
     const shape = shapesIn(text)
-    return shape ? [`${name} speaks of ${shape.what}, and the learner has only words. Draw this very case (${shape.with})`] : []
+    if (!shape) return []
+    const [ready] = materialsIn([text], 1)
+    return [`${name} speaks of ${shape.what}, and the learner has only words. Draw this very case ${ready ? `with kit, stopping at the step before the answer:\n${materialLine(ready)}\n` : `(${shape.with})`}`]
   }
   return [
     ...args.questions.flatMap((q, i) => lacks(`question ${i + 1}`, q.question, q)),

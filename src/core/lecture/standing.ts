@@ -2,12 +2,13 @@
 import { revise } from '../model/lecture/chalk/state';
 import { actionsOf, elementsOf } from '../model/lecture/elements';
 import { playedParts, progressOf } from '../model/lecture/guide';
+import { keepThrough } from '../model/lecture/tellings';
 import type { LectureView, RaisedHand, Segment } from '../model/lecture/types';
 
 /** 回头重听不会使听完的段落变回待备课。旧课可能只记了结课时间。 */
 export function discardable(view: LectureView): readonly Segment[] {
   if (view.lecture.finishedAt !== undefined) return [];
-  let through = view.lecture.heardTo ?? 0;
+  let through = keepThrough(view);
   // A rewind must not let replanning discard a pending question's parent.
   for (const { cursor } of view.lecture.hands ?? []) {
     if (cursor) through = Math.max(through, progressOf({ ...view, lecture: { ...view.lecture, cursor } }).current?.seq ?? 0);
