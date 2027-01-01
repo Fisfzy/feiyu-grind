@@ -1,11 +1,23 @@
 import { joined } from '../model/lecture/cut';
-import { countHeard, type Gap, gapsOf, type HeardRetell,lastHeard, openRetell, TELL_LENGTH, TELL_LINES } from '../model/lecture/retell';
-import { aloudOf, type Sentence,shownOf } from '../model/lecture/said';
+import { countHeard, type Gap, gapsOf, type HeardRetell, lastHeard, openRetell, TELL_LENGTH, TELL_LINES } from '../model/lecture/retell';
+import { aloudOf, linesOf, type Sentence } from '../model/lecture/said';
 import type { Circled, LectureView, ToldLine } from '../model/lecture/types';
 import type { EarKind, EarOffer, EarTrouble, Hearing } from './ear';
 
 const ROOMY = 160;
 const LOST_WAIT_MS = 2_500;
+
+// A panel is recreated when the learner visits the quiz or returns home.
+// Keep unfinished work in memory only, scoped to this telling and feedback round.
+interface Unfinished {
+  readonly lines: readonly TellLine[];
+  readonly draft: Draft;
+  readonly typing: boolean;
+}
+const unfinished = new Map<string, Unfinished>();
+const draftSlot = (view: LectureView | undefined): string | undefined => view
+  ? JSON.stringify([view.lecture.sessionId, view.lecture.createdAt, lastHeard(view.lecture)?.no ?? 0])
+  : undefined;
 
 export interface TellLine extends ToldLine {
   readonly visit?: number | undefined;
@@ -46,16 +58,19 @@ export interface RetellSessionState {
 }
 
 export function saysAbout({ segments }: LectureView, at: string): Sentence[] {
-  const [id, step] = at.split(':');
+  const [id, step, side] = at.split(':');
   const segment = segments.find((one) => one.id === id);
   const made = segment?.steps[Number(step)];
   if (!segment || !made) return [];
-  const target = made.do && 'id' in made.do ? made.do.id : undefined;
+  const start = side === 'v' ? made.beside : made.do;
+  const target = start && 'id' in start ? start.id : undefined;
   const more =
     target === undefined
       ? []
       : segment.steps.slice(Number(step) + 1).filter(({ do: action }) => action && 'target' in action && action.target === target);
-  return [made, ...more].map(({ say }) => ({ text: shownOf(say), aloud: aloudOf(say) })).filter(({ text }) => text).slice(0, 4);
+  // Match whiteboard/playing.saidIn and beatLines so Speech can reuse each cached sentence.
+  const around = segment.steps.map(({ say }) => say).join('\n');
+  return [made, ...more].filter(({ say }) => say.trim()).slice(0, 4).flatMap(({ say }) => linesOf(say, around));
 }
 
 export interface FeynmanRetellOptions {
@@ -94,6 +109,7 @@ export class FeynmanRetellSession {
   #visit = 0;
   #spots = new Map<number, Circled>();
   #quietStop: (() => void) | undefined;
+  #replay = 0;
   #lostTimer: number | undefined;
   #seenHeardNo: number | undefined;
   #micGen = 0;
@@ -150,6 +166,13 @@ export class FeynmanRetellSession {
 
   updateView(view: LectureView): void {
     if (this.#disposed) return;
+    if (draftSlot(this.#view) !== draftSlot(view)) {
+      this.#remember();
+      this.#hush();
+      this.#telling = false;
+      this.#lines = [];
+      this.#draft = { text: '' };
+    }
     this.#view = view;
     this.#checkLostTimer();
     this.#maybeSpeakFeedback();
@@ -170,12 +193,7 @@ export class FeynmanRetellSession {
   start(): void {
     if (this.#disposed) return;
     this.#declined = false;
-    if (this.#lines.length > 0 && this.#telling) {
-      this.#on = true;
-      this.#emit();
-      return;
-    }
-    this.#begin([]);
+    if (!this.#resume()) this.#begin([]);
   }
 
   show(): void {
@@ -198,6 +216,7 @@ export class FeynmanRetellSession {
   }
 
   again(): void {
+    if (this.#resume()) return;
     const last = this.state.last;
     const spoken = last?.lines.some(({ spoken }) => spoken);
     this.#begin(spoken ? [] : (last?.lines ?? []));
@@ -419,8 +438,9 @@ export class FeynmanRetellSession {
     this.#hush();
     this.pick(gap);
     const says = this.#view && gap.shown ? saysAbout(this.#view, gap.shown.at) : [];
+    const replay = this.#replay;
     const next = (i: number): void => {
-      if (this.#disposed) return;
+      if (this.#disposed || this.#replay !== replay) return;
       const saying = says[i];
       if (!saying) {
         this.#hush();
@@ -436,6 +456,7 @@ export class FeynmanRetellSession {
 
   dispose(): void {
     if (this.#disposed) return;
+    this.#remember();
     this.#disposed = true;
     if (this.#lostTimer !== undefined) window.clearTimeout(this.#lostTimer);
     this.#lostTimer = undefined;
@@ -448,20 +469,46 @@ export class FeynmanRetellSession {
     this.#listeners.clear();
   }
 
-  #begin(from: readonly TellLine[]): void {
+  #remember(): void {
+    const slot = draftSlot(this.#view);
+    if (!slot || !this.#telling) return;
+    unfinished.delete(slot);
+    if (this.#lines.length || this.#draft.text.trim()) {
+      unfinished.set(slot, { lines: this.#lines, draft: this.#draft, typing: this.#typing });
+      if (unfinished.size > 32) unfinished.delete(unfinished.keys().next().value!);
+    }
+  }
+
+  #resume(): boolean {
+    if (this.#telling) {
+      this.#on = true;
+      this.#emit();
+      return true;
+    }
+    const slot = draftSlot(this.#view);
+    if (!slot) return false;
+    const half = unfinished.get(slot);
+    if (!half) return false;
+    unfinished.delete(slot);
+    this.#begin(half.lines, half);
+    return true;
+  }
+
+  #begin(from: readonly TellLine[], half?: Unfinished): void {
     this.#hush();
     this.#hearingHandle?.drop();
     this.#lastHandle?.drop();
     this.#lastHandle = null;
     this.#mic = 'off';
     this.#visit += 1;
-    this.#typing = from.length > 0;
+    this.#typing = half?.typing ?? (from.length > 0);
     this.#lines = from.map(({ text, circled, spoken }) => ({
       text,
       ...(circled ? { circled } : {}),
       ...(spoken ? { spoken } : {}),
     }));
-    this.#draft = { text: '' };
+    this.#draft = half?.draft ?? { text: '' };
+    if (half && half.draft.at === undefined) this.#aim(half.draft.spot);
     this.#missed = false;
     this.#covered = true;
     this.#picked = null;
@@ -484,7 +531,9 @@ export class FeynmanRetellSession {
       return false;
     }
     try {
+      const slot = draftSlot(this.#view);
       await this.options.tell(said);
+      if (slot) unfinished.delete(slot);
       if (this.#disposed) return false;
       this.#telling = false;
       this.#draft = { text: '' };
@@ -545,6 +594,7 @@ export class FeynmanRetellSession {
   }
 
   #hush(): void {
+    this.#replay += 1;
     this.#quietStop?.();
     this.#quietStop = undefined;
     this.#hearing = null;

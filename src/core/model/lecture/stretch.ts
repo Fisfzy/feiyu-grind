@@ -4,18 +4,18 @@
  * 宁可漏掉，不可认错：`snake_case`、`a_b.py`、`arr[i]^arr[j]` 都不动。
  */
 const FUNCTIONS = 'arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|cot|sec|csc|lim|log|ln|lg|exp|max|min|det|dim|sup|inf|gcd'
-const NAMED = new RegExp(`(?<![a-zA-Z\\\\]|\\\\mathrm\\{)(${FUNCTIONS})(?![a-zA-Z])`, 'g')
+export const NAMED = new RegExp(`(?<![a-zA-Z\\\\]|\\\\mathrm\\{)(${FUNCTIONS})(?![a-zA-Z])`, 'g')
 /** 论文和统计里写成一个词的函数，后面紧跟着括号的才算：`softmax(QK^T/√d_k)V`、`FFN(x)=max(0, xW_1+b_1)W_2+b_2`。 */
 const CALLED = /(?<![a-zA-Z\\_])(?:softmax|Softmax|sigmoid|Sigmoid|softplus|ReLU|relu|GELU|arg\s?max|arg\s?min|Attention|MultiHead|Concat|LayerNorm|BatchNorm|FFN|MLP|PE|Var|Cov|Corr|KL|MSE|rank|diag|sgn|sign|erf)(?=\s*\()/g
 /** 有上面那些函数的式子里，这几个也是量的名字：`head_i`、`QW_i^Q`、`pos`。别处的可能是代码。 */
 const HEAD = /(?<![a-zA-Z\\_])head(?=_[\da-zA-Z](?![a-zA-Z]))/g
 const TWO = /(?<![a-zA-Z\\_])[A-Z]W(?=_[a-z\d](?![a-zA-Z\d]))/g
 const POS = /(?<![a-zA-Z\\_])pos(?![a-zA-Z_(])/g
-/** 三个量连着乘的，物理化学里就这些常见的：`E_p=mgh`、`P_1V_1=nRT_1`。 */
-const THREE = /(?<![a-zA-Z\\_])(?:mg[hHRLlrdx]|[nm]RT|[qe]vB|B[IL][Llv]|Blv|qEd|UIt)(?![a-zA-Z])/g
+/** 三个量连着乘的，物理化学里就这些常见的：`E_p=mgh`、`P_1V_1=nRT_1`；还有乘一小段的 `Idl`、`pdV`。 */
+const THREE = /(?<![a-zA-Z\\_])(?:mg[hHRLlrdx]|[nm]RT|[qe]vB|B[IL][Llv]|Blv|qEd|UIt|[IFBETPpvqQ]d[lxyztrsSVv])(?![a-zA-Z])/g
 const ENGLISH = 'if|is|in|to|or|of|an|as|at|be|by|do|go|he|it|me|my|no|on|so|up|us|we|vs|ok'
 /** 夹在里面的英文单词，把一条切开。后面接着 _ ^ ( 的可能是代码里的名字，不切；`v_0+at` 的 at 紧挨着算符，是 a 乘 t。 */
-const WORDS = new RegExp(`((?<![\\w^\\\\.+=*/·×−½²³-]|[=+*/·×−]\\s|[_^][({])(?:(?!(?:${FUNCTIONS})(?![a-zA-Z]))[a-zA-Z]{3,}|${ENGLISH})(?!(?<=\\([a-zA-Z]{2})\\))(?![\\w^(²³]|\\.[a-zA-Z]))`, 'gi')
+const WORDS = new RegExp(`((?<![\\w^\\\\.+=*/·×−½²³¹⁰⁴-⁹ᵀα-ωΑ-Ω∑∏∫-]|[=+*/·×−]\\s|[_^][({])(?:(?!(?:${FUNCTIONS})(?![a-zA-Z]))[a-zA-Z]{3,}|${ENGLISH})(?!(?<=\\([a-zA-Z]{2})\\))(?![\\w^(²³]|\\.[a-zA-Z]))`, 'gi')
 const LETTER = 'a-zA-Zα-ωΑ-Ω'
 // eslint-disable-next-line no-misleading-character-class -- 公式识别刻意包含组合附加符号区间 U+0300–U+036F。
 const SCRIPT = new RegExp(`[\\d${LETTER})\\]}|!'∞∫∑∏\\u0300-\\u036f][_^]`)
@@ -76,19 +76,26 @@ function scripted(text: string): string | undefined {
   return out
 }
 
-/** 一段里没有英文单词的字，是式子就写成 LaTeX。 */
-function asFormula(body: string): string | undefined {
+/** 根号里面还有括号的：`√(1+(y')²)`。 */
+function rooted(text: string): string {
+  const at = text.search(/√\s*\([^()]*\(/)
+  const from = text.indexOf('(', at)
+  const to = at < 0 ? -1 : closing(text, from)
+  return to < 0 ? text : `${text.slice(0, at)}\\sqrt{${rooted(text.slice(from + 1, to))}}${rooted(text.slice(to + 1))}`
+}
+/** 一段里没有英文单词的字，是式子就写成 LaTeX。`sure`：已经看准是式子了，里面没有上下标也算。 */
+export function formulaOf(body: string, sure = false): string | undefined {
   const calls = new RegExp(CALLED).test(body)
   const said = (calls ? body.replace(CALLED, ' ').replace(HEAD, 'h').replace(TWO, 'W') : body).replace(THREE, 'g')
-  if (!SCRIPT.test(body) || NUMBERED.test(body) || NAMES.test(said) || CODE.test(said.replace(NAMED, ' ')) || !pairs(body)) return undefined
+  if ((!sure && !SCRIPT.test(body)) || NUMBERED.test(body) || NAMES.test(said) || CODE.test(said.replace(NAMED, ' ')) || !pairs(body)) return undefined
   // 两个字母连着的是两个量相乘，三个字母的只认后面带指数的 abc^2
   const bare = said.replace(NAMED, ' ').replace(/[_^](?:[({][^(){}]*[)}]|[a-zA-Z\d]+)/g, (all, at: number, whole: string) => (all.startsWith('^') && /[a-zA-Z]{3}$/.test(whole.slice(0, at)) ? '²' : ' '))
   if (/[a-zA-Z]{4,}|[a-zA-Z]{3}(?!²)/.test(bare)) return undefined
   const spaced = body.replace(new RegExp(`(?<=[\\d${LETTER})\\]}]) +(?=[\\d${LETTER}(\\[])`, 'g'), '\u2009')
   const tex = scripted(spaced)
   const upright = calls ? tex?.replace(CALLED, (name) => `\\operatorname{${name}}`).replace(/(?<![a-zA-Z\\])head(?=_\{)/g, '\\mathrm{head}').replace(/ς/g, '\\mathrm{pos}') : tex
-  return upright?.replace(NAMED, '\\$1 ').replace(/√\s*(?:\(([^()]*)\)|([\da-zA-Zα-ω](?:_\{(?:[^{}]|\{[^{}]*\})*\})?))/g, (_, many: string | undefined, one: string | undefined) => `\\sqrt{${many ?? one}}`)
-    .replace(/½/g, '\\frac{1}{2}').replace(/″/g, "''").replace(/′/g, "'").replace(/[−·⋅×÷]/g, (ch) => SIGNS[ch]!).replace(/\u2009/g, '\\,').replace(/ {2,}/g, ' ').trim()
+  return upright && rooted(upright).replace(NAMED, '\\$1 ').replace(/√\s*(?:\(([^()]*)\)|([\da-zA-Zα-ω](?:_\{(?:[^{}]|\{[^{}]*\})*\})?))/g, (_, many: string | undefined, one: string | undefined) => `\\sqrt{${many ?? one}}`)
+    .replace(/½/g, '\\frac{1}{2}').replace(/‖/g, '\\|').replace(/″/g, "''").replace(/′/g, "'").replace(/[−·⋅×÷]/g, (ch) => SIGNS[ch]!).replace(/\u2009/g, '\\,').replace(/ {2,}/g, ' ').trim()
 }
 
 /** 两头的空格、标点、标题和列表的记号，还有不配对的括号，不算在式子里。 */
@@ -100,13 +107,15 @@ function trimmed(piece: string): readonly [string, string, string] {
 }
 
 /** 给进来的字里没有 `$`、没有汉字。认不出来返回 undefined。 */
-export function formulaRun(run: string): string | undefined {
+export const formulaRun = (run: string): string | undefined => splitRun(run, (body) => formulaOf(body))
+/** 英文单词和两头的标点留在外面，剩下的每一截交给 `write`，写得成的包上 $。`cut`：紧挨着切出去的词，多半是一条式子切成了两半。一截都写不成返回 undefined。 */
+export function splitRun(run: string, write: (body: string, cut: boolean) => string | undefined): string | undefined {
   let found = false
   // `pos` 是三个字母的词，先换成一个用不着的字母，免得从那里切开
-  const out = (new RegExp(CALLED).test(run) ? run.replace(POS, 'ς') : run).split(WORDS).map((piece, i) => {
+  const out = (new RegExp(CALLED).test(run) ? run.replace(POS, 'ς') : run).split(WORDS).map((piece, i, all) => {
     if (i % 2 === 1) return piece
     const [head, body, tail] = trimmed(piece)
-    const tex = asFormula(body)
+    const tex = write(body, (i > 0 && !/\s/.test(head)) || (i < all.length - 1 && !/\s/.test(tail)))
     if (tex === undefined) return piece.replace(/ς/g, 'pos')
     found = true
     return `${head}$${tex}$${tail}`

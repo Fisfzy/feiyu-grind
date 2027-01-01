@@ -10,8 +10,14 @@ export function openAiSpeechUrl(baseUrl: string): string {
   return `${clean}/v1/audio/speech`
 }
 
+/** 0.5.0 一律去末尾的 `/v1` 找。那时候接好的服务，照新的找不到就再去那里找一次。 */
+const oldSpeechUrl = (baseUrl: string): string | undefined => {
+  const clean = baseUrl.trim().replace(/\/+$/, '')
+  return openAiSpeechUrl(clean) === `${clean}/audio/speech` && !clean.endsWith('/v1') ? `${clean}/v1/audio/speech` : undefined
+}
+
 export const bearer = (key: string): Record<string, string> => ({ 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) })
 
 export const openAiBody = ({ text, voice, model, format }: Ask): Record<string, unknown> => ({ ...(model ? { model } : {}), input: text, voice, response_format: format })
 
-export const openAiCall = (ask: Ask): Call => ({ url: openAiSpeechUrl(ask.base), headers: bearer(ask.key), body: JSON.stringify(openAiBody(ask)) })
+export const openAiCall = (ask: Ask): Call => ({ url: openAiSpeechUrl(ask.base), orUrl: oldSpeechUrl(ask.base), headers: bearer(ask.key), body: JSON.stringify(openAiBody(ask)) })

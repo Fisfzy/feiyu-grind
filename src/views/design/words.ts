@@ -4,6 +4,7 @@
  */
 import katex from 'katex';
 
+import { codeLine } from '@/core/model/lecture/code-line';
 import { healed, named, retried } from '@/core/model/lecture/heal';
 import { piecesOf, plainMath } from '@/core/model/lecture/labels';
 import { dollared, uncoded } from '@/core/model/lecture/loose';
@@ -71,6 +72,14 @@ function renderPlain(doc: Document, source: string, span: HTMLElement): void {
 const TALL = /\\(?:[td]?frac|int|sum|prod|lim)(?![a-zA-Z])/;
 
 function renderMath(doc: Document, source: string, span: HTMLElement, roomy: boolean): void {
+  const program = codeLine(source);
+  if (program !== undefined) {
+    const code = doc.createElement('code');
+    code.className = 'dt2-math-code';
+    code.textContent = program;
+    span.replaceChildren(code);
+    return;
+  }
   const styled = hostDressed(doc);
   let tex = named(healed(source));
   if (roomy && TALL.test(tex)) tex = '\\displaystyle ' + tex;

@@ -208,9 +208,42 @@ describe('VoiceSettingsComponent multi-service UI', () => {
     expect(q<HTMLInputElement>(s.container, '[data-field="svc-extra-apikey"]').value).toBe('');
 
     q(s.container, '[data-action="save-service"]').click();
-    await vi.waitFor(() => expect(s.suite.store.toOpenAiViews()).toHaveLength(1));
+    // There was already one endpoint. Wait for the edited form to finish saving before cleanup.
+    await vi.waitFor(() => expect(s.container.querySelector('[data-role="notice"]')?.textContent).toContain('配音服务已保存'));
+    expect(s.suite.store.toOpenAiViews()).toHaveLength(1);
     expect(s.suite.store.config.openai).toHaveLength(1);
     expect(s.suite.secrets.endpointKey(ep.id)).toBe('spark-main-secret-111');
     expect(s.suite.secrets.endpointExtraSecret(ep.id, 'apikey')).toBe('spark-apikey-secret-222');
+  });
+
+  it('offers both Breeze services and exposes a long selection in full', async () => {
+    const longName = 'A long Breeze voice name that should remain readable in a narrow pane';
+    const s = await mount(async () => jsonReply({ voices: [
+      { voice_id: 'one', name: 'Short' }, { voice_id: 'two', name: longName },
+    ] }));
+    const root = s.container;
+    const choose = (id: string) => {
+      const service = q<HTMLSelectElement>(root, '[data-field="service-kind"]');
+      service.value = id;
+      service.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    choose('breeze');
+    expect(q<HTMLInputElement>(root, '[data-field="svc-model"]').value).toBe('breeze-tts-2');
+    expect(q(root, 'option[value="breeze"]').dataset.where).toBe('abroad');
+    q<HTMLInputElement>(root, '[data-field="svc-key"]').value = 'demo-key-123';
+    q(root, '[data-action="fetch-service-voices"]').click();
+    await vi.waitFor(() => expect(root.querySelectorAll('[data-field="svc-found-voice"] option')).toHaveLength(2));
+    const select = q<HTMLSelectElement>(root, '[data-field="svc-found-voice"]');
+    select.value = 'two';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(select.title).toContain(longName);
+    expect(select.options[1]?.title).toBe(select.title);
+    expect(select.parentElement?.querySelector('[data-role="full-choice"]')?.textContent).toBe(select.title);
+    choose('breeze-home');
+    expect(q(root, 'option[value="breeze-home"]').dataset.where).toBe('home');
+    expect(root.querySelector('[data-field="svc-key"]')).toBeNull();
+    expect(root.querySelector('[data-field="svc-model"]')).toBeNull();
+    expect(q<HTMLInputElement>(root, '[data-cv="voice"]').placeholder).toContain('###');
+    s.component.unload();
   });
 });

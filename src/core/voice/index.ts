@@ -17,5 +17,6 @@ export type { Ask as VoiceServiceAsk, Call as VoiceServiceCall, SoundClip as Voi
 export * from './speech';
 export * from './suite';
 export * from './transport';
+export { NOTHING_ODD, type Odd, type ReadConfig, readConfig, ttsRead, withOdd } from './tts-read';
 export * from './voiceController';
 export * from './voicePack';

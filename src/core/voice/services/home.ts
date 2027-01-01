@@ -1,5 +1,6 @@
 /** 装在自己电脑（或家里另一台电脑）上的程序怎么发。照各家源码写，2026 年 12 月核对。资料表在 `model/voices/kinds-home.ts`。 */
 import { post, spoken } from './abroad'
+import { breezeHome } from './breeze'
 import type { Speaker } from './index'
 import { bearer, openAiBody, openAiCall } from './openai'
 import type { Ask, Call, Net, NetRequestInit } from './run'
@@ -83,5 +84,5 @@ export const HOME: Readonly<Record<string, Speaker>> = {
   coqui: (ask) => form(`${ask.base}/api/tts`, { text: ask.text, speaker_id: ask.voice === 'default' ? '' : ask.voice, language_id: ask.extra.lang === 'none' ? '' : xttsLang(ask) }),
   'bert-vits2': (ask) => ({ url: `${ask.base}/voice?${query({ text: ask.text, model_name: ask.voice, language: ({ zh: 'ZH', en: 'EN' } as Record<string, string>)[tongue(ask)] ?? 'JP' })}` }),
   voxcpm: (ask) => post(`${ask.base}/generate`, {}, { target_text: ask.text, response_format: 'mp3' }),
-  voicevox, aivis: voicevox, alltalk, piper, indextts, marytts, android,
+  'breeze-home': breezeHome, voicevox, aivis: voicevox, alltalk, piper, indextts, marytts, android,
 }

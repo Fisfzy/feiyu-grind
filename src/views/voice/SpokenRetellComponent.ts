@@ -5,6 +5,7 @@ import { countHeard, gapsOf, piecesOf } from '../../core/model/lecture/retell';
 import { shownOf } from '../../core/model/lecture/said';
 import type { Circled, LectureView, Locale } from '../../core/model/lecture/types';
 import type { FeynmanRetellSession, RetellSessionState } from '../../core/voice/retellSession';
+import { createLine } from '../design/words';
 import { createDiv, createEl, createSpan } from '../shared/dom';
 import { RETELL_COPY } from './copy';
 
@@ -285,9 +286,12 @@ export class SpokenRetellComponent extends Component {
     const last = s.last;
     if (!last) return;
     if (s.hearing) {
-      root.appendChild(createDiv({ text: `${c.heardHearing}: ${s.hearing.saying}`, attrs: { 'data-role': 'hearing-now' } }, doc));
+      const caption = createDiv({ attrs: { 'data-role': 'hearing-now', 'aria-live': 'polite' } }, doc);
+      caption.append(c.heardHearing, ' ', createLine(doc, s.hearing.saying));
+      root.appendChild(caption);
     }
-    const summary = createDiv({ attrs: { 'data-role': 'heard-say' }, text: shownOf(last.back.say) }, doc);
+    const summary = createDiv({ attrs: { 'data-role': 'heard-say' } }, doc);
+    summary.appendChild(createLine(doc, shownOf(last.back.say)));
     root.appendChild(summary);
 
     const facts = countHeard(last);
