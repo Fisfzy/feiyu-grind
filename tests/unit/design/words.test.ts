@@ -59,9 +59,24 @@ describe('createLine', () => {
     expect(render('变量 snake_case 和 a_b.py 以及 f_x(1)').querySelector('.dt2-math')).toBeNull();
   });
 
-  it('puts a badly written formula back as it was instead of breaking', () => {
+  it('keeps punctuation with short formulas without duplicating marks between them', () => {
+    const line = render('看「$x$」，（$y$）。');
+    line.querySelectorAll('annotation').forEach((el) => el.remove());
+    expect([...line.querySelectorAll('.dt2-held')].map((el) => el.textContent)).toEqual(['「x」，', '（y）。']);
+    expect(line.textContent).toBe('看「x」，（y）。');
+    expect(render('（$a+b+c+d+e+f+g+h+i+j+k+l+m$）。').querySelector('.dt2-held')).toBeNull();
+  });
+
+  it('uses full-size fractions for roomy exercises and keeps simple expressions inline', () => {
+    const line = createLine(document, '**$\\frac{1}{2}$** 和 $x$', true);
+    expect([...line.querySelectorAll('annotation')].map((el) => el.textContent)).toEqual(['\\displaystyle \\frac{1}{2}', 'x']);
+  });
+
+  it('falls back to plain text for incomplete input without exposing TeX commands', () => {
     const host = render('$\\frac{$');
-    expect(host.querySelector('.dt2-math')?.textContent).toContain('\\frac{');
+    expect(host.querySelector('.dt2-math-plain')).not.toBeNull();
+    expect(host.textContent).not.toMatch(/frac|[{}$]/);
+    expect(host.querySelector('.katex-error')).toBeNull();
     expect(host.querySelector('script, [onclick]')).toBeNull();
   });
 
