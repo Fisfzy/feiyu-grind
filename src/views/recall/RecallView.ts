@@ -1,8 +1,10 @@
 import { Component } from 'obsidian';
 
 import { toGrindError } from '@/contracts/errors';
+import { type Picked,picks, textOf, togglePick } from '@/core/model/course/picks';
 import type { RecallCard, RecallView as RecallViewModel } from '@/core/model/recall';
 import type { RecallService } from '@/core/recall/RecallService';
+import { renderQuestionFigure } from '@/views/course/QuestionFigure';
 import { createDiv } from '@/views/shared/dom';
 import type { RouteRenderer } from '@/views/shell/types';
 
@@ -15,9 +17,9 @@ interface SessionState {
   index: number;
   rightCount: number;
   doneCount: number;
-  selected: number | null | undefined;
+  selected: Picked | null | undefined;
   submitting: boolean;
-  feedback: { correct: boolean; rightText: string; why: string; due: string | null; rightIndex: number } | null;
+  feedback: { correct: boolean; rightText: string; why: string; due: string | null } | null;
 }
 
 export function createRecallPageRouteRenderer(options: RecallPageRendererOptions): RouteRenderer {
@@ -79,34 +81,38 @@ export function createRecallPageRouteRenderer(options: RecallPageRendererOptions
       }
       box.appendChild(createDiv({ className: 'dsh-grind-review-question', text: card.question }, doc));
 
+      const figures = box.appendChild(createDiv({}, doc));
+      let pictureScope = scope.addChild(new Component());
+      renderQuestionFigure(figures, card, false, pictureScope, ctx.i18n, zh ? 'zh' : 'en');
+      if (card.multi) box.appendChild(createDiv({ className: 'dsh-grind-muted', text: zh ? '多选题，全部选对才算正确' : 'Select all correct answers.' }, doc));
       const choicesEl = createDiv({ className: 'dsh-grind-review-choices' }, doc);
       box.appendChild(choicesEl);
       const choiceButtons: HTMLButtonElement[] = [];
       const resultEl = createDiv({ className: 'dsh-grind-review-result', attrs: { role: 'status', 'aria-live': 'polite' } }, doc);
       box.appendChild(resultEl);
 
-      const submitChoice = (choice: number | null): void => {
+      const submitChoice = (choice: Picked | null): void => {
         if (state.submitting || state.feedback !== null) return;
         state.submitting = true;
         for (const b of choiceButtons) b.disabled = true;
         resultEl.textContent = zh ? '提交中…' : 'Submitting…';
         const run = (async () => {
-          if (choice !== null) {
+          if (typeof choice === 'number') {
             try {
               await ctx.controller.answerRecall(card.id, choice, ctx.signal);
             } catch (error) {
               const normalized = toGrindError(error);
               if (normalized.code === 'service_unavailable') {
-                const reply = await options.recall.answer(card.id, choice);
+                const reply = await options.recall.answer(card.id, choice, undefined, ctx.signal);
                 if (!reply) throw normalized;
-                return { correct: reply.correct, right: reply.right, why: reply.why, due: reply.due };
+                return reply;
               }
               throw error;
             }
             const cached = options.recall.lastReply(card.id);
             return cached ?? { correct: undefined, right: undefined, why: '', due: undefined };
           }
-          const reply = await options.recall.answer(card.id, null);
+          const reply = await options.recall.answer(card.id, choice, undefined, ctx.signal);
           if (!reply) throw new Error(zh ? '这张卡今天已经答过了' : 'Already answered today');
           return reply;
         })();
@@ -121,11 +127,17 @@ export function createRecallPageRouteRenderer(options: RecallPageRendererOptions
             }
             state.feedback = {
               correct,
-              rightIndex: reply.right ?? -1,
-              rightText: reply.right !== undefined ? (card.options[reply.right] ?? '') : '',
+              rightText: textOf(card.options, reply.right),
               why: reply.why ?? '',
               due: reply.due ?? null,
             };
+            if (reply.right !== undefined) {
+              scope.removeChild(pictureScope);
+              pictureScope = scope.addChild(new Component());
+              figures.replaceChildren();
+              renderQuestionFigure(figures, reply, true, pictureScope, ctx.i18n, zh ? 'zh' : 'en');
+              choiceButtons.forEach((button, i) => button.classList.toggle('is-right', picks(reply.right, i)));
+            }
             resultEl.replaceChildren();
             resultEl.setAttribute('data-result', reply.correct === undefined ? 'recorded' : String(correct));
             resultEl.appendChild(
@@ -166,25 +178,31 @@ export function createRecallPageRouteRenderer(options: RecallPageRendererOptions
           className: 'dsh-grind-review-choice',
           onClick: () => {
             if (state.feedback !== null || state.submitting) return;
-            state.selected = choiceIndex;
+            state.selected = card.multi ? togglePick(state.selected, choiceIndex) : choiceIndex;
             choiceButtons.forEach((b, i) => {
-              b.classList.toggle('is-selected', i === choiceIndex);
-              b.setAttribute('aria-pressed', String(i === choiceIndex));
+              const checked = picks(state.selected, i);
+              b.classList.toggle('is-selected', checked);
+              b.setAttribute(card.multi ? 'aria-checked' : 'aria-pressed', String(checked));
+              if (card.multi) b.textContent = (checked ? '☑ ' : '☐ ') + card.options[i];
             });
           },
         });
         btn.el.setAttribute('data-recall-option', String(choiceIndex));
-        btn.el.setAttribute('aria-pressed', 'false');
+        if (card.multi) {
+          btn.el.setAttribute('role', 'checkbox');
+          btn.el.textContent = '☐ ' + optionLabel;
+        }
+        btn.el.setAttribute(card.multi ? 'aria-checked' : 'aria-pressed', 'false');
         choiceButtons.push(btn.el);
       });
 
       const actions = createDiv({ className: 'dsh-grind-review-actions' }, doc);
       box.appendChild(actions);
       const submitBtn = ctx.controls.button(actions, scope, {
-        text: t.submit,
+        text: card.multi ? (zh ? '确定' : 'Confirm') : t.submit,
         cta: true,
         onClick: () => {
-          if (state.selected === undefined || state.selected === null) {
+          if (state.selected === undefined || state.selected === null || (Array.isArray(state.selected) && !state.selected.length)) {
             resultEl.textContent = t.chooseHint;
             return;
           }

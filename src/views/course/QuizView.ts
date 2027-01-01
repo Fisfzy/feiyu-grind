@@ -1,15 +1,21 @@
-import { mountQuestionFigure } from '@/circuit/question';
+import { Component } from 'obsidian';
+
 import type { CoursePageModel } from '@/core/course/CourseService';
+import { hasPicture, pictureLine } from '@/core/model/course/figure';
+import { isPartly, isRight, type Picked, picks, textOf, togglePick } from '@/core/model/course/picks';
+import type { QuizItem } from '@/core/model/course/types';
 import { createDiv } from '@/views/shared/dom';
 
 import type { CourseViewContext } from './context';
 import { copyFor, makeAlert, makeStatus, runUiAction } from './context';
+import { renderQuestionFigure } from './QuestionFigure';
 
 export interface QuizSectionState {
   viewIndex: number | undefined;
   quizNo: number | undefined;
+  earlierFor?: number | undefined;
   lessonId: string | undefined;
-  selectedChoice: number | null | undefined;
+  selectedChoice: Picked | null | undefined;
 }
 
 export function createQuizSectionState(): QuizSectionState {
@@ -27,17 +33,25 @@ export interface QuizSectionOptions {
 }
 
 export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
-  const { parent, model, lessonId, ctx, state, onChanged } = options;
+  const { parent, model, lessonId, state, onChanged } = options;
+  const scope = options.ctx.component.addChild(new Component());
+  const ctx = { ...options.ctx, component: scope };
+  const zh = model.locale === 'zh';
   const copy = copyFor(ctx, model.locale);
   const doc = parent.ownerDocument;
   const lesson = model.lessons.find((l) => l.id === lessonId);
-  const root = createDiv({ className: 'dsh-grind-quiz', attrs: { 'data-lesson-id': lessonId, 'data-quiz-no': String(lesson?.quiz?.no ?? 0) } }, doc);
+  const root = createDiv({ className: 'dsh-grind-quiz', attrs: { 'data-lesson-id': lessonId } }, doc);
   parent.appendChild(root);
   if (!lesson) return root;
 
   const status = makeStatus(root, doc);
   const alert = makeAlert(root, doc);
-  const quiz = lesson.quiz;
+  // A targeted check can arrive while the lesson quiz is still in progress.
+  const latest = lesson.check && (!lesson.quiz || lesson.check.no > lesson.quiz.no) ? lesson.check : lesson.quiz;
+  const earlier = latest === lesson.check ? lesson.quiz : lesson.check;
+  if (state.lessonId !== lessonId || state.earlierFor !== latest?.no) state.earlierFor = undefined;
+  const quiz = state.earlierFor !== undefined && earlier ? earlier : latest;
+  root.setAttribute('data-quiz-no', String(quiz?.no ?? 0));
 
   if (!quiz) {
     root.appendChild(createDiv({ className: 'dsh-grind-empty-note', text: copy.quizNone }, doc));
@@ -60,6 +74,17 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
   }
 
   root.appendChild(createDiv({ className: 'dsh-grind-quiz-progress', text: `${copy.quizTab} #${quiz.no} · ${quiz.answered}/${quiz.items.length}` }, doc));
+  if (earlier && latest) {
+    const other = quiz === earlier ? latest : earlier;
+    const switchQuiz = ctx.controls.button(root, scope, {
+      text: (other === lesson.check ? copy.checkPauses : copy.quizTab) + ' #' + other.no,
+      onClick: () => {
+        state.earlierFor = other === earlier ? latest.no : undefined;
+        rerender();
+      },
+    });
+    switchQuiz.el.setAttribute('data-action', 'switch-quiz');
+  }
 
   if (state.quizNo !== quiz.no || state.lessonId !== lessonId || state.viewIndex === undefined) {
     state.quizNo = quiz.no;
@@ -76,36 +101,47 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
   const card = createDiv({ className: 'dsh-grind-quiz-card', attrs: { 'data-question-index': String(idx), 'data-answered': String(answered) } }, doc);
   root.appendChild(card);
   card.appendChild(createDiv({ className: 'dsh-grind-quiz-question', text: item.question }, doc));
-  if (item.circuit || item.lab) {
-    const figureHost = createDiv({ className: 'dsh-grind-quiz-figure', attrs: { 'data-question-figure': item.circuit ? 'circuit' : 'lab' } }, doc);
-    card.appendChild(figureHost);
-    const figure = mountQuestionFigure(figureHost, {
-      ...(item.circuit ? { circuit: item.circuit } : {}),
-      ...(item.lab ? { lab: item.lab } : {}),
-      answered,
-      zh: model.locale !== 'en',
-    });
-    ctx.component.register(() => figure.destroy());
-  }
+  renderQuestionFigure(card, item, answered, scope, ctx.i18n, model.locale);
+  if (item.multi) card.appendChild(createDiv({ className: 'dsh-grind-muted', text: zh ? '多选题，全部选对才算正确' : 'Select all correct answers.' }, doc));
 
+  const askDirectly = (entry: QuizItem): Promise<unknown> => {
+    const correct = textOf(entry.options, entry.right);
+    const chosen = textOf(entry.options, entry.chosen) || copy.unsure;
+    const source = hasPicture(entry) ? ' [' + pictureLine(entry) + ']' : '';
+    const prompt = zh
+      ? `请直接在对话里讲解这道题，不要调用工具或另出题。题目「${entry.question}」${source}。我选了「${chosen}」，正确答案是「${correct}」。请从关键一步讲起。`
+      : `Explain this question directly in chat, starting with the key step. Do not call tools or set another question. "${entry.question}"${source}. I chose "${chosen}". Correct answer "${correct}".`;
+    return ctx.controller.ask(model.courseId, prompt, ctx.signal);
+  };
   const optionButtons: { el: HTMLButtonElement; setCta: (cta: boolean) => void }[] = [];
   const optionsHost = createDiv({ className: 'dsh-grind-quiz-options' }, doc);
   card.appendChild(optionsHost);
   item.options.forEach((optionLabel, optionIndex) => {
-    const isRight = answered && item.right === optionIndex;
-    const isChosen = item.chosen === optionIndex;
+    const correct = answered && picks(item.right, optionIndex);
+    const isChosen = picks(item.chosen, optionIndex);
+    const selected = !answered && picks(state.selectedChoice, optionIndex);
     const btn = ctx.controls.button(optionsHost, ctx.component, {
       text: optionLabel,
-      className: `dsh-grind-quiz-option${isRight ? ' is-right' : ''}${isChosen ? ' is-chosen' : ''}${!answered && state.selectedChoice === optionIndex ? ' is-selected' : ''}`,
+      className: `dsh-grind-quiz-option${correct ? ' is-right' : ''}${isChosen ? ' is-chosen' : ''}${selected ? ' is-selected' : ''}`,
       disabled: answered,
       onClick: () => {
-        if (answered || state.selectedChoice === optionIndex) return;
-        state.selectedChoice = optionIndex;
-        for (const b of optionButtons) b.el.classList.remove('is-selected');
+        if (answered) return;
+        state.selectedChoice = item.multi ? togglePick(state.selectedChoice, optionIndex) : optionIndex;
+        optionButtons.forEach((b, i) => {
+          const checked = picks(state.selectedChoice, i);
+          b.el.classList.toggle('is-selected', checked);
+          b.el.setAttribute(item.multi ? 'aria-checked' : 'aria-pressed', String(checked));
+          if (item.multi) b.el.textContent = (checked ? '☑ ' : '☐ ') + item.options[i];
+        });
         for (const b of unsureButtons) b.el.classList.remove('is-selected');
-        btn.el.classList.add('is-selected');
+        alert.textContent = '';
       },
     });
+    if (item.multi) {
+      btn.el.setAttribute('role', 'checkbox');
+      btn.el.textContent = (isChosen || selected ? '☑ ' : '☐ ') + optionLabel;
+    }
+    btn.el.setAttribute(item.multi ? 'aria-checked' : 'aria-pressed', String(isChosen || selected));
     btn.el.setAttribute('data-quiz-option', String(optionIndex));
     optionButtons.push(btn);
   });
@@ -117,7 +153,11 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
       className: 'dsh-grind-quiz-unsure',
       onClick: () => {
         state.selectedChoice = null;
-        for (const b of optionButtons) b.el.classList.remove('is-selected');
+        optionButtons.forEach((b, i) => {
+          b.el.classList.remove('is-selected');
+          b.el.setAttribute(item.multi ? 'aria-checked' : 'aria-pressed', 'false');
+          if (item.multi) b.el.textContent = '☐ ' + item.options[i];
+        });
         unsureBtn.el.classList.add('is-selected');
       },
     });
@@ -125,11 +165,11 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
     unsureButtons.push(unsureBtn);
 
     const submitBtn = ctx.controls.button(card, ctx.component, {
-      text: copy.submitQuiz,
+      text: item.multi ? (zh ? '确定' : 'Confirm') : copy.submitQuiz,
       cta: true,
       onClick: () => {
-        if (state.selectedChoice === undefined) {
-          alert.textContent = copy.unsure;
+        if (state.selectedChoice === undefined || (Array.isArray(state.selectedChoice) && !state.selectedChoice.length)) {
+          alert.textContent = zh ? '请先选择答案' : 'Choose an answer first.';
           return;
         }
         const chosen = state.selectedChoice;
@@ -139,7 +179,8 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
           errorEl: alert,
           signal: ctx.signal,
           action: async () => {
-            await ctx.controller.answerQuiz(model.courseId, lessonId, quiz.no, [chosen], ctx.signal);
+            if (item.multi) await ctx.service.answerQuiz(model.courseId, lessonId, quiz.no, [chosen], ctx.signal, idx);
+            else await ctx.controller.answerQuiz(model.courseId, lessonId, quiz.no, [typeof chosen === 'number' ? chosen : null], ctx.signal);
             state.selectedChoice = undefined;
           },
           onDone: onChanged,
@@ -148,10 +189,11 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
     });
     submitBtn.el.setAttribute('data-action', 'submit-quiz');
   } else {
-    const verdict = item.chosen === item.right ? copy.correct : item.chosen === null || item.chosen === undefined ? copy.unsureResult : copy.wrong;
-    card.appendChild(createDiv({ className: 'dsh-grind-quiz-verdict', text: verdict, attrs: { 'data-verdict': item.chosen === item.right ? 'right' : 'missed' } }, doc));
+    const correct = isRight(item.chosen, item.right);
+    const verdict = correct ? copy.correct : isPartly(item.chosen, item.right) ? (zh ? '没选全' : 'Some correct options are missing') : item.chosen === null || item.chosen === undefined ? copy.unsureResult : copy.wrong;
+    card.appendChild(createDiv({ className: 'dsh-grind-quiz-verdict', text: verdict, attrs: { 'data-verdict': correct ? 'right' : 'missed' } }, doc));
     if (item.right !== undefined) {
-      card.appendChild(createDiv({ className: 'dsh-grind-quiz-right', text: `${copy.rightAnswer}: ${item.options[item.right] ?? ''}` }, doc));
+      card.appendChild(createDiv({ className: 'dsh-grind-quiz-right', text: `${copy.rightAnswer}: ${textOf(item.options, item.right)}` }, doc));
     }
     if (item.why !== undefined) {
       card.appendChild(createDiv({ className: 'dsh-grind-quiz-why', text: `${copy.explanation}: ${item.why}` }, doc));
@@ -160,20 +202,14 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
       card.appendChild(createDiv({ className: 'dsh-grind-muted', text: 'Explanation letters follow the original option order.' }, doc));
     }
     const explainBtn = ctx.controls.button(card, ctx.component, {
-      text: copy.explainByTutor,
+      text: correct ? copy.explainByTutor : (zh ? '直接讲这道错题' : 'Explain this mistake in chat'),
       onClick: () => {
-        const rightText = item.right !== undefined ? item.options[item.right] ?? '' : '';
-        const chosenText = item.chosen != null ? (item.options[item.chosen] ?? '') : copy.unsure;
-        const promptText =
-          model.locale === 'zh'
-            ? `小测第 ${quiz.no} 份里的这道题「${item.question}」我选了「${chosenText}」，正确答案是「${rightText}」。请一步步给我讲明白，再出一道类似的让我自己做。`
-            : `For this quiz question "${item.question}" I chose "${chosenText}" (right answer: "${rightText}"). Please walk me through it and give me one fresh similar question to try myself.`;
         runUiAction({
           button: explainBtn,
           statusEl: status,
           errorEl: alert,
           signal: ctx.signal,
-          action: () => ctx.controller.ask(model.courseId, promptText, ctx.signal),
+          action: () => askDirectly(item),
         });
       },
     });
@@ -192,6 +228,20 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
       },
     });
     prevBtn.el.setAttribute('data-action', 'quiz-prev');
+  }
+  if (!answered && idx < quiz.items.length - 1) {
+    const skip = ctx.controls.button(navRow, scope, {
+      text: zh ? '跳过' : 'Skip for now',
+      onClick: () => runUiAction({
+        button: skip, statusEl: status, errorEl: alert, signal: ctx.signal,
+        action: async () => {
+          state.selectedChoice = undefined;
+          await ctx.service.skipQuiz(model.courseId, lessonId, quiz.no, idx, ctx.signal);
+        },
+        onDone: onChanged,
+      }),
+    });
+    skip.el.setAttribute('data-action', 'quiz-skip');
   }
   if (idx < quiz.items.length - 1 && answered) {
     const nextBtn = ctx.controls.button(navRow, ctx.component, {
@@ -224,12 +274,20 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
     });
     retakeBtn.el.setAttribute('data-action', 'retake-quiz');
 
-    if (model.nextLessonId && model.nextLessonId !== lessonId) {
+    if (quiz.correct === 0) {
+      const first = quiz.items.find(q => q.chosen != null) ?? quiz.items[0]!;
+      const hint = zh ? '先讲清一道错题' : 'Start with one missed question';
+      const help = ctx.controls.button(root, scope, {
+        text: hint, cta: true,
+        onClick: () => runUiAction({ button: help, statusEl: status, errorEl: alert, signal: ctx.signal, action: () => askDirectly(first) }),
+      });
+      help.el.setAttribute('data-action', 'quiz-try-one');
+    } else if (model.nextLessonId && model.nextLessonId !== lessonId) {
       const nextId = model.nextLessonId;
       const nextLesson = model.lessons.find((l) => l.id === nextId);
       const nextLessonBtn = ctx.controls.button(root, ctx.component, {
         text: `${copy.nextLesson}: ${nextLesson?.title ?? nextId}`,
-        cta: true,
+        cta: quiz.correct * 2 >= quiz.items.length && !lesson.work,
         onClick: () => {
           runUiAction({
             button: nextLessonBtn,
@@ -251,8 +309,8 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
 
   function rerender(): void {
     const host = root.parentElement;
-    root.remove();
-    if (host) renderQuizSection({ ...options, parent: host });
+    options.ctx.component.removeChild(scope);
+    if (host) root.replaceWith(renderQuizSection({ ...options, parent: host }));
   }
 
   return root;

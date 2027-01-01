@@ -8,7 +8,7 @@ import { createI18n } from '@/views/shared/i18n';
 import { GrindView } from '@/views/shell/GrindView';
 
 import type { CourseHarness } from './testUtils';
-import { createCourseHarness } from './testUtils';
+import { buildIllustratedQuiz, createCourseHarness } from './testUtils';
 
 let harness: CourseHarness | undefined;
 let mountedViews: GrindView[] = [];
@@ -54,6 +54,79 @@ const QUIZ_QUESTIONS = [
 ];
 
 describe('Native course views via GrindView shell', () => {
+  it('lets the learner return to an unfinished lesson quiz after requesting a check on a mistake', async () => {
+    harness = await createCourseHarness();
+    const h = harness;
+    const courseId = await buildIllustratedQuiz(h);
+    await h.module.course.answerQuiz(courseId, 'l1', 1, [[0]]);
+    await h.module.course.requestCheck(courseId, 'l1');
+    const check = await h.callTool(courseId, 'course_quiz', {
+      lesson: 'l1',
+      questions: [
+        { question: '哪个力垂直接触面？', options: ['支持力', '摩擦力'], answer: '支持力', why: '沿法线方向。', place: 1 },
+        { question: '哪个力沿接触面？', options: ['支持力', '摩擦力'], answer: '摩擦力', why: '沿切线方向。', place: 1 },
+      ],
+    });
+    expect(check.isError).toBe(false);
+    const view = await mountShell(h, { kind: 'course', courseId });
+    const quiz = () => view.containerEl.querySelector('.dsh-grind-quiz');
+    const swap = () => quiz()!.querySelector<HTMLButtonElement>('[data-action="switch-quiz"]')!.click();
+    await vi.waitFor(() => expect(quiz()?.getAttribute('data-quiz-no')).toBe('2'));
+    swap();
+    expect(quiz()?.getAttribute('data-quiz-no')).toBe('1');
+    expect(quiz()?.textContent).toContain('重力方向是什么？');
+    swap();
+    expect(quiz()?.textContent).toContain('哪个力垂直接触面？');
+  });
+
+  it('skips without scoring, revisits an answer and explains a missed multi-select before homework', async () => {
+    harness = await createCourseHarness();
+    const h = harness;
+    const courseId = await buildIllustratedQuiz(h);
+    const view = await mountShell(h, { kind: 'course', courseId });
+    const root = view.containerEl;
+    const action = (name: string) => root.querySelector<HTMLButtonElement>(`[data-action="${name}"]`)!;
+    const card = () => root.querySelector<HTMLElement>('.dsh-grind-quiz-card')!;
+    await vi.waitFor(() => expect(card()?.querySelector('[data-question-figure="chalk"]')).toBeTruthy(), { timeout: 5000 });
+    expect(card().textContent).not.toContain('N ≈');
+    expect(root.querySelector('[data-work]')).toBeNull();
+    card().querySelector<HTMLButtonElement>('[role="checkbox"]')!.click();
+    action('quiz-skip').click();
+    await vi.waitFor(() => expect(card().textContent).toContain('重力方向是什么？'));
+    expect((await h.module.store.getQuiz(courseId, 'l1', 1))!.value.answers).toEqual([]);
+    expect(card().querySelector('.is-selected')).toBeNull();
+    buttonByText(card(), '竖直向下')!.click();
+    action('submit-quiz').click();
+    await vi.waitFor(() => expect(card().querySelector('[data-verdict="right"]')).toBeTruthy());
+    action('quiz-next').click();
+    expect(action('quiz-skip')).toBeNull();
+    action('quiz-prev').click();
+    expect(card().querySelector('[data-verdict="right"]')).toBeTruthy();
+    expect(action('submit-quiz')).toBeNull();
+    action('quiz-next').click();
+    const one = buttonByText(card(), '☐ 支持力')!;
+    one.click();
+    expect(one.getAttribute('aria-checked')).toBe('true');
+    action('submit-quiz').click();
+    await vi.waitFor(() => expect(card().textContent).toContain('没选全'));
+    expect(card().querySelectorAll('.is-right')).toHaveLength(2);
+    expect(card().textContent).toContain('N ≈');
+    expect(root.querySelector('[data-quiz-summary="1/2"]')).toBeTruthy();
+    action('explain-quiz-item').click();
+    await vi.waitFor(() => expect(h.promptCalls.at(-1)?.text).toContain('直接在对话里讲解'));
+    expect(h.promptCalls.at(-1)?.text).toContain('我选了「支持力」');
+    expect(h.promptCalls.at(-1)?.text).toContain('静摩擦力');
+    expect(h.promptCalls.at(-1)?.text).toContain('incline');
+
+    expect(root.querySelector('[data-work] [data-question-figure="table"]')?.textContent).toContain('2 kg');
+    expect(action('work-submit').disabled).toBe(true);
+    action('work-stuck').click();
+    await vi.waitFor(() => expect(root.querySelector('[data-work="handed"]')).toBeTruthy());
+    expect((await h.callTool(courseId, 'course_work', { lesson: 'l1', verdict: 'right', say: '完成' })).isError).toBe(true);
+    expect((await h.callTool(courseId, 'course_work', { lesson: 'l1', verdict: 'stuck', line: 0, say: '先看质量。' })).isError).toBe(false);
+    await vi.waitFor(() => expect(root.querySelector('[data-work-review="stuck"]')?.textContent).toContain('卡在第一步'));
+  });
+
   it('runs the complete home -> basics -> tutor intake -> route edit -> confirm -> quiz flow with simulated agent MCP calls', async () => {
     harness = await createCourseHarness({
       onPrompt: async (courseId, text, h) => {

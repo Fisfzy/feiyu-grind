@@ -7,19 +7,21 @@ import { namedOnce } from '@/core/model/course/once';
 import type { QuizArgs } from '@/core/model/course/schema';
 import type { CourseView, LessonView, Quiz } from '@/core/model/course/types';
 import { wrongQuiz } from '@/core/model/lecture/worked';
-import { keepsOrder, MISSES, missesQuestion, tidied } from '@/core/model/options';
+import { keepsOrder, keyed,MISSES, missesQuestion } from '@/core/model/options';
+
+import { figureProblems,readFigure } from './figure';
 
 type Sent = QuizArgs['questions'];
 
 export function readable(sent: Sent): Sent {
-  return sent.map((one) => namedOnce({ ...one, ...tidied(one) }));
+  return sent.map((one) => namedOnce({ ...one, ...keyed(one) }));
 }
 
 export function quizProblems({ course }: CourseView, lesson: LessonView, questions: Sent): string[] {
   const problems = questions.flatMap(({ options, answer }, i) =>
     new Set(options).size !== options.length
       ? [`question ${i + 1}: each option must be distinct`]
-      : options.includes(answer)
+      : [answer].flat().every(one => options.includes(one))
         ? []
         : [`question ${i + 1}: "answer" must be copied exactly from one of its options`],
   );
@@ -37,9 +39,14 @@ export function quizProblems({ course }: CourseView, lesson: LessonView, questio
     }
   });
   if (questions.length < 2 && !isWalk(lesson)) problems.push('give at least 2 questions');
-  questions.forEach((q, i) =>
-    problems.push(...(q.lab ? readoutProblems(q) : circuitProblems(q)).map((text) => `question ${i + 1}: ${text}`)),
-  );
+  questions.forEach((q, i) => {
+    // The local circuit checker compares a single numeric reading to the key.
+    const single = { ...q, answer: typeof q.answer === 'string' ? q.answer : '' };
+    const issues = q.figure ? figureProblems(q, readFigure(q.figure))
+      : q.lab ? (Array.isArray(q.answer) ? ['A lab reading needs one numeric answer'] : readoutProblems(single))
+        : circuitProblems(single);
+    problems.push(...issues.map(text => `question ${i + 1}: ${text}`));
+  });
   if (!problems.length) problems.push(...wrongQuiz(questions));
   return problems;
 }
@@ -57,15 +64,17 @@ export function asked(
     const from = course.plan?.lessons.find(({ id }) => id === of);
     return from && point <= from.points.length ? { older: { lesson: of, point } } : {};
   };
-  return questions.map(({ question, circuit, lab, options: given, answer, why, point, of, place, like }) => {
+  return questions.map(({ question, circuit, lab, figure: raw, options: given, answer, why, point, of, place, like }) => {
+    const { figure } = readFigure(raw);
     const kept = keepsOrder({ question, options: given, why });
     const options = kept ? [...given] : shuffle(given);
     return {
       question,
+      ...(figure ? { figure } : {}),
       ...(lab ? { lab: saveFigure(lab) } : {}),
       ...(circuit ? { circuit: copyCircuit(circuit) } : {}),
       options,
-      right: options.indexOf(answer),
+      right: typeof answer === 'string' ? options.indexOf(answer) : answer.map(one => options.indexOf(one)).sort((a,b) => a-b),
       why,
       ...(kept ? { kept } : {}),
       ...aim(point, of),

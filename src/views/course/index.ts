@@ -7,6 +7,7 @@ export * from './QuizView';
 export * from './RouteView';
 export * from './shellData';
 export * from './text';
+export * from './WorkView';
 
 import type { CourseService } from '@/core/course/CourseService';
 import { createRecallPageRouteRenderer } from '@/views/recall';

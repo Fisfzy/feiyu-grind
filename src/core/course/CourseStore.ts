@@ -16,26 +16,33 @@ import { draftOf } from '@/core/model/book/pick';
 import { moved as moveExamQuestion } from '@/core/model/book/sort';
 import type { DraftBook } from '@/core/model/book/textbook';
 import type { CourseBook } from '@/core/model/book/types';
+import { circuitProblems } from '@/core/model/circuit/quiz';
 import { addLessons } from '@/core/model/course/add';
 import { wantsGauge } from '@/core/model/course/gauge';
 import { requestedQuiz } from '@/core/model/course/guide';
 import { courseView } from '@/core/model/course/guide';
 import { forNewcomer, withWayOut } from '@/core/model/course/level';
+import type { Picked } from '@/core/model/course/picks';
 import type { LessonEdit, PlanArgs, QuizArgs } from '@/core/model/course/schema';
 import { BasicsSchema, CourseSchema, MAX_LESSONS, MAX_ROUNDS, QuizSchema, WaySchema } from '@/core/model/course/schema';
+import { WorkSchema } from '@/core/model/course/schema';
 import type { Course, CourseKind, CourseSource, CourseView, LessonView, PlanLesson, Quiz, Told } from '@/core/model/course/types';
 import { isNewcomer, waysOf } from '@/core/model/course/types';
 import { tidyUnits, UNIT_FREE } from '@/core/model/course/units';
+import { takesWork, type Work } from '@/core/model/course/work';
 import { tellingsOf } from '@/core/model/lecture/tellings';
 import type { LectureView } from '@/core/model/lecture/types';
 import { ROUTE_RULES } from '@/core/model/rules';
 import type { StudyRecord, StudyTopic } from '@/core/model/study';
 import { arranged, summarizeTopic } from '@/core/model/study';
 
+import { answerOne, skipOne } from './answering';
 import { asked, placeProblems, quizProblems, readable, shuffled as defaultShuffled } from './asked';
+import { readFigure, undrawn } from './figure';
 import { walked as walkedForPlan } from './gauge';
 import { checkPages, checkStart, checkTopics, requireIntake, skipRemaining } from './guards';
 import { parseInput } from './parseInput';
+import { newWork } from './work';
 
 export interface CourseQuizRepositoryLike {
   load(courseId: CourseId, lessonId: string, quizNo: number, signal?: AbortSignal): Promise<RepositorySnapshot<Quiz> | null>;
@@ -84,6 +91,7 @@ const inOrder = (lessons: PlanLesson[]): PlanLesson[] =>
   tidyUnits(lessons.map((lesson, i) => [lesson, i] as const).sort(([a, i], [b, j]) => a.day - b.day || i - j).map(([lesson]) => lesson));
 
 export class CourseStore {
+  readonly #requestedFigure = new Set<string>();
   #queue: Promise<unknown> = Promise.resolve();
   readonly #courseCache = new Map<string, Course>();
   readonly #studyCache = new Map<string, StudyRecord>();
@@ -592,7 +600,21 @@ export class CourseStore {
         }
       }
       const problems = quizProblems(beforeDetail.view, lesson, cleanQuestions);
+      const { work, work_circuit: circuit, work_figure: drawing } = args;
+      const setsWork = work !== undefined && !check && !lesson.work && takesWork(course, lesson);
+      const drawn = readFigure(setsWork ? drawing : undefined);
+      if (setsWork) {
+        if (circuit && drawing) problems.push('Choose either work_circuit or work_figure.');
+        if (drawing) problems.push(...drawn.problems.map(text => 'work_' + text));
+        else problems.push(...circuitProblems({ question: work, circuit, options: [], answer: '' }).map(text => 'work_circuit: ' + text));
+      }
       if (problems.length) throw new GrindError('validation', problems.join('; '));
+      const requestKey = sessionId + ':' + args.lesson;
+      const missing = this.#requestedFigure.has(requestKey) ? [] : undrawn(setsWork ? args : { lesson: args.lesson, questions: cleanQuestions });
+      if (missing.length) {
+        this.#requestedFigure.add(requestKey);
+        throw new GrindError('validation', missing.join('. ') + '. Attach figure or work_figure. If the words alone suffice, resend unchanged.');
+      }
       const existingQuizzes = await this.listQuizzes(sessionId, signal);
       const no = Math.max(0, ...existingQuizzes.filter((quiz) => quiz.lessonId === args.lesson).map((quiz) => quiz.no)) + 1;
       const now = this.nowIso();
@@ -605,51 +627,67 @@ export class CourseStore {
         answers: [],
         questions: asked(beforeDetail.view, lesson, cleanQuestions, (options) => defaultShuffled(options, this.#random), check ? places : undefined),
       };
+      const homework = setsWork ? WorkSchema.parse(newWork(sessionId, args.lesson, work, { circuit, figure: drawn.figure }, now)) : undefined;
       const quizSnap = await this.deps.quizzes.save(sessionId as CourseId, args.lesson, no, QuizSchema.parse(quiz), null, signal);
-      let courseRevision = current.revision;
-      if (check || requested) {
-        const nextCourse: Course = { ...course, ...(check ? { checking: undefined } : { quizRequest: undefined }) };
-        const savedCourse = await this.deps.courses.save(sessionId as CourseId, nextCourse, current.revision, signal);
-        this.#courseCache.set(savedCourse.value.sessionId, savedCourse.value);
-        courseRevision = savedCourse.revision;
+      let courseSnap = current;
+      if (check || requested || homework) {
+        const nextCourse: Course = {
+          ...course,
+          ...(check ? { checking: undefined } : requested ? { quizRequest: undefined } : {}),
+          ...(homework ? { works: [...(course.works ?? []), homework] } : {}),
+        };
+        try {
+          courseSnap = await this.deps.courses.save(sessionId as CourseId, nextCourse, current.revision, signal);
+        } catch (error) {
+          // A failed course revision must not leave an orphaned, unanswerable quiz.
+          await this.deps.quizzes.delete(sessionId as CourseId, args.lesson, no, quizSnap.revision);
+          throw error;
+        }
       }
-      const detail = await this.buildDetail(course, courseRevision, signal);
+      this.#requestedFigure.delete(requestKey);
+      const courseRevision = courseSnap.revision;
+      const detail = await this.buildDetail(courseSnap.value, courseRevision, signal);
       this.deps.events?.emit('quiz:updated', { courseId: sessionId as CourseId, lessonId: args.lesson, quizNo: no, revision: quizSnap.revision });
       this.emitCourse(sessionId, courseRevision, 'tool');
       return { detail, quiz };
     });
   }
 
-  async answerQuizStep(
-    sessionId: string,
-    lessonId: string,
-    no: number,
-    choices: readonly (number | null)[],
-    signal?: AbortSignal,
+  changeWork(sessionId: string, lessonId: string, change: (work: Work) => Work, signal?: AbortSignal, origin: 'local' | 'tool' = 'local'): Promise<CourseDetail> {
+    return this.patch(sessionId, (view) => {
+      const { work } = this.needLesson(view, lessonId);
+      if (!work) throw new GrindError('not_found', 'this lesson has no homework');
+      const updated = WorkSchema.parse(change(work));
+      return { works: view.course.works?.map(one => one.lessonId === lessonId ? updated : one) };
+    }, origin, signal);
+  }
+
+  switchWork(sessionId: string, on: boolean, signal?: AbortSignal): Promise<CourseDetail> {
+    return this.patch(sessionId, () => ({ homework: on }), 'local', signal);
+  }
+
+  answerQuizStep(sessionId: string, lessonId: string, no: number, choices: readonly (Picked | null)[], signal?: AbortSignal, index?: number) {
+    return this.changeQuiz(sessionId, lessonId, no, (quiz) => {
+      if (!choices.length) throw new GrindError('validation', 'an answer is required');
+      if (quiz.answers.length + choices.length > quiz.questions.length) {
+        throw new GrindError('conflict', 'more answers than remaining questions; refresh the quiz');
+      }
+      const first = index ?? quiz.answers.length;
+      return choices.reduce<Quiz>((current, choice, i) => answerOne(current, first + i, choice, this.nowIso()), quiz);
+    }, signal);
+  }
+
+  skipQuizStep(sessionId: string, lessonId: string, no: number, index: number, signal?: AbortSignal) {
+    return this.changeQuiz(sessionId, lessonId, no, quiz => skipOne(quiz, index), signal);
+  }
+
+  private changeQuiz(
+    sessionId: string, lessonId: string, no: number, change: (quiz: Quiz) => Quiz, signal?: AbortSignal,
   ): Promise<{ detail: CourseDetail; quiz: Quiz; quizRevision: number }> {
     return this.write(async () => {
       const snap = await this.deps.quizzes.load(sessionId as CourseId, lessonId, no, signal);
       if (!snap) throw new GrindError('not_found', 'no such quiz');
-      let quiz = snap.value;
-      let index = quiz.answers.length;
-      const fullList = index === 0 && choices.length === quiz.questions.length;
-      if (!fullList && index + choices.length > quiz.questions.length) {
-        throw new GrindError('conflict', 'more answers than remaining questions; refresh the quiz');
-      }
-      for (const choice of choices) {
-        const question = quiz.questions[index];
-        if (!question) throw new GrindError('conflict', 'this question is already answered');
-        if (choice !== null && (choice < 0 || choice >= question.options.length)) throw new GrindError('validation', 'no such option');
-        const answers = [...quiz.answers, choice];
-        const times = (quiz.times?.length ?? 0) === index ? [...(quiz.times ?? []), this.nowIso()] : quiz.times;
-        quiz = {
-          ...quiz,
-          answers,
-          ...(times ? { times } : {}),
-          ...(answers.length === quiz.questions.length ? { answeredAt: quiz.answeredAt ?? this.nowIso() } : {}),
-        };
-        index += 1;
-      }
+      const quiz = change(snap.value);
       const saved = await this.deps.quizzes.save(sessionId as CourseId, lessonId, no, QuizSchema.parse(quiz), snap.revision, signal);
       const courseSnap = await this.deps.courses.load(sessionId as CourseId, signal);
       const courseRevision = courseSnap?.revision ?? 1;

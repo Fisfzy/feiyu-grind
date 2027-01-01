@@ -5,7 +5,7 @@ import type { CourseExam } from '@/core/model/book/exam';
 import { QuizSchema } from '@/core/model/course/schema';
 
 import type { CourseHarness } from './testUtils';
-import { basicsAnswersForShort, createCourseHarness, planTwoLessonRoute } from './testUtils';
+import { basicsAnswersForShort, buildIllustratedQuiz, buildOpenLesson, createCourseHarness, planTwoLessonRoute } from './testUtils';
 
 let harness: CourseHarness | undefined;
 
@@ -40,6 +40,69 @@ async function reachPlanning(courseId: CourseId): Promise<void> {
 }
 
 describe('course_* MCP tools', () => {
+  it('rejects drawings that give away a key or cannot render before persisting a quiz or homework', async () => {
+    harness = await createCourseHarness();
+    const h = harness;
+    const id = await buildOpenLesson(h);
+    expect(await h.listTools(id)).not.toContain('course_work');
+    await h.module.course.switchWork(id, true);
+    expect(await h.listTools(id)).toContain('course_work');
+    const multi = { question: '哪些是偶数？', options: ['二', '三', '四'], answer: ['二', '四'], why: '能被二整除。' };
+    const single = { question: '哪个是奇数？', options: ['五', '六'], answer: '五', why: '不能被二整除。' };
+    const leak = { type: 'table', rows: [['项目', '数值'], ['结果', '四']] };
+    const badQuiz = await h.callTool(id, 'course_quiz', { lesson: 'l1', questions: [{ ...multi, figure: leak }, single] });
+    expect(badQuiz.isError).toBe(true);
+    expect(badQuiz.data.error).toContain('prints the answer');
+    const badWork = await h.callTool(id, 'course_quiz', {
+      lesson: 'l1', questions: [multi, single], work: '求和。', work_figure: { type: 'ask' },
+    });
+    expect(badWork.isError).toBe(true);
+    expect(badWork.data.error).toContain('work_figure');
+    expect((await h.module.store.needDetail(id)).quizzes).toEqual([]);
+    expect((await h.module.store.need(id)).course.works).toBeUndefined();
+  });
+
+  it('keeps submitted steps for retry, validates reviews and uses the first error to begin the next lesson', async () => {
+    harness = await createCourseHarness();
+    const h = harness;
+    const id = await buildIllustratedQuiz(h);
+    const { course, store } = h.module;
+    const review = {
+      lesson: 'l1', verdict: 'wrong', line: 2, say: '请再看第二步的乘法。', cause: '乘法出错',
+      before: { title: '乘法', why: '先复习乘法。' },
+    };
+    expect((await h.callTool(id, 'course_work', review)).isError).toBe(true);
+    await expect(course.submitWork(id, 'l1', [])).rejects.toMatchObject({ code: 'validation' });
+    await course.skipWork(id, 'l1');
+    expect((await store.need(id)).lessons[0]!.work?.skippedAt).toBeDefined();
+    await course.submitWork(id, 'l1', ['  G = mg ', '2 × 10 = 12']);
+    expect(await course.getHint(id)).toContain('course_work');
+    expect(h.promptCalls.at(-1)?.text).toContain('1) "G = mg"');
+    expect(h.promptCalls.at(-1)?.text).toContain('does not hold');
+    await expect(course.submitWork(id, 'l1', ['20'])).rejects.toMatchObject({ code: 'conflict' });
+    await course.retryWork(id, 'l1');
+    expect(h.promptCalls.at(-1)?.text).toContain('2) "2 × 10 = 12"');
+    expect((await h.callTool(id, 'course_work', { ...review, line: 3 })).isError).toBe(true);
+    h.clock.advanceDays(1);
+    expect((await h.callTool(id, 'course_work', review)).isError).toBe(false);
+    expect((await h.callTool(id, 'course_work', review)).isError).toBe(true);
+    const lessons = (await store.need(id)).lessons;
+    expect(lessons[0]!.work!.turns).toHaveLength(1);
+    expect(lessons[0]!.work!.turns[0]!.review?.at).toBe(h.clock.current.toISOString());
+    expect(lessons[0]!.work!.skippedAt).toBeUndefined();
+    expect(lessons[1]!.begins).toMatchObject({ lesson: 'l1', line: 2 });
+    await course.bridgeWork(id, 'l1', false);
+    await h.controller.openLesson(id, 'l2');
+    expect(h.promptCalls.at(-1)?.text).toContain('Begin l2 with the homework of l1');
+    expect(h.promptCalls.at(-1)?.text).toContain('乘法出错');
+    await course.submitWork(id, 'l1', ['G = 20 N', 'N = 10√3 N']);
+    expect((await h.callTool(id, 'course_work', { lesson: 'l1', verdict: 'right', say: '分解力的方向正确。' })).isError).toBe(false);
+    harness = await h.restartModule();
+    const restored = (await harness.module.store.need(id)).lessons;
+    expect(restored[0]!.work?.turns.map(turn => turn.review?.verdict)).toEqual(['wrong', 'right']);
+    expect(restored[1]!.begins).toBeUndefined();
+  });
+
   it('lists course tools with state-based visibility and never exposes a confirm tool', async () => {
     harness = await createCourseHarness();
     const shortId = await makeCourse('short');
@@ -188,7 +251,9 @@ describe('course_* MCP tools', () => {
 
     const storedSnap = await harness.module.store.getQuiz(courseId, 'l1', 1);
     const quiz = QuizSchema.parse(storedSnap!.value);
-    expect(quiz.questions[0]!.options[quiz.questions[0]!.right]).toBe('瞬时变化率');
+    const key = quiz.questions[0]!.right;
+    if (typeof key !== 'number') throw new Error('Expected a single-choice question');
+    expect(quiz.questions[0]!.options[key]).toBe('瞬时变化率');
 
     // View model for unanswered quiz must not carry right or why.
     let detail = (await harness.module.store.detail(courseId))!;
@@ -208,7 +273,7 @@ describe('course_* MCP tools', () => {
     });
     expect(duplicate.isError).toBe(true);
 
-    await harness.controller.answerQuiz(courseId, 'l1', 1, [quiz.questions[0]!.right, null]);
+    await harness.controller.answerQuiz(courseId, 'l1', 1, [key, null]);
     detail = (await harness.module.store.detail(courseId))!;
     const answeredLesson = detail.view.lessons.find((l) => l.id === 'l1')!;
     expect(answeredLesson.quiz!.done).toBe(true);

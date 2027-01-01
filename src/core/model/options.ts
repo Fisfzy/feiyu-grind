@@ -20,7 +20,8 @@ export function bareOptions(options: readonly string[]): string[] {
 }
 
 /** 「正确答案」是选项里的哪一项。差个空格、句号、`$`，带着「B.」，或者只写了一个字母，都认得；认不准就是 undefined。 */
-export function optionOf(options: readonly string[], answer: string): string | undefined {
+export function optionOf(options: readonly string[], answer: string | readonly string[]): string | undefined {
+  if (typeof answer !== "string") return undefined
   if (options.includes(answer)) return answer
   const only = (test: (option: string) => boolean): string | undefined => { const found = options.filter(test); return found.length === 1 ? found[0] : undefined }
   const same = only((option) => plain(option) === plain(answer))
@@ -38,6 +39,20 @@ export function tidied({ options, answer }: { readonly options: readonly string[
   const bare = bareOptions(options)
   const found = optionOf(options, answer)
   return { options: bare, answer: (found === undefined ? optionOf(bare, answer) : bare[options.indexOf(found)]) ?? answer }
+}
+
+/** 「ABD」「A、C」：题库里多选题的答案常这么写。 */
+const SEVERAL = /^\s*(?:选项|选|答案[是为:：]?)?\s*([A-F](?:\s*[、,，/和与及&]?\s*[A-F])+)\s*[.。]?\s*$/
+function lettersIn(options: readonly string[], answer: string): string[] | undefined {
+  const letters = SEVERAL.exec(answer)?.[1]?.match(/[A-F]/g)
+  // 线段 AB、基因型 AA 也是几个字母。选项里提到它的、不按顺序的，都不当成选项的编号
+  return letters?.every((letter, i) => i === 0 || letters[i - 1]! < letter) && !options.some((option) => plain(option).includes(plain(answer))) ? [...letters] : undefined
+}
+/** 小测的一道题：答案可以是一组。只剩一项的就是单选。 */
+export function keyed({ options, answer }: { readonly options: readonly string[]; readonly answer: string | readonly string[] }): { options: string[]; answer: string | string[] } {
+  const given = typeof answer === 'string' ? lettersIn(options, answer) ?? [answer] : answer
+  const found = [...new Set(given.map((one) => tidied({ options, answer: one }).answer))]
+  return { options: bareOptions(options), answer: found.length === 1 ? found[0]! : found }
 }
 
 /** 英文里句首的 A 多半是冠词；后面跟着动词的，才是在说选项 A。 */

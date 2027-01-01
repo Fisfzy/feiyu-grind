@@ -7,7 +7,7 @@ import { createI18n } from '@/views/shared/i18n';
 import { GrindView } from '@/views/shell/GrindView';
 
 import type { CourseHarness } from '../course/testUtils';
-import { buildQuizReadyCourse, createCourseHarness } from '../course/testUtils';
+import { buildIllustratedQuiz, buildQuizReadyCourse, createCourseHarness } from '../course/testUtils';
 
 let harness: CourseHarness | undefined;
 let view: GrindView | undefined;
@@ -35,13 +35,45 @@ async function mountReview(h: CourseHarness): Promise<GrindView> {
 }
 
 describe('Native RecallView via GrindView review route', () => {
+  it('reviews an incomplete selection the next day and reveals the figure calculations only after confirmation', async () => {
+    harness = await createCourseHarness();
+    const h = harness;
+    const id = await buildIllustratedQuiz(h);
+    const [first, second] = (await h.module.store.getQuiz(id, 'l1', 1))!.value.questions;
+    await h.module.course.answerQuiz(id, 'l1', 1, [[first!.options.indexOf('支持力')], second!.right]);
+    h.clock.advanceDays(1);
+    const { cards } = await h.module.recall.view();
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ multi: true, figure: { type: 'chalk' } });
+    expect(cards[0]).not.toHaveProperty('right');
+    await expect(h.module.recall.answer(cards[0]!.id, 0)).rejects.toMatchObject({ code: 'validation' });
+    view = await mountReview(h);
+    const root = view.containerEl;
+    const figure = () => root.querySelector('[data-question-figure="chalk"]')!;
+    expect(figure().getAttribute('data-answered')).toBe('false');
+    expect(figure().textContent).not.toContain('N ≈');
+    const choices = [...root.querySelectorAll<HTMLButtonElement>('[data-recall-option]')];
+    expect(choices).toHaveLength(3);
+    for (const choice of choices) choice.click();
+    choices.find(button => button.textContent?.includes('重力'))!.click();
+    expect(root.querySelectorAll('[aria-checked="true"]')).toHaveLength(2);
+    expect(h.module.recall.cardsForCourse(id)).toHaveLength(0);
+    root.querySelector<HTMLButtonElement>('[data-action="submit-recall"]')!.click();
+    await vi.waitFor(() => expect(root.querySelector('[data-result="true"]')).toBeTruthy());
+    expect(figure().textContent).toContain('N ≈');
+    expect(root.querySelectorAll('[data-recall-option].is-right')).toHaveLength(2);
+    expect((await h.module.recall.view()).cards).toHaveLength(0);
+  });
+
   it('shows one due card at a time, hides answer and why until submitted, scores once and advances session', async () => {
     harness = await createCourseHarness();
     const h = harness;
     const courseId = await buildQuizReadyCourse(h);
     const q = (await h.module.store.getQuiz(courseId, 'l1', 1))!.value;
     const q1Right = q.questions[0]!.right;
-    await h.controller.answerQuiz(courseId, 'l1', 1, [q1Right === 0 ? 1 : 0, q.questions[1]!.right]);
+    const key = q.questions[1]!.right;
+    if (typeof key !== 'number') throw new Error('Expected a single-choice question');
+    await h.controller.answerQuiz(courseId, 'l1', 1, [q1Right === 0 ? 1 : 0, key]);
     h.clock.advanceDays(1);
 
     view = await mountReview(h);
