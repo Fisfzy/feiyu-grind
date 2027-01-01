@@ -2,7 +2,7 @@
  * 给导师看本节可用的实验。直接命中、知识点和备课卡合并后只分配一次参数。
  * 可能合用的只给名字和问题，支持下一次在备课卡上点名。
  */
-import { boardHint } from '../lecture/live-board.js'
+import { boardHint, shelfHint } from '../lecture/live-board.js'
 import type { PlanLesson } from '../model/course/types.js'
 import { listenHint } from '../model/lecture/guide.js'
 import { modelOf, studies } from '../model/lecture/physics/registry.js'
@@ -76,5 +76,6 @@ export function demosFor(view: LectureView | undefined, lesson: PlanLesson | und
   }
   const hint = boardHint(view, scope)
   const text = list(false)
-  return (text.length + hint.length < 3600 ? text : list(true)) + hint
+  const shown = (text.length + hint.length < 3600 ? text : list(true)) + hint
+  return shown + shelfHint(scope, card?.see?.map((item) => item.with) ?? [], 3590 - shown.length)
 }

@@ -10,11 +10,12 @@ import { withJots } from '../model/lecture/jots-limits';
 import { handsOf, pending } from '../model/lecture/pending';
 import { KEEP_ROUNDS } from '../model/lecture/retell';
 import { SAFE_KEY } from '../model/lecture/schema';
-import { halfwayOf, startedAgain, tellingsOf } from '../model/lecture/tellings';
+import { halfwayOf, keepAhead, resumeLesson, startedAgain, tellingsOf } from '../model/lecture/tellings';
 import type {
   Circled, Cursor, Guess, HeardBack, Lecture, LectureView, LessonCard, LessonSheet,
   Locale, RaisedHand, Retell, Segment, SegmentKind, Step, ToldLine,
 } from '../model/lecture/types';
+import { heardEnd } from '../model/lecture/types';
 import { LESSON_RULES } from '../model/rules';
 import { KeyedWriteQueue } from '../store/writeQueue';
 import { untouchedBoard } from './opening';
@@ -297,6 +298,13 @@ export class LectureService {
     return this.patchLecture(sessionKey, { wokenAfter: seq }, signal);
   }
 
+  resume(sessionKey: string, signal?: AbortSignal): Promise<LectureView> {
+    return this.mutate(sessionKey, (full) => ({
+      lecture: resumeLesson(viewForTelling(full)),
+      segments: full.segments,
+    }), signal);
+  }
+
   setCursor(sessionKey: string, cursor: Cursor, rate = 1, signal?: AbortSignal): Promise<LectureView> {
     assertRate(rate);
     return this.mutate(sessionKey, (full) => {
@@ -305,7 +313,7 @@ export class LectureService {
         throw new GrindError('not_found', 'no such step');
       }
       if (segment.dropped) throw new GrindError('conflict', 'this part has been replaced');
-      const end = cursor.step === segment.steps.length - 1;
+      const end = heardEnd(segment, cursor);
       const heardTo = Math.max(full.lecture.heardTo ?? 0, segment.kind !== 'lesson' ? 0 : end ? segment.seq : segment.seq - 1);
       const segments = full.segments.map((item) =>
         item.id === segment.id && segment.kind === 'answer' && !segment.instant && !segment.heard && end ? { ...item, heard: true } : item,
@@ -313,6 +321,7 @@ export class LectureService {
       const nextLecture: Lecture = {
         ...full.lecture,
         cursor,
+        furthest: keepAhead(viewForTelling(full), segment, cursor),
         heardTo,
         rate: rate === 1 ? undefined : rate,
       };

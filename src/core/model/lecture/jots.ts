@@ -6,6 +6,7 @@ import { z } from 'zod'
 
 import { JOT_COLORS, JOT_DOTS, JOT_TEXT } from './jots-limits.js'
 import { SAFE_KEY } from './schema.js'
+import { boardKey } from './types.js'
 
 const Id = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/)
 const Far = z.number().min(-20_000).max(20_000)
@@ -16,7 +17,7 @@ const Far = z.number().min(-20_000).max(20_000)
  * `unit` 是落笔时的尺子：字多大、图多宽。现在的尺子除以它，就是要放大缩小多少。
  */
 const Place = {
-  id: Id, at: z.string().regex(/^[A-Za-z0-9_-]{1,128}:\d{1,3}$/), color: z.enum(JOT_COLORS),
+  id: Id, at: z.string().regex(boardKey), color: z.enum(JOT_COLORS),
   on: z.string().regex(/^(u\d{1,5}|m\d{1,3}|n@[A-Za-z][A-Za-z0-9_-]{0,31}|page@\d{1,2})$/).optional(), side: z.enum(['left', 'right']).optional(), unit: z.number().min(1).max(10_000),
 }
 /** x 和 y 挨着写。 */

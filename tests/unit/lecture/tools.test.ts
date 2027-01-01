@@ -13,7 +13,7 @@ import { TeachingToolRegistry } from '@/core/tools/base/TeachingToolRegistry';
 import { registerLectureTools } from '@/core/tools/lecture';
 import { createListenTool } from '@/core/tools/lecture/listen';
 import { createPictureTool } from '@/core/tools/lecture/pictures';
-import { createTeachTool } from '@/core/tools/lecture/teach';
+import { checkTex, createTeachTool } from '@/core/tools/lecture/teach';
 
 const COURSE = 'courseT' as CourseId;
 
@@ -50,6 +50,11 @@ const card = {
 };
 
 describe('whiteboard_teach MCP tool', () => {
+  it('preserves program lines while rejecting malformed math', () => {
+    expect(checkTex('MOV R0, #0')).toBeNull();
+    expect(checkTex('\\frac{1}{')).not.toBeNull();
+  });
+
   it('accepts a structured lesson, tidies stringified steps and Chinese ids, and emits lecture updates', async () => {
     const { service, options } = await setup({ pedagogy: false });
     const tool = createTeachTool(options);

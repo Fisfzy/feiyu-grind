@@ -22,7 +22,7 @@ import { needsRedraw, unshown } from './seen'
 import { cardOf, unsaid } from './talk'
 import { drawingMs, speechMs } from './timing'
 import type { AskAction, Circled, ClipAction, LectureView, PhysicsAction, Segment, Step } from './types'
-import { stepActions } from './types'
+import { heardEnd, stepActions } from './types'
 
 export interface Progress {
   /** 正在讲的那段课，还没开讲就没有。 */
@@ -75,10 +75,10 @@ export function summarizeLecture(view: LectureView): LectureSummary {
     finished: view.lecture.finishedAt !== undefined || atEnd(view),
   }
 }
-/** 正停在最后一段的最后一步。 */
+/** 最后一段的末步已放完。 */
 export function atEnd({ lecture: { cursor }, segments }: LectureView): boolean {
   const last = segments.find(({ kind, dropped, last }) => kind === 'lesson' && !dropped && last)
-  return last !== undefined && cursor?.segmentId === last.id && cursor.step === last.steps.length - 1
+  return last !== undefined && heardEnd(last, cursor)
 }
 
 /** 学习者讲完一遍，等着导师听。没有就是 undefined。 */
@@ -155,12 +155,12 @@ const guessesOf = ({ steps, guesses = {} }: Segment): string => steps.flatMap(({
   return guess && inviteOf(action) !== undefined ? [`; before seeing "${(action as GuessAction).id}" the learner tried it, and the program told them: ${JSON.stringify(verdictText(action as GuessAction, guess, 'en'))}`] : []
 }).join('')
 
-/** `段 id:第几步` 指的那一步。段被作废了、没有这一步，就没有。 */
+/** `段 id:第几步` 指的那一步。段被作废了、没有这一步，就没有。圈的是那一步说的话，就只有话。 */
 export function stepAt({ segments }: LectureView, key: string): Step | undefined {
-  const [id, step, side] = key.split(':')
+  const [id, step, side] = key.split(/[:/]/)
   const item = segments.find(segment => segment.id === id && !segment.dropped)?.steps[Number(step)]
   if (side === 'v') return item?.beside ? { say: item.say, do: item.beside } : undefined
-  return item
+  return side === 'said' && item ? { say: item.say } : item
 }
 /** 学习者圈着哪一处在问。它看不见白板，所以要说清是哪样板书里的什么。 */
 const circledLine = (view: LectureView, circled: Circled): string => `The learner circled this on the board and is asking about it: ${pointed(view, circled)}. "This", "it" and "here" in the question mean exactly that.`
@@ -174,7 +174,7 @@ function pointed(view: LectureView, { at, words, within, spots, more = [] }: Cir
   }
   const action = stepAt(view, at)?.do
   const sheet = (cuts: readonly { readonly page: number }[] | undefined): number | undefined => cuts?.[Number(/@(\d+)$/.exec(spots[0] ?? '')?.[1] ?? 0)]?.page
-  const where = action?.type === 'clip' ? ` in ${action.id}, ${clipName(action)} (sheet ${sheet(action.cuts)} of ${action.book}) on the board` : action?.type === 'page' ? ` in ${action.id}, sheet ${action.page} of ${action.book} on the board` : action?.type === 'exam' ? ` in ${action.id}, question ${action.q} of the past papers (sheet ${sheet(action.cuts)} of ${action.book}) on the board` : action && 'id' in action ? ` in ${action.id} (${action.type})` : ''
+  const where = action?.type === 'clip' ? ` in ${action.id}, ${clipName(action)} (sheet ${sheet(action.cuts)} of ${action.book}) on the board` : action?.type === 'page' ? ` in ${action.id}, sheet ${action.page} of ${action.book} on the board` : action?.type === 'exam' ? ` in ${action.id}, question ${action.q} of the past papers (sheet ${sheet(action.cuts)} of ${action.book}) on the board` : action && 'id' in action ? ` in ${action.id} (${action.type})` : at.endsWith('/said') ? ' in what you said to them' : ''
   // 圈的是书上的一块图：字里看不出来，得去看那一页的图
   if ((action?.type === 'page' || action?.type === 'exam' || action?.type === 'clip') && spots[0]?.startsWith('q')) return `${JSON.stringify(words)}, an area${where} that holds a picture, table or formula${within ? ` with the words ${JSON.stringify(within)}` : ''}; see it with book_read and "look": true`
   return `${JSON.stringify(words)}${where}${within ? `, in the line ${JSON.stringify(within)}` : ''}`

@@ -4,6 +4,8 @@
  * 全部图种的写法常驻在讲课规则里，每节课都一样，导师随时能挑一种来画，不靠程序先猜这节课用得上哪种。
  * 随进度变的只有一句：眼前正看着哪块板，这一题大概用得上哪两种。
  */
+import { spokenIn, standing } from '../model/lecture/chalk/kit-said';
+import { materialLine, materialOf, materialsIn } from '../model/lecture/chalk/kit-shelf';
 import { candidates } from '../model/lecture/chalk/rank';
 import { engines } from '../model/lecture/chalk/registry';
 import { facts } from '../model/lecture/chalk/state';
@@ -64,15 +66,36 @@ export function boardHint(view: LectureView | undefined, scope: ShelfLesson): st
     : '';
 }
 
+/** 这一节用得上哪几样素材、各要填什么。卡上点了名的排最前，其次是他刚问的和选中的那一点。放不下就只报名字。 */
+export function shelfHint(scope: ShelfLesson, asked: readonly string[], room: number): string {
+  const { now, selected, points = [], segment, title, ask } = scope
+  const named = asked.flatMap((name) => materialOf(name) ?? [])
+  const found = materialsIn([now, selected ? points[selected - 1] : undefined, segment, title, ask, ...(selected ? [] : points)])
+  const fit = [...new Set([...named, ...found])].slice(0, 4)
+  if (!fit.length) return ''
+  const head = '\nKit materials that fit this lesson. chalk {id, domain:"kit", parts:[{id:"m", kind:"use", of:name, ...inputs}, ...your own parts]}. Fill in the values of the case you teach. Put the one you will use in "see" by its name:'
+  const lines: string[] = []
+  let left = room - head.length
+  for (const one of fit) {
+    const full = materialLine(one), line = full.length + 1 <= left ? full : '- ' + one.name
+    left -= line.length + 1
+    if (left >= 0) lines.push(line)
+  }
+  return lines.length ? [head, ...lines].join('\n') : ''
+}
+
 /** 每一步画完以后，图上算出来的是什么。回给导师，下一段照着说，不用自己再算一遍。 */
 export function liveFacts(steps: readonly Step[], onBoard: ReadonlyMap<string, Element>): string[] {
   const known = new Map(onBoard);
+  let spoken: string | undefined;
   return steps.flatMap((step, i) =>
     stepActions(step).flatMap((action) => {
       noteElement(known, action);
       if (action.type !== 'chalk' && action.type !== 'revise') return [];
       const scene = known.get(action.type === 'chalk' ? action.id : action.target);
-      return scene?.type === 'chalk' ? [`step ${i + 1}: ${facts(scene, false)}`] : [];
+      if (scene?.type !== 'chalk') return [];
+      const left = scene.domain === 'kit' ? standing(scene, false, spoken ??= steps.map((one) => spokenIn(one)).join(' ; ')) : [];
+      return [`step ${i + 1}: ${facts(scene, false)}${left.length ? `. Nobody says these in this part, so they stand as "?" on the picture, or are left off it, until a line does: ${left.join(', ')}` : ''}`];
     }),
   );
 }

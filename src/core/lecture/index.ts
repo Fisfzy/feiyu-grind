@@ -3,6 +3,7 @@ export * from './classroom';
 export * from './exportData';
 export * from './live-board';
 export * from './mend';
+export * from './nudge';
 export * from './opening';
 export * from './persistence';
 export * from './pictures';

@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import { WORK_PROTOCOL } from '@/core/course/work-protocol'
 import { LIVE_BOARD } from '@/core/lecture/live-board'
+import { REVIEW_WAY } from '@/core/model/course/sprint'
 import type { Course } from '@/core/model/course/types'
+import { COURSE_KINDS } from '@/core/model/course/types'
 import {
   BOOK_PROTOCOL, COURSE_PROTOCOL, courseProtocolText, EXAM_PROTOCOL, LECTURE_PROTOCOL, lessonProtocolText,
   PAPER_PROTOCOL, PHYSICS, QUIZ_DESCRIPTION, REVIEW_PROTOCOL, TEXT_PROTOCOL, VOICE_ZH, WEB_PROTOCOL, workspaceProtocolText,
@@ -14,10 +16,32 @@ const courses = [
   { name: 'short', course: { kind: 'short' }, protocols: [] },
   { name: 'long+book', course: { kind: 'long', books: [book] }, protocols: [BOOK_PROTOCOL, WORK_PROTOCOL] },
   { name: 'paper', course: { kind: 'paper' }, protocols: [PAPER_PROTOCOL] },
+  { name: 'sprint', course: { kind: 'review', basics: [{ question: REVIEW_WAY.zh.question, answer: REVIEW_WAY.zh.options[1]! }] }, protocols: [REVIEW_PROTOCOL] },
   { name: 'review+exam', course: { kind: 'review', exam }, protocols: [REVIEW_PROTOCOL, EXAM_PROTOCOL, WORK_PROTOCOL] },
 ] satisfies { name: string; course: Omit<NonNullable<Parameters<typeof workspaceProtocolText>[0]>, 'locale'>; protocols: string[] }[]
 
 describe('workspace and first-lesson instructions', () => {
+  it.each(COURSE_KINDS)('keeps the full kit manual in the lesson for %s with mixed sources', kind => {
+    for (const locale of ['zh', 'en'] as const) {
+      const course = {
+        kind, locale, exam, works: [{} as never],
+        books: [book, { kind: 'text' } as never, { kind: 'web' } as never, { article: true } as never],
+      }
+      const workspace = workspaceProtocolText(course)
+      const lesson = lessonProtocolText(course)
+      expect(Buffer.byteLength(workspace, 'utf8')).toBeLessThan(30_000)
+      expect(workspace).not.toContain('Shelf, by course')
+      expect(lesson).toContain('Shelf, by course')
+      expect(lesson).toContain('binary-tree')
+      expect(lesson).toContain('the name of a kit material')
+      expect(lesson).toContain(LIVE_BOARD)
+    }
+  })
+
+  it('asks for typeset math during the review memory check', () => {
+    expect(REVIEW_PROTOCOL).toContain('$B=\\mu_0 I/(2\\pi r)$')
+  })
+
   for (const { name, course, protocols } of courses) {
     const input = { ...course, locale: 'zh' as const }
     const workspace = workspaceProtocolText(input)

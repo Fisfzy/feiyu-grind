@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { LectureClassroom } from '@/core/lecture/classroom';
 import { InMemoryLecturePersistence } from '@/core/lecture/persistence';
 import { discardable, LectureService } from '@/core/lecture/service';
-import { progressOf } from '@/core/model/lecture/guide';
+import { progressOf, stepAt } from '@/core/model/lecture/guide';
 import type { Step } from '@/core/model/lecture/types';
 
 const lessonSteps = (n = 3): Step[] => Array.from({ length: n }, (_, i) => ({ say: `第 ${i + 1} 句。`, do: { type: 'write', id: `note${i}`, text: `内容 **${i + 1}**` } }));
@@ -13,6 +13,32 @@ function partInput(seqTitle: string, steps = lessonSteps(), last = false) {
 }
 
 describe('LectureService', () => {
+  it('keeps an unfinished final step through rewind, replanning and a persisted resume', async () => {
+    const store = new InMemoryLecturePersistence();
+    const service = new LectureService(store);
+    const key = 'resume';
+    await service.start({ sessionId: key, topic: '课', locale: 'zh' });
+    await service.addSegment(key, partInput('第一段', [{ say: '开始。' }]));
+    await service.addSegment(key, partInput('最后一段', lessonSteps(2), true));
+    const playing = { segmentId: 's2', step: 1, playing: true };
+    const partial = await service.setCursor(key, playing);
+    expect(partial.lecture.finishedAt).toBeUndefined();
+    expect(partial.lecture.heardTo).toBe(1);
+    expect(stepAt(partial, 's2:1/said')).toEqual({ say: '第 2 句。' });
+    const back = await service.setCursor(key, { segmentId: 's1', step: 0 });
+    expect(back.lecture.furthest).toEqual(playing);
+    expect(discardable(back)).toEqual([]);
+
+    const reopened = new LectureService(store);
+    const resumed = await reopened.resume(key);
+    expect(resumed.lecture.cursor).toEqual(playing);
+    expect(resumed.lecture.furthest).toBeUndefined();
+    expect(resumed.lecture.finishedAt).toBeUndefined();
+    const complete = await reopened.setCursor(key, { segmentId: 's2', step: 1 });
+    expect(complete.lecture.heardTo).toBe(2);
+    expect(complete.lecture.finishedAt).toBeDefined();
+  });
+
   it.each([
     { more: false, later: false, closes: true },
     { more: true, later: false, closes: false },

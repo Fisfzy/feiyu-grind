@@ -6,6 +6,7 @@ import { conflict as exchangeConflict,engine as exchange } from './exchange'
 import { conflict as flowConflict,engine as flow } from './flow'
 import { conflict as graphConflict,engine as graph } from './graph'
 import { conflict as inclineConflict,engine as incline } from './incline'
+import { engine as kit } from './kit'
 import { conflict as linearConflict,engine as linear } from './linear'
 import { conflict as linkageConflict,engine as linkage } from './linkage'
 import { engine as linked } from './linked'
@@ -22,6 +23,7 @@ import type { ChalkDomain, Engine } from './types'
 import { conflict as waveConflict,engine as wave } from './wave'
 
 export const engines:readonly Engine[] = [
+  kit,
   motion,
   {...linear,conflict:linearConflict},
   {...sightline,conflict:sightlineConflict},
