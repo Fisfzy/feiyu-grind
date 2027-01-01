@@ -5,17 +5,7 @@ import type { SymbolGroup, SymbolKey } from '@/core/model/symbol-keys';
 import { filled, groupsFor, namedBefore, SYMBOLS, wayOut } from '@/core/model/symbol-keys';
 
 import { createDiv, createEl, createSpan } from './dom';
-
-const COPY = {
-  zh: {
-    name: '数学符号', out: '跳出括号', turn: '换成 ',
-    groups: { common: '常用', greek: '希腊字母', calculus: '微积分和信号', sets: '集合 逻辑 几何' },
-  },
-  en: {
-    name: 'Math symbols', out: 'Leave the bracket', turn: 'Change to ',
-    groups: { common: 'Common', greek: 'Greek', calculus: 'Calculus, signals', sets: 'Sets, logic, shapes' },
-  },
-};
+import { SYMBOL_PAD_COPY as COPY } from './i18n';
 
 const STORAGE_KEY = 'obsidsh-grind:symbols';
 const listeners = new Set<(open: boolean) => void>();

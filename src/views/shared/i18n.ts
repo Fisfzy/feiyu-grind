@@ -244,3 +244,18 @@ class DefaultI18n implements I18n {
 export function createI18n(initialLocale: GrindLocale = 'zh'): I18n {
   return new DefaultI18n(initialLocale);
 }
+
+export const SYMBOL_PAD_COPY = {
+  zh: {
+    name: '数学符号',
+    out: '跳出括号',
+    turn: '换成 ',
+    groups: { common: '常用', greek: '希腊字母', calculus: '微积分和信号', sets: '集合 逻辑 几何' },
+  },
+  en: {
+    name: 'Math symbols',
+    out: 'Leave the bracket',
+    turn: 'Change to ',
+    groups: { common: 'Common', greek: 'Greek', calculus: 'Calculus, signals', sets: 'Sets, logic, shapes' },
+  },
+} as const;

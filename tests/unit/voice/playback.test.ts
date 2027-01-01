@@ -97,7 +97,7 @@ describe('系统语音（只用 localService，不联网）', () => {
     const voice = (await chosenVoice('zh', 'system', () => undefined))!;
     const { events, options } = listener();
     voice.speak('它是奇函数，再看第 2 行。', { ...options, from: 6 });
-    expect(spoken[0]!.text).toBe('再看第 2 杭。');
+    expect(spoken[0]!.text).toBe('再看第 二 杭。');
     spoken[0]!.onstart!();
     spoken[0]!.onboundary!({ charIndex: 2 });
     spoken[0]!.onend!();

@@ -198,7 +198,7 @@ describe('Gate C composition root integration (local services over real loopback
 
     const plugin = await makeBridgePlugin();
     expect(plugin.runtime).toBeDefined();
-    expect(plugin.runtime!.registry.size).toBe(15);
+    expect(plugin.runtime!.registry.size).toBe(16);
     expect(plugin.controller.domain('course')).toBeDefined();
     expect(plugin.controller.domain('whiteboard')).toBeDefined();
     expect(plugin.controller.domain('gauge')).toBeDefined();

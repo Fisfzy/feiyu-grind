@@ -41,9 +41,9 @@ describe('公式写坏了也不露代码', () => {
 
   it.each(['苹果 $5，梨 $10', '从 $5 涨到 $10', '营收 $20B，利润 $5B', '每月 $5-$10', '$x = 5; $y = $x + 1;', "awk '{print $1, $2}'", '正则 ^a$ 匹配一个 a', '变量 `x_train` 和 `a[0]`', '用 `$HOME` 找到家目录', '换行用 `\\n`', 'LaTeX 里写 `\\frac{1}{2}`'])('钱、代码、在讲 LaTeX 的，不动：%s', (text) => { expect(dollared(text)).toBe(text); expect(createLine(document, text).querySelector('.dt2-math')).toBeNull() })
   it('修复失败时仍保留下标、上标和正文', () => {
-    const line = createLine(document, '$V_{CC}+e^{ab}\\over\\over$')
+    const line = createLine(document, '$V_{CC}+e^{xy}\\over\\over$')
     expect(line.querySelector('.dt2-math-plain sub')?.textContent).toBe('CC')
-    expect(line.querySelector('.dt2-math-plain sup')?.textContent).toBe('ab')
+    expect(line.querySelector('.dt2-math-plain sup')?.textContent).toBe('xy')
     expect(visible(line)).not.toMatch(/[\\{}^_$]/)
   })
 })

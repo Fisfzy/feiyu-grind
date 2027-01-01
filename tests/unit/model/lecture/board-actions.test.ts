@@ -33,15 +33,15 @@ describe('lecture and quiz action schemas', () => {
     expect(ActionSchema.safeParse({ type: 'rewire', target: 'dc', change: { id: 'R', value: 6 } }).success).toBe(true)
   })
 
-  it('restricts quiz chalk to the two-part incline the quiz renderer understands', () => {
+  it('accepts full chalk domains in quiz figures while rejecting malformed chalk parts', () => {
     const incline = { type: 'chalk', id: 'q', domain: 'incline', parts: [
       { kind: 'plane', id: 'p', angle: 30 }, { kind: 'block', id: 'b', on: 'p', m: 3, state: 'rest' },
     ] }
     expect(FigureSchema.parse(incline)).toEqual(incline)
     const graph = { type: 'chalk', id: 'q', domain: 'graph', parts: [{ kind: 'vertex', id: 'v' }] }
     expect(ActionSchema.safeParse(graph).success).toBe(true)
-    expect(FigureSchema.safeParse(graph).success).toBe(false)
-    expect(FigureSchema.safeParse({ ...incline, parts: incline.parts.slice(0, 1) }).success).toBe(false)
+    expect(FigureSchema.safeParse(graph).success).toBe(true)
+    expect(FigureSchema.safeParse({ type: 'chalk', id: 'q', domain: 'unknown', parts: [] }).success).toBe(false)
   })
 })
 

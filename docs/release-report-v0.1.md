@@ -1,7 +1,7 @@
-# obsidsh-grind macOS 完整版初稿交付报告（v0.1.0）
+# obsidsh-grind macOS 完整版初稿交付报告（v0.1.0，同步上游 v0.5.2）
 
 - **交付日期**：2027-01-01
-- **仓库分支与基线**：本地 `main`（未推送远端）；上游对齐 `SenmuuuuW/dsh-Grind` `origin/main@71d59cd`（`0.4.2`）
+- **仓库分支与基线**：本地 `main`（未推送远端）；上游已从 `0.4.2@71d59cd` 完整同步至 `SenmuuuuW/dsh-Grind` **`origin/main@e025ec17`（`0.5.2`，172 commits 差异）**
 - **版本与目标平台**：`obsidsh-grind@0.1.0`，`minAppVersion: 1.13.0`，`isDesktopOnly: true`（macOS Obsidian 桌面版）
 - **编排 Run**：`run_a8b3f20ff02f`
 
@@ -35,7 +35,17 @@
 | T41 | Gate D 总装：内嵌 PDF 文档管线、426 实验/电路、书页/论文/试卷白板渲染、网课教材 | `b97443f` | 完成 |
 | T42 | Gate E 总装：`DesktopVoiceSuite`、白板朗读与费曼语音复述、`ExportService`/`ShareModal`、DSH 只读迁移与命令 | `b97443f` | 完成 |
 | T50 | 独立审查与缺口修补：首回合托盘资料挂载、扫描件 OCR/带图小测/电路工作台、选区命令与文件菜单入口、全量回归与实机复核 | `fd576c5` / `5735a48` / `3d5253e` | 完成（详见 §5 说明） |
-| T51 | 发布三件套核验、README 与完整版初稿交付报告 | 本提交 | 完成 |
+| T51 | 发布三件套核验、README 与完整版初稿交付报告 | `7a2065b` | 完成 |
+| v0.5.2 Wave 1 | B站多P视频课、公开网页解压、口语教材识别、课名清洗、微积分校验、进行中热切模型/后端、3群二维码与书架搜索保留 | `41e4c4b` | 完成 |
+| v0.5.2 Wave 2 | 76 种多服务商语音引擎（19 国内 + 29 海外 + 26 本地 + 2 通用，全走 `requestUrl`/超时 WS 与 `SecretStorage`）及原生设置面板 | `fc1ceaf` / `2ceb0ec` | 完成 |
+| v0.5.2 Wave 3A | 整条公式排版/容错修复（`heal.ts`）、量名下标与朗读修复、`√x` 数学符号面板（`symbolPad.ts`） | `1c2c71a` / `d0c161f` | 完成 |
+| v0.5.2 Wave 3B | 多选小测与回看/跳过、课后过程题（`work` /「我卡在这里」）、小测/课后/回顾带图与错题直接讲 | `8debd8b` / `1e32c68` | 完成 |
+| v0.5.2 Wave 4A | 8 大新交互实验家族（426 → **460 实验**）与直流/模拟电路双通路及高亮回路 | `3ffb6de` / `5643f35` | 完成 |
+| v0.5.2 Wave 4B-1 | 232 个 `chalk` 现场造图模型（21 学科域）、`ware.ts`、讲课模型更新与 `BoardCircuitSchema` 接线 | `5ced63a` / `900bd77` | 完成 |
+| v0.5.2 Wave 4B-3 | 首次主页输入框前置、续学卡 `...` 菜单、顶栏防折行、`WorkView`/`QuizView` 接入符号面板与全套 v0.5.2 作用域 CSS | `88a1787` / `a4d8a0e` | 完成 |
+| v0.5.2 Wave 4B-2B | v0.5.2 讲课主机、协议、MCP 工具（16 项）、实时数值回传、举手画面追踪、答疑结尾完课修复与 `requestUrl` 找图 | `5843f89` / `b1e535f` | 完成 |
+| v0.5.2 Wave 4B-2A | 130 个 `chalk` 渲染器（21 域）、`ware`/`pipe` 化学仪器与白板视图升级、`fold` 复合步、`mountSchematicBoard` 接线与全 21 域 `QuestionFigure` | `5ad2f3a` / `bc3c315` | 完成 |
+| v0.5.2 总装验收 | 5 处跨波次测试/i18n 兼容收尾、318 文件全量测试、本地 Obsidian 实机验收与文档更新 | 本提交 | 完成 |
 
 ---
 
@@ -54,14 +64,14 @@
 
 ---
 
-## 3. 全量自动化检查与实机验收结果（基于 `3d5253e`）
+## 3. 全量自动化检查与实机验收结果（同步上游 v0.5.2 后）
 
 - **`pnpm typecheck`**：通过（0 errors，`strict` + `noUncheckedIndexedAccess` + `exactOptionalPropertyTypes` + `noImplicitOverride`）。
 - **`pnpm lint`**：通过（`eslint "{src,tests}/**/*.ts" "*.{mjs,mts}" --max-warnings=0`，0 errors / 0 warnings）。
-- **`pnpm build`**：通过，根目录仅输出允许的三件套，无多余 `.map` 或副产物。
-- **`pnpm test`**：通过 — **251 passed | 1 skipped（252 个测试文件），2429 passed | 3 skipped（2432 项测试），0 failed**（跳过项为默认不触发计费模型调用的 `tests/integration/gateCRealAcp.test.ts`；`tests/integration/dshRealBackend.test.ts` 真实 DSH 控制面测试已执行并通过）。
+- **`pnpm build`**：通过，根目录仅输出允许的三件套（`main.js`、`manifest.json`、`styles.css`），无多余 `.map` 或副产物；`tests/integration/build.test.ts` 与 `tests/integration/mcpStdioBridge.test.ts` 验证 `main.js` 在无 DOM 的纯 Node 进程及 Obsidian CJS 环境下均正常加载。
+- **`pnpm test`**：通过 — **317 passed | 1 skipped（318 个测试文件），3559 passed | 3 skipped（3562 项测试），0 failed**（跳过项为默认不触发计费模型调用的 `tests/integration/gateCRealAcp.test.ts`；`tests/integration/dshRealBackend.test.ts` 真实 DSH 控制面测试已执行并通过）。
 - **`git diff --check`**：通过（0 空白或冲突标记问题）。
-- **真实 macOS Obsidian 实机 E2E 复核**：加载最终三件套启动隔离 Vault，运行期 `RUNTIME ERRORS: []`；确认 7 条插件命令全部注册、1:1 主页渲染、讲课语音设置弹窗、分享/导出/DSH 迁移弹窗（9 项操作）、白板互动实验台（单摆）与费曼语音复述抽屉全部正常。
+- **真实 macOS Obsidian 实机 E2E 复核**：加载最终 v0.5.2 同步三件套启动隔离 Vault，运行期 **`RUNTIME ERRORS: []`**；确认 7 条插件命令全部注册、1:1 主页渲染、白板 460 实验台（单摆）、**新版 v0.5.2 `chalk` 斜面动态受力图**、白板 `√x` 符号面板按钮与费曼语音复述抽屉全部正常渲染。
 
 ---
 
@@ -86,7 +96,8 @@
 - **可选外部运行依赖**：
   - Word / PPT 转 PDF 依赖本机安装 LibreOffice（`soffice`）；未安装时优雅报错并提示，不影响 Markdown/TXT/PDF/照片。
   - GPT-SoVITS 本地配音与云端 TTS/ASR 需按需配置对应服务或 API Key；未配置时自动降级到本机系统语音或文字输入。
-- **包体积说明**：`main.js` 约 12.1 MB，主要包含内嵌 Brotli 压缩 PDF reader（含 PDF.js 与字库资源）、426 个互动实验场景与 62 份原版 WebP 插画（遵循单文件 `main.js` + `manifest.json` + `styles.css` 发布约束，不额外释放散落资源目录）。
+- **包体积说明**：`main.js` 约 15.3 MB，主要包含内嵌 Brotli 压缩 PDF reader（含 PDF.js 与字库资源）、460 个互动实验场景、21 学科域 `chalk` 现场动态造图引擎与 62 份原版 WebP 插画（遵循单文件 `main.js` + `manifest.json` + `styles.css` 发布约束，不额外释放散落资源目录）。
+- **未迁移的上游可选组件说明**：上游 `src/client/write/`（7 个文件，手写/拍照草稿本小组件）当前未单独接入，桌面端课后过程题已由原生 `WorkView` + `√x` 符号面板 + 附件/照片管线完整覆盖；如需同步手写板可在后续增量中独立挂载。
 
 ---
 
@@ -96,8 +107,8 @@
 
 | 文件 | 大小 | SHA-256 |
 |---|---|---|
-| `main.js` | 12,132,352 bytes (12.1 MB) | `1c998fba38c634553c41c7ded342de910cefa422a964adc0cdc0eb546492ce13` |
+| `main.js` | 15,267,826 bytes (15.3 MB) | `fe1a8e7516d0dcf7b9da458d4f14596a9c4fad592092aa834a15e64e06259248` |
 | `manifest.json` | 317 bytes | `775f4211a2be6e466a193ba0f147ea09555758223750e367b960207d111f67ce` |
-| `styles.css` | 82,468 bytes (82.5 KB) | `eb3cbdf9cec8ea72293589631e60d09a97ad994d4428d59c5b16a2e5701a375a` |
+| `styles.css` | 100,180 bytes (100.2 KB) | `2982b5cb99f75da64e29056434e39424e1b432fb51662d32a38b7ca0dd86b6d9` |
 
 - **Git 远端策略**：仅在本地 `main` 提交，未执行 `git push`（按规划纪律，推送远端需用户明确授权）。
