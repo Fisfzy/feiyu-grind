@@ -1,29 +1,29 @@
+import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+
 import { requestUrl } from 'obsidian';
 
+import { GrindError } from '../../contracts/errors';
 import type { VaultPaths } from '../../contracts/paths';
 import type { BinaryAssetRepository } from '../../contracts/repositories';
 import type { Picture } from '../model/lecture/types';
-import { PICK } from '../model/lecture/types';
+import { PAID_PER_LESSON, PICK } from '../model/lecture/types';
+import { lowerHeaders } from '../web/request';
+import { raceAbort } from '../web/timeout';
+import type { FoundPicture } from './pictures-fit';
+import { isStock, nameOf, pictureMimeOf, plain, sizeOf, unfit } from './pictures-fit';
+import { glanceOf, ours, PictureError, Wiki } from './pictures-wiki';
 
-export interface FoundPicture extends Omit<Picture, 'src'> {
-  readonly pick: string;
-  readonly about: string;
-  readonly url: string;
-}
-
-export type PictureTrouble = 'unreachable' | 'off';
-
-export class PictureError extends Error {
-  constructor(readonly code: PictureTrouble) {
-    super(code);
-    this.name = 'PictureError';
-  }
-}
+export { fitOf, type FoundPicture, mentions as mentionsPicture, nameOf, pictureMimeOf } from './pictures-fit';
+export { glanceOf, PictureError, type PictureTrouble } from './pictures-wiki';
 
 export interface PictureLibrary {
   readonly on: boolean;
-  search(query: string): Promise<readonly FoundPicture[]>;
-  keep(picks: readonly string[]): Promise<Map<string, string>>;
+  search(query: string, see?: string, signal?: AbortSignal): Promise<readonly FoundPicture[]>;
+  searchWeb?(query: string, lesson: string, signal?: AbortSignal): Promise<readonly FoundPicture[]>;
+  left?(lesson: string): number;
+  glance?(pick: string, signal?: AbortSignal): Promise<Uint8Array | undefined>;
+  keep(picks: readonly string[], signal?: AbortSignal): Promise<Map<string, string>>;
   read(pick: string): Promise<Picture | undefined>;
 }
 
@@ -35,64 +35,46 @@ export interface PictureHttpResponse {
 
 export type PictureHttpGet = (url: string, headers: Readonly<Record<string, string>>) => Promise<PictureHttpResponse>;
 
-const WIKIPEDIA = 'https://en.wikipedia.org/w/api.php';
-const COMMONS = 'https://commons.wikimedia.org/w/api.php';
-const WIDTH = 960;
 const MAX_BYTES = 3 * 1024 * 1024;
-const REST_MS = 2 * 60_000;
-const BACKOFF_MS = 3000;
-const ENOUGH = 3;
+const LOAD_MS = 12_000;
+const KEEP_MS = 30 * 60_000;
 const RESULTS = 6;
-const FREE = /^(public domain|pd\b|cc0|cc[ -]by(-sa)?[ -]\d)/i;
-const UNFIT = /\b(nud(e|es|ity)|naked|topless|erotic\w*|porn\w*|sex(ual)? (act|position)s?|genital\w*|penis|vulva|corpses?|cadavers?|beheadings?)\b/i;
-const ABOUT_PICTURES = /\b(high[ -](resolution|quality|res)|close[ -]?ups?|real|actual|realistic|macro|magnified|enlarged|detailed|photo(s|graphs?|graphy|graphic)?|pictures?|pics?|images?|micrographs?|photomicrographs?|illustrations?|diagrams?|of|the|an?)\b/g;
 const HEADERS = { 'user-agent': 'obsidsh-grind/0.1 (picture search for lessons)', accept: '*/*' } as const;
-const INFO = {
-  prop: 'imageinfo',
-  iiprop: 'url|extmetadata',
-  iiurlwidth: String(WIDTH),
-  iiextmetadatafilter: 'LicenseShortName|Artist|ImageDescription',
-} as const;
-
-interface CommonsPage {
-  readonly title: string;
-  readonly index?: number;
-  readonly pageimage?: string;
-  readonly description?: string;
-  readonly imageinfo?: readonly {
-    readonly thumburl?: string;
-    readonly thumbwidth?: number;
-    readonly thumbheight?: number;
-    readonly descriptionurl?: string;
-    readonly extmetadata?: Record<string, { readonly value?: unknown }>;
-  }[];
-}
 
 export const defaultPictureHttpGet: PictureHttpGet = async (url, headers) => {
   const response = await requestUrl({ url, method: 'GET', headers: { ...headers }, throw: false });
   return { status: response.status, arrayBuffer: response.arrayBuffer, headers: response.headers };
 };
 
-export function nameOf(query: string): string {
-  return query.replace(ABOUT_PICTURES, ' ').replace(/[^\p{L}\p{N}'-]+/gu, ' ').trim() || query;
+function checkActive(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new GrindError('cancelled', 'Picture lookup cancelled');
 }
 
-export function mentionsPicture(text: string, name: string): boolean {
-  const within = text.toLowerCase();
-  return name.toLowerCase().split(' ').some((word) => word.length > 2 && within.includes(word.slice(0, Math.max(3, word.length - 2))));
-}
+/** Obsidian has no signal option. Stop waiting on cancellation, and never use a late response. */
+export class PictureRequests {
+  constructor(
+    private readonly send: PictureHttpGet,
+    private readonly wait: (ms: number) => Promise<unknown>,
+  ) {}
 
-export function pictureMimeOf(bytes: Uint8Array): { readonly mime: string; readonly ext: string } | null {
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return { mime: 'image/jpeg', ext: 'jpg' };
-  if (
-    bytes.length >= 8 &&
-    bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
-    bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a
-  ) return { mime: 'image/png', ext: 'png' };
-  const head = ascii(bytes, 0, 6);
-  if (head === 'GIF87a' || head === 'GIF89a') return { mime: 'image/gif', ext: 'gif' };
-  if (ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 4) === 'WEBP') return { mime: 'image/webp', ext: 'webp' };
-  return null;
+  async get(url: string, timeout: number, outer?: AbortSignal) {
+    checkActive(outer);
+    if (!ours(url)) throw new PictureError('unreachable');
+    const deadline = AbortSignal.timeout(timeout);
+    const signal = outer ? AbortSignal.any([outer, deadline]) : deadline;
+    const response = await raceAbort(this.send(url, HEADERS), signal);
+    const headers = lowerHeaders(response.headers);
+    if (response.arrayBuffer.byteLength > MAX_BYTES || Number(headers['content-length']) > MAX_BYTES) {
+      throw new PictureError('unreachable');
+    }
+    return { ...response, headers };
+  }
+
+  async pause(ms: number, signal?: AbortSignal): Promise<void> {
+    checkActive(signal);
+    if (signal) await raceAbort(this.wait(ms), signal);
+    else await this.wait(ms);
+  }
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {
@@ -131,10 +113,25 @@ export class BinaryPictureStorage implements PictureStorage {
       const parsed: unknown = JSON.parse(new TextDecoder().decode(raw));
       if (!parsed || typeof parsed !== 'object') return undefined;
       const rec = parsed as Record<string, unknown>;
-      if (typeof rec.title !== 'string' || typeof rec.by !== 'string' || typeof rec.license !== 'string' || typeof rec.page !== 'string' || typeof rec.ext !== 'string') {
+      if (
+        typeof rec.title !== 'string' ||
+        typeof rec.by !== 'string' ||
+        typeof rec.license !== 'string' ||
+        typeof rec.page !== 'string' ||
+        typeof rec.ext !== 'string'
+      ) {
         return undefined;
       }
-      return { meta: { title: rec.title, by: rec.by, license: rec.license, page: rec.page }, ext: rec.ext };
+      return {
+        meta: {
+          title: rec.title,
+          by: rec.by,
+          license: rec.license,
+          page: rec.page,
+          ...(typeof rec.site === 'string' ? { site: rec.site } : {}),
+        },
+        ext: rec.ext,
+      };
     } catch {
       return undefined;
     }
@@ -154,28 +151,57 @@ export class BinaryPictureStorage implements PictureStorage {
   }
 }
 
+// Only an explicitly opted-in host can provide a billable source. The host
+// resolves public URLs and supplies bounded bytes through its requestUrl adapter.
+export interface PictureWebSource {
+  images(
+    query: string,
+    signal: AbortSignal,
+  ): Promise<
+    readonly {
+      readonly page: string;
+      readonly site: string;
+      readonly title: string;
+      readonly about: string;
+      readonly urls: readonly string[];
+    }[]
+  >;
+  bytes(url: string, maxBytes: number, signal: AbortSignal): Promise<Uint8Array>;
+  readonly spent: Map<string, number>;
+  saveSpent?(): Promise<void>;
+}
+
 export interface PictureLibraryOptions {
+  readonly web?: PictureWebSource;
   readonly storage?: PictureStorage;
   readonly httpGet?: PictureHttpGet;
   readonly now?: () => number;
   readonly wait?: (ms: number) => Promise<unknown>;
 }
 
+function remember<T>(map: Map<string, T>, key: string, value: T, max: number): void {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > max) map.delete(map.keys().next().value!);
+}
+
 export class WikimediaPictureLibrary implements PictureLibrary {
   private readonly found = new Map<string, FoundPicture>();
   private readonly cache = new Map<string, Picture>();
-  private readonly storage: PictureStorage | undefined;
-  private readonly httpGet: PictureHttpGet;
+  private readonly previews = new Map<string, Uint8Array>();
+  private readonly asked = new Map<string, { at: number; results: FoundPicture[] }>();
+  private readonly lanes: Promise<unknown>[] = [Promise.resolve(), Promise.resolve()];
+  private turnIndex = 0;
+  private pending: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
-  private readonly wait: (ms: number) => Promise<unknown>;
-  private restUntil = 0;
+  private readonly wiki: Wiki;
+  private readonly requests: PictureRequests;
   #on = true;
 
-  constructor(options: PictureLibraryOptions = {}) {
-    this.storage = options.storage;
-    this.httpGet = options.httpGet ?? defaultPictureHttpGet;
+  constructor(private readonly options: PictureLibraryOptions = {}) {
     this.now = options.now ?? Date.now;
-    this.wait = options.wait ?? ((ms) => new Promise((resolve) => window.setTimeout(resolve, ms)));
+    this.requests = new PictureRequests(options.httpGet ?? defaultPictureHttpGet, options.wait ?? ((ms) => delay(ms)));
+    this.wiki = new Wiki(this.requests, this.now);
   }
 
   get on(): boolean {
@@ -186,60 +212,186 @@ export class WikimediaPictureLibrary implements PictureLibrary {
     this.#on = on;
   }
 
-  async search(asked: string): Promise<FoundPicture[]> {
-    if (!this.#on) throw new PictureError('off');
-    if (this.now() < this.restUntil) throw new PictureError('unreachable');
-    const query = nameOf(asked);
-    const articles = await this.ask(WIKIPEDIA, {
-      generator: 'search', gsrsearch: query, gsrlimit: '5', prop: 'pageimages|description', piprop: 'name', pilicense: 'free',
-    });
-    const leads = (articles ?? []).filter(({ pageimage }) => pageimage);
-    const close = leads.filter(({ title, description = '', pageimage = '' }) => mentionsPicture(`${title} ${description} ${pageimage}`, query));
-    const [details, files] = await Promise.all([
-      leads.length > 0 ? this.ask(COMMONS, { titles: leads.map(({ pageimage }) => `File:${pageimage}`).join('|'), ...INFO }) : [],
-      close.length < ENOUGH ? this.ask(COMMONS, { generator: 'search', gsrnamespace: '6', gsrsearch: `${query} filetype:bitmap`, gsrlimit: '6', ...INFO }) : [],
-    ]);
-    const same = (name: string): string => name.replace(/^File:/, '').replaceAll('_', ' ');
-    const out = new Map<string, FoundPicture>();
-    const add = (page: CommonsPage | undefined, from = ''): void => {
-      const item = page && readPage(page, from);
-      if (item && !out.has(item.pick)) out.set(item.pick, item);
-    };
-    for (const lead of leads) add(details?.find(({ title }) => same(title) === same(lead.pageimage!)), `Main picture of the article "${lead.title}"${lead.description ? ` (${lead.description})` : ''}. `);
-    for (const file of files ?? []) add(file);
-    if (out.size === 0 && !(articles && details && files)) {
-      this.restUntil = this.now() + REST_MS;
-      throw new PictureError('unreachable');
-    }
-    for (const [pick, item] of out) this.found.set(pick, item);
-    const all = [...out.values()];
-    const fit = all.filter(({ title, about }) => mentionsPicture(`${title} ${about}`, query));
-    return (fit.length > 0 ? fit : all).slice(0, RESULTS);
+  search(query: string, see = '', signal?: AbortSignal): Promise<FoundPicture[]> {
+    // Two lessons may want different features of the same topic.
+    const key = JSON.stringify(['wiki', nameOf(query).toLowerCase(), see.trim().toLowerCase()]);
+    return this.once(key, () => this.wiki.search(query, see, signal), signal);
   }
 
-  async keep(picks: readonly string[]): Promise<Map<string, string>> {
-    const missing = new Map<string, string>();
-    await Promise.all([...new Set(picks)].map(async (pick) => {
-      if (await this.read(pick)) return;
-      const item = this.found.get(pick);
-      if (!item) {
-        missing.set(pick, `picture "${pick}" is unknown; use a pick from the latest whiteboard_pictures result, or draw instead`);
-        return;
+  left(lesson: string): number {
+    const web = this.options.web;
+    return this.on && web ? Math.max(0, PAID_PER_LESSON - (web.spent.get(lesson) ?? 0)) : 0;
+  }
+
+  async searchWeb(query: string, lesson: string, signal?: AbortSignal): Promise<FoundPicture[]> {
+    const web = this.options.web;
+    if (!this.on || !web) throw new PictureError('off');
+    return this.once(
+      JSON.stringify(['web', query.toLowerCase()]),
+      async () => {
+        if (!this.left(lesson)) throw new PictureError('spent');
+        const deadline = AbortSignal.timeout(30_000);
+        const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
+        const hits = await raceAbort(web.images(query, active), active);
+        if (hits.length) {
+          web.spent.set(lesson, (web.spent.get(lesson) ?? 0) + 1);
+          await web.saveSpent?.();
+        }
+        const results: FoundPicture[] = [];
+        for (const hit of hits
+          .filter(({ page, title, about }) => /^https?:\/\//i.test(page) && !isStock(page) && !unfit(`${title} ${about}`))
+          .slice(0, 10)) {
+          for (const url of hit.urls) {
+            if (!/^https:\/\//i.test(url) || isStock(url)) continue;
+            active.throwIfAborted();
+            const bytes = await raceAbort(web.bytes(url, MAX_BYTES, active), active).catch(() => undefined);
+            if (!bytes || bytes.length > MAX_BYTES) continue;
+            const size = sizeOf(bytes);
+            if (!size) continue;
+            const { width, height } = size;
+            if (width < 320 || height < 180 || width > 9999 || height > 9999 || height > width * 3 || width > height * 5) continue;
+            const pick = `p${createHash('sha256').update(bytes).digest('hex').slice(0, 10)}-${width}x${height}`;
+            if (results.some((one) => one.pick === pick)) break;
+            remember(this.previews, pick, bytes, RESULTS * 4);
+            const site = plain(hit.site, 40) || new URL(hit.page).hostname;
+            results.push({
+              pick,
+              url,
+              title: plain(hit.title, 100) || site,
+              about: plain(hit.about, 420),
+              by: '',
+              license: '',
+              page: hit.page,
+              site,
+            });
+            break;
+          }
+          if (results.length >= RESULTS) break;
+        }
+        return results;
+      },
+      signal,
+    );
+  }
+
+  // Serialize searches so concurrent calls share the request budget and cached results.
+  private async once(key: string, search: () => Promise<FoundPicture[]>, signal?: AbortSignal): Promise<FoundPicture[]> {
+    checkActive(signal);
+    const job = this.pending.then(async () => {
+      checkActive(signal);
+      if (!this.on) throw new PictureError('off');
+      for (const [name, value] of this.asked) {
+        if (this.now() - value.at > KEEP_MS || value.results.some(({ site, pick }) => site && !this.previews.has(pick)))
+          this.asked.delete(name);
       }
-      try {
-        const response = await this.withTimeout(() => this.httpGet(item.url, HEADERS));
-        if (response.status !== 200 || response.arrayBuffer.byteLength > MAX_BYTES) throw new Error('refused');
+      const cached = this.asked.get(key);
+      if (cached) return cached.results;
+      const results = (await search()).slice(0, RESULTS);
+      checkActive(signal);
+      for (const item of results) this.found.set(item.pick, item);
+      remember(this.asked, key, { at: this.now(), results }, 64);
+      return results;
+    });
+    this.pending = job.catch(() => undefined);
+    try {
+      return await (signal ? raceAbort(job, signal) : job);
+    } catch (error) {
+      checkActive(signal);
+      if (error instanceof PictureError) throw error;
+      if (
+        error instanceof Error &&
+        'code' in error &&
+        (error.code === 'no-key' || error.code === 'no-balance' || error.code === 'busy')
+      )
+        throw new PictureError(error.code);
+      throw new PictureError('unreachable');
+    }
+  }
+
+  private load(url: string, signal?: AbortSignal): Promise<Uint8Array> {
+    const index = this.turnIndex++ % this.lanes.length;
+    const job = this.lanes[index]!.then(async () => {
+      if (!ours(url) || !this.on) throw new PictureError('off');
+      for (let attempt = 0; ; attempt++) {
+        const response = await this.requests.get(url, LOAD_MS, signal);
+        const seconds = Number(response.headers['retry-after']) || 1;
+        if ((response.status === 429 || response.status === 503) && attempt < 3 && seconds > 0 && seconds <= 5) {
+          await this.requests.pause(seconds * 1000, signal);
+          continue;
+        }
         const bytes = new Uint8Array(response.arrayBuffer);
-        const type = pictureMimeOf(bytes);
-        if (!type || bytes.length > MAX_BYTES) throw new Error('not a picture');
-        const meta = { title: item.title, by: item.by, license: item.license, page: item.page };
-        if (this.storage) await this.storage.writePicture(pick, meta, type.ext, bytes);
-        else this.memoryBytes.set(pick, { meta, ext: type.ext, bytes });
-        this.cache.set(pick, { ...meta, src: `data:${type.mime};base64,${bytesToBase64(bytes)}` });
-      } catch {
-        missing.set(pick, `picture "${pick}" could not be downloaded; pick another one or draw instead`);
+        if (response.status !== 200 || !pictureMimeOf(bytes)) throw new PictureError('unreachable');
+        return bytes;
       }
-    }));
+    });
+    this.lanes[index] = job.catch(() => undefined);
+    return signal ? raceAbort(job, signal) : job;
+  }
+
+  async glance(pick: string, signal?: AbortSignal): Promise<Uint8Array | undefined> {
+    checkActive(signal);
+    const item = this.found.get(pick);
+    if (!item || !this.on) return undefined;
+    const cached = this.previews.get(pick);
+    if (cached || item.site) return cached;
+    try {
+      const bytes = await this.load(glanceOf(item.url), signal);
+      remember(this.previews, pick, bytes, RESULTS * 4);
+      return bytes;
+    } catch {
+      checkActive(signal);
+      return undefined;
+    }
+  }
+
+  private async download({ pick, url, site }: FoundPicture, signal?: AbortSignal): Promise<Uint8Array> {
+    const preview = this.previews.get(pick);
+    if (site) {
+      if (!preview) throw new PictureError('unreachable');
+      return preview;
+    }
+    try {
+      return await this.load(url, signal);
+    } catch (error) {
+      checkActive(signal);
+      if (preview) return preview;
+      const smaller = glanceOf(url);
+      if (smaller === url) throw error;
+      return this.load(smaller, signal);
+    }
+  }
+
+  async keep(picks: readonly string[], signal?: AbortSignal): Promise<Map<string, string>> {
+    checkActive(signal);
+    const missing = new Map<string, string>();
+    await Promise.all(
+      [...new Set(picks)].map(async (pick) => {
+        if (await this.read(pick)) return;
+        const item = this.found.get(pick);
+        if (!item) {
+          missing.set(pick, `picture "${pick}" is unknown; use a pick from the latest whiteboard_pictures result, or draw instead`);
+          return;
+        }
+        try {
+          const bytes = await this.download(item, signal);
+          checkActive(signal);
+          const type = pictureMimeOf(bytes);
+          if (!type || bytes.length > MAX_BYTES) throw new Error('not a picture');
+          const meta = {
+            title: item.title,
+            by: item.by,
+            license: item.license,
+            page: item.page,
+            ...(item.site ? { site: item.site } : {}),
+          };
+          if (this.options.storage) await this.options.storage.writePicture(pick, meta, type.ext, bytes);
+          this.cache.set(pick, { ...meta, src: `data:${type.mime};base64,${bytesToBase64(bytes)}` });
+        } catch {
+          checkActive(signal);
+          missing.set(pick, `picture "${pick}" could not be downloaded; pick another one or draw instead`);
+        }
+      }),
+    );
     return missing;
   }
 
@@ -247,18 +399,10 @@ export class WikimediaPictureLibrary implements PictureLibrary {
     if (!PICK.test(pick)) return undefined;
     const cached = this.cache.get(pick);
     if (cached) return cached;
-    const fromMemory = this.memoryBytes.get(pick);
-    if (fromMemory) {
-      const type = pictureMimeOf(fromMemory.bytes);
-      if (!type) return undefined;
-      const picture: Picture = { ...fromMemory.meta, src: `data:${type.mime};base64,${bytesToBase64(fromMemory.bytes)}` };
-      this.cache.set(pick, picture);
-      return picture;
-    }
-    if (!this.storage) return undefined;
-    const stored = await this.storage.readMeta(pick);
+    if (!this.options.storage) return undefined;
+    const stored = await this.options.storage.readMeta(pick);
     if (!stored) return undefined;
-    const bytes = await this.storage.readBytes(pick, stored.ext);
+    const bytes = await this.options.storage.readBytes(pick, stored.ext);
     if (!bytes || bytes.length > MAX_BYTES) return undefined;
     const type = pictureMimeOf(bytes);
     if (!type) return undefined;
@@ -266,102 +410,4 @@ export class WikimediaPictureLibrary implements PictureLibrary {
     this.cache.set(pick, picture);
     return picture;
   }
-
-  private readonly memoryBytes = new Map<string, { meta: Omit<Picture, 'src'>; ext: string; bytes: Uint8Array }>();
-
-  private async ask(base: string, params: Record<string, string>, again = true): Promise<CommonsPage[] | undefined> {
-    try {
-      const url = `${base}?${new URLSearchParams({ action: 'query', format: 'json', ...params }).toString()}`;
-      const response = await this.withTimeout(() => this.httpGet(url, HEADERS));
-      if (response.status === 429 && again) {
-        const retryAfter = Number(response.headers?.['retry-after'] ?? 0) * 1000 || BACKOFF_MS;
-        await this.wait(Math.min(BACKOFF_MS, retryAfter));
-        return this.ask(base, params, false);
-      }
-      if (response.status !== 200) return undefined;
-      const body = JSON.parse(new TextDecoder().decode(new Uint8Array(response.arrayBuffer))) as { query?: { pages?: Record<string, CommonsPage> } };
-      return Object.values(body.query?.pages ?? {}).sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
-    } catch {
-      return undefined;
-    }
-  }
-
-  private withTimeout<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    const controller = new AbortController();
-    let timer: number | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = window.setTimeout(() => {
-        controller.abort();
-        reject(new PictureError('unreachable'));
-      }, 12_000);
-    });
-    return Promise.race([run(controller.signal), timeout]).finally(() => {
-      if (timer !== undefined) window.clearTimeout(timer);
-    });
-  }
-}
-
-function readPage(page: CommonsPage, from: string): FoundPicture | undefined {
-  const info = page.imageinfo?.[0];
-  const { thumburl: url = '', thumbwidth: width = 0, thumbheight: height = 0, descriptionurl = '', extmetadata: meta = {} } = info ?? {};
-  const license = plain(meta.LicenseShortName?.value, 40);
-  const title = plain(page.title.replace(/^File:/, '').replace(/\.\w{3,4}$/, '').replaceAll('_', ' '), 100);
-  const about = plain(`${from}${plain(meta.ImageDescription?.value, 260)}`, 320);
-  if (!FREE.test(license) || !ours(url) || !ours(descriptionurl) || width < 300 || height < 150 || height > 3000 || UNFIT.test(`${title} ${about}`)) return undefined;
-  const pick = `p${sha1Hex(url).slice(0, 10)}-${Math.round(width)}x${Math.round(height)}`;
-  const artist = plain(meta.Artist?.value, 400).split(/ \. | When using | This (?:file|image) /)[0] ?? '';
-  return { pick, url, title, about, by: plain(artist, 80), license, page: descriptionurl };
-}
-
-function plain(value: unknown, max: number): string {
-  const raw = typeof value === 'string' ? value : typeof value === 'number' || typeof value === 'boolean' ? String(value) : '';
-  const text = raw
-    .replace(/<(style|script)[^>]*>.*?<\/\1>/gis, '')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&(amp|lt|gt|quot|nbsp|#0?39);/g, (_all, name: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"', nbsp: ' ' })[name] ?? "'")
-    .replace(/[\p{Cc}\s]+/gu, ' ')
-    .trim();
-  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
-}
-
-function ours(url: string): boolean {
-  try {
-    const { protocol, hostname } = new URL(url);
-    return protocol === 'https:' && /(^|\.)(wikimedia|wikipedia)\.org$/.test(hostname);
-  } catch {
-    return false;
-  }
-}
-
-function ascii(bytes: Uint8Array, start: number, length: number): string {
-  let out = '';
-  for (let i = start; i < start + length && i < bytes.length; i += 1) out += String.fromCharCode(bytes[i]!);
-  return out;
-}
-
-function sha1Hex(input: string): string {
-  const bytes = new TextEncoder().encode(input);
-  const bitLength = bytes.length * 8;
-  const total = Math.ceil((bytes.length + 9) / 64) * 64;
-  const padded = new Uint8Array(total);
-  padded.set(bytes);
-  padded[bytes.length] = 0x80;
-  const view = new DataView(padded.buffer);
-  view.setUint32(total - 4, bitLength >>> 0);
-  let h0 = 0x67452301, h1 = 0xefcdab89, h2 = 0x98badcfe, h3 = 0x10325476, h4 = 0xc3d2e1f0;
-  const w = new Uint32Array(80);
-  const rol = (n: number, bits: number): number => (n << bits) | (n >>> (32 - bits));
-  for (let offset = 0; offset < total; offset += 64) {
-    for (let i = 0; i < 16; i += 1) w[i] = view.getUint32(offset + i * 4);
-    for (let i = 16; i < 80; i += 1) w[i] = rol(w[i - 3]! ^ w[i - 8]! ^ w[i - 14]! ^ w[i - 16]!, 1);
-    let [a, b, c, d, e] = [h0, h1, h2, h3, h4];
-    for (let i = 0; i < 80; i += 1) {
-      const f = i < 20 ? (b & c) | (~b & d) : i < 40 ? b ^ c ^ d : i < 60 ? (b & c) | (b & d) | (c & d) : b ^ c ^ d;
-      const k = i < 20 ? 0x5a827999 : i < 40 ? 0x6ed9eba1 : i < 60 ? 0x8f1bbcdc : 0xca62c1d6;
-      const temp = (rol(a, 5) + f + e + k + w[i]!) >>> 0;
-      e = d; d = c; c = rol(b, 30); b = a; a = temp;
-    }
-    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0; h4 = (h4 + e) >>> 0;
-  }
-  return [h0, h1, h2, h3, h4].map((word) => word.toString(16).padStart(8, '0')).join('');
 }

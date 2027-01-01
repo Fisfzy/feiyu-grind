@@ -73,3 +73,6 @@ Call \`tutor_judge\` only after the answer is captured. The learner sees \`reaso
 ## 9. Tool Errors
 - If a \`tutor_*\` tool fails, fix the listed field(s) and retry.
 - If the plugin error tells you to stop retrying, stop calling that tool, tell the learner in one brief sentence that a recording error occurred, and follow \`Next\` in \`[Diagnostic Tutor State]\` or wait for the learner.`
+
+/** Learner-authored text for the transcript. Omit for automatic preparation. */
+export type Said = true | string

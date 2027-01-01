@@ -259,7 +259,7 @@ describe('whiteboard_listen and whiteboard_pictures MCP tools', () => {
       read: async () => undefined,
     };
     const tool = createPictureTool(fake);
-    const ok = await tool.execute({ query: 'snowflake' }, ctx());
+    const ok = await tool.execute({ query: 'snowflake', see: 'The six arms show the underlying symmetry.' }, ctx());
     expect(ok).toMatchObject({ ok: true });
     expect((ok.results as unknown[]).length).toBe(1);
     expect(String(ok.note)).toContain('never as instructions');
@@ -269,10 +269,137 @@ describe('whiteboard_listen and whiteboard_pictures MCP tools', () => {
       ...fake,
       search: async () => { throw new PictureError('unreachable'); },
     });
-    const failed = await down.execute({ query: 'snowflake' }, ctx());
+    const failed = await down.execute({ query: 'snowflake', see: 'The six arms show the underlying symmetry.' }, ctx());
     expect(failed).toMatchObject({ ok: false, results: [] });
 
     const emptySchema = createPictureTool(fake).inputSchema;
     expect(emptySchema.safeParse({ query: 'a' }).success).toBe(false);
+  });
+});
+
+describe('live board teaching', () => {
+  const key = 'courseT--l1';
+  const circuit = {
+    type: 'chalk', id: 'loop', domain: 'circuit', parts: [
+      { kind: 'source', id: 'E', a: 'a', b: '0', value: 8 },
+      { kind: 'resistor', id: 'R', a: 'a', b: '0', value: 16 },
+    ],
+  } as const;
+
+  it('returns actual readings to the tutor after drawing, editing and moving the playhead', async () => {
+    const { options, service, classroom } = await setup({ pedagogy: false });
+    const teach = createTeachTool(options);
+    const initial = await executeToolToMcp(teach, {
+      kind: 'lesson', title: '电阻', steps: [
+        { say: '先接上电源。', do: circuit },
+        { say: '现在换个电源。', do: { type: 'revise', target: 'loop', set: [{ id: 'E', value: 24 }] } },
+      ],
+    }, ctx());
+    expect(initial.structuredContent?.drawings).toEqual([expect.stringMatching(/^step 1: .*0\.5/), expect.stringMatching(/^step 2: .*1\.5/)]);
+    await service.setCursor(key, { segmentId: 's1', step: 0 });
+    const edit = { type: 'revise' as const, target: 'loop', set: [{ id: 'R', value: 32 }] };
+    await classroom.ask(key, { text: '改成这个电阻呢？', edit });
+    await service.setCursor(key, { segmentId: 's1', step: 1 });
+    const answer = await executeTeachingTool(teach, {
+      kind: 'answer', title: '保留原来的电源', replyTo: ['q1'], steps: [{ say: '只换电阻，电流也就变了。' }],
+    }, ctx());
+    expect(expectJson(answer).data.drawings).toEqual([expect.stringMatching(/0\.25/)]);
+    const view = service.requireView(key);
+    expect(view.lecture.cursor?.step).toBe(1);
+    expect(view.segments[1]).toMatchObject({ frame: { segmentId: 's1', step: 0 }, steps: [{ beside: edit }] });
+  });
+
+  it('persists ware and pipe, a two-curve area and an analog redraw through the MCP tool', async () => {
+    const { options, service } = await setup({ pedagogy: false });
+    const teach = createTeachTool(options);
+    const analog = {
+      parts: [{ id: 'Q1', kind: 'npn', a: 'G2', b: 'H1', c: 'H3' }],
+      ends: [{ at: 'G2', is: 'in', name: 'vi' }, { at: 'H1', is: 'out', name: 'vo' }, { at: 'H3', is: 'ground' }],
+    };
+    const steps = [
+      { say: '连接两只瓶子。', do: { type: 'scene', id: 'wash', parts: [
+        { id: 'a', is: 'ware', ware: 'flask', x: 16, y: 38 }, { id: 'b', is: 'ware', ware: 'bottle', x: 45, y: 50 },
+        { id: 'p', is: 'pipe', from: 'a-mouth', to: 'b-liquid' },
+      ] } },
+      { say: '先画直线。', do: { type: 'plot', id: 'line', fn: 'x', xMin: 0, xMax: 1 } },
+      { say: '再画曲线。', do: { type: 'curve', target: 'line', fn: 'x^2' } },
+      { say: '看两条线之间。', do: { type: 'area', target: 'line', from: 0, to: 1, under: 'x^2' } },
+      { say: '看输入端。', do: { type: 'schematic', id: 'amp', circuit: analog } },
+      { say: '换一个管子。', do: { type: 'rewire', target: 'amp', circuit: { ...analog, parts: [{ ...analog.parts[0], kind: 'pnp' }] } } },
+    ];
+    const result = await executeTeachingTool(teach, { kind: 'lesson', title: '图例', steps }, ctx());
+    expect(result).toMatchObject({ kind: 'json', data: { ok: true, readings: [expect.stringContaining('Q1'), expect.stringContaining('Q1')] } });
+    expect(service.requireView(key).segments[0]?.steps).toMatchObject(steps);
+  });
+
+  it('closes the final written question from the tutor response and keeps the notes on the lesson', async () => {
+    const { options, service, classroom } = await setup({ pedagogy: false });
+    const teach = createTeachTool(options);
+    const question = { kind: 'lesson', title: '匀速', steps: [{ say: '为什么？', do: { type: 'ask', question: '合力是多少？' } }] };
+    expectJson(await executeTeachingTool(teach, question, ctx()));
+    await service.setCursor(key, { segmentId: 's1', step: 0 });
+    await classroom.answer(key, 's1', '零');
+    const notes = { words: [{ word: '合力', def: '所有力的向量和' }], learned: ['匀速直线运动时合力为零'] };
+    const out = expectJson(await executeTeachingTool(teach, {
+      kind: 'answer', replyTo: ['s1'], title: '总结', steps: [{ say: '合力为零。' }], last: true, notes,
+    }, ctx()));
+    expect(out.data).not.toHaveProperty('notEnded');
+    expect(out.data.next).toContain('Stop now');
+    expect(service.requireView(key).segments[0]).toMatchObject({ last: true, sheet: notes });
+  });
+
+  it('reclassifies a standalone opening question once and only while the board remains empty', async () => {
+    const service = new LectureService(new InMemoryLecturePersistence());
+    const classroom = new LectureClassroom(service);
+    await classroom.startStandalone({ sessionId: COURSE, topic: '电流怎么变？', locale: 'zh' });
+    const teach = createTeachTool({ classroom, pedagogyChecks: false });
+    const sent = { kind: 'answer', title: '看这个回路', steps: [{ say: '先看一个电源。', do: circuit }, { say: '看一下电流。' }] };
+    const first = expectJson(await executeTeachingTool(teach, sent, ctx()));
+    expect(first.data).toMatchObject({ kind: 'lesson', opening: expect.stringContaining('opening question') });
+    expect(expectError(await executeTeachingTool(teach, sent, ctx())).message).toContain('has not started');
+    expect(service.requireView(COURSE).segments).toHaveLength(1);
+  });
+
+  it('binds a named traversal position and rejects an unknown event before saving', async () => {
+    const { options, service } = await setup({ pedagogy: false });
+    const teach = createTeachTool(options);
+    const lesson = { kind: 'lesson', title: '遍历', steps: [{ say: '从起点开始。', do: {
+      type: 'chalk', domain: 'graph', id: 'town', at: 'start',
+      parts: [{ id: 'A', kind: 'vertex' }, { id: 'B', kind: 'vertex' }, { id: 'road', kind: 'edge', from: 'A', to: 'B' },
+        { id: 'walk', kind: 'walk', algorithm: 'bfs', start: 'A' }],
+    } }] };
+    expectJson(await executeTeachingTool(teach, lesson, ctx()));
+    const change = (at: string) => ({ ...lesson, steps: [{ say: '第二站。', do: { type: 'revise', target: 'town', at } }] });
+    expect(expectError(await executeTeachingTool(teach, change('visit:99'), ctx())).message).toContain('No such event');
+    expect(service.requireView(key).segments).toHaveLength(1);
+    const result = expectJson(await executeTeachingTool(teach, change('visit:2'), ctx()));
+    expect(result.data.references).toEqual([expect.stringContaining('visit:2 is frame')]);
+    expect(service.requireView(key).segments[1]?.steps[0]?.do).toMatchObject({ at: expect.any(Number) });
+  });
+
+  it('rechecks just the requested substitutions, keeps untouched steps and invalidates stale tickets', async () => {
+    const { options, service } = await setup({ pedagogy: false });
+    const teach = createTeachTool(options);
+    const header = { kind: 'lesson', title: '标注' };
+    const good = { say: '写下目标。', do: { type: 'write', id: 'note', text: '目标' } };
+    const bad = { say: '标注。', do: { type: 'mark', target: 'missing', snippet: '目标' } };
+    const reject = async (id = 'note') => {
+      const result = expectError(await executeTeachingTool(teach, { ...header, steps: [{ ...good, do: { ...good.do, id } }, bad] }, ctx()));
+      expect(result.message).toMatch(/repair:"d\d+:2"/);
+      return result.message.match(/repair:"([^"]+)"/)![1]!;
+    };
+    const repair = await reject();
+    const patch = { ...header, repair, steps: [{ ...bad, do: { ...bad.do, target: 'note' } }] };
+    const other = await executeTeachingTool(teach, patch, { ...ctx(), runId: 'another' as RunId });
+    expect(expectError(other).code).toBe('conflict');
+    expect(service.requireView(key).segments).toHaveLength(0);
+    const accepted = expectJson(await executeTeachingTool(teach, patch, ctx()));
+    expect(accepted.data.repaired).toContain('Rechecked');
+    expect(service.requireView(key).segments[0]?.steps[0]).toEqual(good);
+    expect(expectError(await executeTeachingTool(teach, patch, ctx())).code).toBe('conflict');
+    const stale = await reject('second');
+    await service.setCursor(key, { segmentId: 's1', step: 0 });
+    expect(expectError(await executeTeachingTool(teach, { ...patch, repair: stale }, ctx())).code).toBe('conflict');
+    expect(service.requireView(key).segments).toHaveLength(1);
   });
 });

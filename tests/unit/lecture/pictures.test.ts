@@ -195,6 +195,26 @@ describe('VaultLecturePersistence routing and export privacy', () => {
     void new InMemoryLecturePersistence();
   });
 
+  it('uses the original hand frame for corrections and omits web image bytes in shared exports', async () => {
+    const lecture: Lecture = { v: 1, sessionId: 'private', topic: 'Rain', locale: 'en', createdAt: '2026-01-01' };
+    const pick = 'p0123456789-800x600';
+    const first: Segment = {
+      v: 1, sessionId: 'private', id: 's1', seq: 1, kind: 'lesson', title: 'Clouds', createdAt: '2026-01-01',
+      steps: [{ say: 'Clouds', do: { type: 'picture', pick, id: 'cloud' } }],
+    };
+    const next: Segment = { ...first, id: 's2', seq: 2, title: 'Rain', steps: [{ say: 'Rain falls' }] };
+    const fix: Segment = {
+      ...first, id: 's3', seq: 3, kind: 'answer', correction: true, frame: { segmentId: 's1', step: 0 },
+      anchor: 's2:0', steps: [{ say: 'Check this', do: { type: 'cross', target: 'cloud' } }],
+    };
+    const image = { title: 'Cloud', site: 'School', license: '', by: '', src: 'data:image/png;base64,AAAA', page: 'https://example.edu/cloud' };
+    const shared = await sharedOf({ lecture, segments: [first, next, fix] }, { read: async () => image });
+    expect(shared.parts[0]?.fixes).toHaveLength(1);
+    expect(shared.parts[1]?.fixes).toBeUndefined();
+    expect(shared.pictures[pick]).toEqual({ ...image, src: '' });
+    expect(JSON.stringify(shared)).not.toContain('data:image');
+  });
+
   it('builds shared lessons without learner private state and personal saved notes with jots', async () => {
     const lecture: Lecture = {
       v: 1, sessionId: 'private-session', topic: '隐私测试', locale: 'zh', createdAt: '2026-01-01T00:00:00.000Z',

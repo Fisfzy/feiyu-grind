@@ -8,6 +8,7 @@ import type {
   StandaloneLectureRepository,
 } from '../../contracts/repositories';
 import type { JotBook } from '../model/lecture/jots';
+import { LectureSchema, SegmentSchema } from '../model/lecture/schema';
 import type { LectureView } from '../model/lecture/types';
 
 export type LectureEnvelope = LectureView;
@@ -112,7 +113,10 @@ export class InMemoryLecturePersistence implements LecturePersistence {
     throwIfAborted(signal);
     await this.options.beforeSaveLecture?.(sessionKey, expectedRevision);
     throwIfAborted(signal);
-    return this.commit(this.lectures, sessionKey, value, expectedRevision);
+    // Mirror the vault's persisted shape, including hand cursors, edits and answer frames.
+    const lecture = LectureSchema.parse(value.lecture);
+    const segments = value.segments.map((part) => SegmentSchema.parse(part));
+    return this.commit(this.lectures, sessionKey, { lecture, segments }, expectedRevision);
   }
 
   async loadJots(sessionKey: string, signal?: AbortSignal): Promise<RepositorySnapshot<JotBook> | null> {

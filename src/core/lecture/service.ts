@@ -1,6 +1,8 @@
 import { GrindError } from '../../contracts/errors';
+import { ReviseSchema } from '../model/lecture/chalk-schema';
 import { guessFits, inviteOf } from '../model/lecture/guess';
-import { atEnd, progressOf } from '../model/lecture/guide';
+import { atEnd } from '../model/lecture/guide';
+import { handFrameIssue } from '../model/lecture/hand-frame';
 import { instantAnswer } from '../model/lecture/instant';
 import type { Jot, JotBook } from '../model/lecture/jots';
 import { JotBookSchema, JotChange, MOST_JOTS } from '../model/lecture/jots';
@@ -11,11 +13,13 @@ import { SAFE_KEY } from '../model/lecture/schema';
 import { halfwayOf, startedAgain, tellingsOf } from '../model/lecture/tellings';
 import type {
   Circled, Cursor, Guess, HeardBack, Lecture, LectureView, LessonCard, LessonSheet,
-Locale, RaisedHand, Retell, Segment, SegmentKind,
-  Step, ToldLine, } from '../model/lecture/types';
+  Locale, RaisedHand, Retell, Segment, SegmentKind, Step, ToldLine,
+} from '../model/lecture/types';
 import { LESSON_RULES } from '../model/rules';
 import { KeyedWriteQueue } from '../store/writeQueue';
+import { untouchedBoard } from './opening';
 import type { LecturePersistence } from './persistence';
+import { discardable, fitsBoard } from './standing';
 
 const MAX_CONFLICT_RETRIES = 4;
 
@@ -30,6 +34,8 @@ export interface LectureChange {
 export type LectureChangeListener = (change: LectureChange) => void;
 
 export interface AddSegmentInput {
+  readonly emptyOnly?: boolean | undefined;
+  readonly redraw?: Segment['redraw'];
   readonly forLecture?: string | undefined;
   readonly correction?: boolean | undefined;
   readonly replyTo?: readonly string[] | undefined;
@@ -64,10 +70,7 @@ interface ResolvedAnswer {
   mends: string | undefined;
 }
 
-export const discardable = (view: LectureView): readonly Segment[] =>
-  view.lecture.finishedAt !== undefined
-    ? []
-    : progressOf(view).ahead.filter(({ seq }) => seq > (view.lecture.heardTo ?? 0));
+export { discardable } from './standing';
 
 function projectHands(hands: readonly RaisedHand[], repair?: string): Partial<Lecture> {
   const last = hands.at(-1);
@@ -82,7 +85,8 @@ function projectHands(hands: readonly RaisedHand[], repair?: string): Partial<Le
 }
 
 function resolveAnswer(full: LectureView, input: Pick<AddSegmentInput, 'kind' | 'replyTo' | 'missed'>): ResolvedAnswer {
-  const { hands, written, ids } = pending(viewForTelling(full));
+  const before = viewForTelling(full);
+  const { hands, written, ids } = pending(before);
   const answer = input.kind === 'answer';
   const replyTo = answer ? input.replyTo ?? (ids.length <= 1 ? ids : undefined) : [];
   if (
@@ -93,6 +97,8 @@ function resolveAnswer(full: LectureView, input: Pick<AddSegmentInput, 'kind' | 
   ) {
     throw new GrindError('conflict', `rejected: set replyTo to the pending IDs this answer actually addresses. Pending: ${JSON.stringify(ids)}. Nothing was cleared.`);
   }
+  const issue = handFrameIssue(before, replyTo);
+  if (issue) throw new GrindError('conflict', issue);
   const targets = new Set(replyTo);
   const answered = hands.filter((hand) => targets.has(hand.id));
   const replies = written.filter((segment) => targets.has(segment.id));
@@ -321,13 +327,22 @@ export class LectureService {
     question?: string,
     point?: number,
     mends?: string,
+    editOrSignal?: RaisedHand['edit'] | AbortSignal,
     signal?: AbortSignal,
   ): Promise<LectureView> {
+    // Existing callers pass a cancellation signal in the sixth position.
+    const edit = editOrSignal && 'type' in editOrSignal ? editOrSignal : undefined;
+    if (editOrSignal && 'aborted' in editOrSignal) signal = editOrSignal;
     return this.mutate(sessionKey, (full) => {
+      if (edit && (!ReviseSchema.safeParse(edit).success || !fitsBoard(viewForTelling(full), edit, question))) {
+        throw new GrindError('conflict', 'The edited diagram no longer matches the visible board.');
+      }
       const hands = handsOf(full.lecture);
       const handCount = (full.lecture.handCount ?? hands.length) + 1;
       const nextHand: RaisedHand = {
         id: `q${handCount}`,
+        ...(full.lecture.cursor ? { cursor: { ...full.lecture.cursor } } : {}),
+        ...(edit ? { edit: structuredClone(edit) } : {}),
         ...(question !== undefined ? { question: question.slice(0, 300) } : {}),
         ...(asked ? { asked } : {}),
         ...(point !== undefined ? { point } : {}),
@@ -434,7 +449,7 @@ export class LectureService {
     let discardedIds: string[] = [];
     return this.mutate(sessionKey, (full) => {
       const before = viewForTelling(full);
-      if (input.forLecture !== undefined && before.lecture.createdAt !== input.forLecture) {
+      if ((input.forLecture !== undefined && before.lecture.createdAt !== input.forLecture) || (input.emptyOnly && !untouchedBoard(before))) {
         throw new GrindError('conflict', 'rejected: the lecture changed before the segment was saved. Check the active lecture and pending requests.');
       }
       const expected = input.replan;
@@ -449,9 +464,23 @@ export class LectureService {
       const seq = (full.segments.at(-1)?.seq ?? 0) + 1;
       const { asked, question } = answered[0] ?? {};
       const discardedSet = new Set(discarded.map((item) => item.id));
+      const continuation = replyTo.length === 1
+        ? before.segments.find((part) => part.id === replyTo[0] && part.more && !part.dropped)
+        : undefined;
+      const frame = answered[0]?.cursor ?? (continuation && before.lecture.cursor?.segmentId === continuation.id
+        ? before.lecture.cursor : continuation?.frame);
+      // Completion belongs to the lesson that asked the final written question.
+      const closes = input.kind === 'answer' && input.last && !input.more && owed?.kind === 'lesson'
+        && !before.segments.some((part) => part.kind === 'lesson' && part.seq > owed.seq && !part.dropped && !discardedSet.has(part.id));
       let segments = full.segments.map((item) => {
         if (discardedSet.has(item.id)) return { ...item, dropped: true };
-        if (owed && item.id === owed.id && input.missed?.length) return { ...item, missed: [...new Set(input.missed)] };
+        if (item.id === owed?.id && (closes || input.missed?.length)) {
+          return {
+            ...item,
+            ...(input.missed?.length ? { missed: [...new Set(input.missed)] } : {}),
+            ...(closes ? { last: true, ...(input.sheet ? { sheet: input.sheet } : {}) } : {}),
+          };
+        }
         return item;
       });
       const covers = [...new Set([...(input.covers ?? []), ...answered.flatMap((hand) => hand.point ? [hand.point] : [])])];
@@ -465,6 +494,8 @@ export class LectureService {
         steps: [...input.steps],
         createdAt: new Date().toISOString(),
         ...(covers.length ? { covers } : {}),
+        ...(input.redraw?.length ? { redraw: input.redraw } : {}),
+        ...(frame ? { frame: { ...frame } } : {}),
         ...(input.lost?.length ? { lost: [...input.lost] } : {}),
         ...(input.correction && input.kind === 'answer' ? { correction: true } : {}),
         ...(input.more && input.kind === 'answer' ? { more: true } : {}),
@@ -480,7 +511,8 @@ export class LectureService {
         ...(mends ? { mends } : {}),
       };
       segments = [...segments, segment].sort((a, b) => a.seq - b.seq);
-      const lecture = answered.length || owed?.repairFor || mends ? { ...full.lecture, ...projectHands(remaining, otherRepair) } : full.lecture;
+      const lecture = { ...full.lecture, ...(answered.length || owed?.repairFor || mends ? projectHands(remaining, otherRepair) : {}) };
+      if (closes && !lecture.finishedAt && atEnd({ lecture, segments })) lecture.finishedAt = segment.createdAt;
       resultSegment = segment;
       discardedIds = discarded.map((item) => item.id);
       return { lecture, segments };

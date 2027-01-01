@@ -8,8 +8,9 @@ import type { GrindLocale } from '../../contracts/settings';
 import { prepAfter, progressOf, stepAt } from '../model/lecture/guide';
 import type { Jot, JotChange } from '../model/lecture/jots';
 import { openRetell, TELL_LENGTH, TELL_LINES } from '../model/lecture/retell';
-import type { Circled, Cursor, Guess, Lecture, LectureView, Locale, ToldLine } from '../model/lecture/types';
-import { continueText } from './promptText';
+import type { Circled, Cursor, Guess, Lecture, LectureView, Locale, RaisedHand, ToldLine } from '../model/lecture/types';
+import type { Said } from '../protocols/tutor';
+import { continueText, lectureContextText } from './promptText';
 import type { LectureService } from './service';
 
 export interface LecturePromptRequest {
@@ -17,6 +18,7 @@ export interface LecturePromptRequest {
   readonly courseId?: CourseId | undefined;
   readonly lessonId?: string | undefined;
   readonly text: string;
+  readonly said?: Said | undefined;
   readonly expectedTool?: 'whiteboard_teach' | 'whiteboard_listen' | undefined;
   readonly requestId?: string | undefined;
   readonly depth?: TeachingDepth | undefined;
@@ -205,7 +207,8 @@ export class LectureClassroom {
     await this.wake(
       view,
       this.say(view, `「${question}」我的回答：${reply}`, `My answer to "${question}": ${reply}`),
-      { expectedTool: 'whiteboard_teach', requestId: segmentId },
+      { expectedTool: 'whiteboard_teach', requestId: segmentId, said: reply ?? undefined },
+      signal,
     );
     this.track(view, segmentId);
     return { view, owed };
@@ -213,7 +216,7 @@ export class LectureClassroom {
 
   async ask(
     sessionKey: string,
-    input: { readonly text: string; readonly circled?: Circled | undefined; readonly known?: boolean | undefined; readonly point?: number | undefined },
+    input: { readonly text: string; readonly circled?: Circled | undefined; readonly known?: boolean | undefined; readonly edit?: RaisedHand['edit']; readonly point?: number | undefined },
     signal?: AbortSignal,
   ): Promise<LectureView> {
     const text = input.text.trim();
@@ -228,9 +231,10 @@ export class LectureClassroom {
     const view = await this.service.setAsked(
       sessionKey,
       spot,
-      input.known ? undefined : text.replace(/\s+/g, ' ').slice(0, 300),
+      input.known && !input.edit ? undefined : text.replace(/\s+/g, ' ').slice(0, 300),
       point,
       mends,
+      input.edit,
       signal,
     );
     const at = view.lecture.cursor;
@@ -241,7 +245,8 @@ export class LectureClassroom {
     await this.wake(
       view,
       this.say(view, `我打断一下（正讲到「${title}」）：${zh}`, `Let me interrupt (we are at "${title}"): ${en}`),
-      { expectedTool: 'whiteboard_teach', requestId: handId },
+      { expectedTool: 'whiteboard_teach', requestId: handId, said: text },
+      signal,
     );
     this.track(view, handId);
     return view;
@@ -273,6 +278,7 @@ export class LectureClassroom {
     await this.wake(view, message, {
       expectedTool: 'whiteboard_teach',
       requestId: `q${view.lecture.handCount ?? 1}`,
+      said: text,
       atHint: `${target.id}:0`,
     });
     return view;
@@ -321,7 +327,7 @@ export class LectureClassroom {
         ...(spoken ? [this.say(view, '（我是开口说的，字是自动转出来的，有的字可能听错了。）', '(I said this out loud; automatic transcription may mishear a few words.)')] : []),
         ...lines.map(({ text, circled }, index) => `${index + 1}. ${circled ? this.say(view, `（指着${circled.words}）`, `(pointing at ${circled.words}) `) : ''}${text}`),
       ].join('\n'),
-      { expectedTool: 'whiteboard_listen' },
+      { expectedTool: 'whiteboard_listen', said: lines.map((line) => line.text).join('\n') },
     );
     return view;
   }
@@ -417,7 +423,7 @@ export class LectureClassroom {
   private async wake(
     view: LectureView,
     text: string,
-    extra: { readonly expectedTool?: 'whiteboard_teach' | 'whiteboard_listen'; readonly lessonId?: string; readonly requestId?: string; readonly atHint?: string },
+    extra: { readonly expectedTool?: 'whiteboard_teach' | 'whiteboard_listen'; readonly lessonId?: string; readonly requestId?: string; readonly atHint?: string; readonly said?: Said | undefined },
     signal?: AbortSignal,
   ): Promise<LecturePromptResult> {
     if (!this.prompt) return { prompted: false };
@@ -427,11 +433,14 @@ export class LectureClassroom {
     const lessonId = extra.lessonId ?? lessonIdFromKey;
     if (openRetell(view.lecture) && extra.expectedTool !== 'whiteboard_listen') return { prompted: false };
     try {
+      const message = extra.atHint ? `${text}\nReference part: ${extra.atHint}` : text;
       return await this.prompt({
         sessionKey: view.lecture.sessionId,
         ...(courseId ? { courseId } : {}),
         ...(lessonId ? { lessonId } : {}),
-        text: extra.atHint ? `${text}\nReference part: ${extra.atHint}` : text,
+        // Course context is assembled separately by the runtime.
+        text: courseId ? message : `${message}\n\n${lectureContextText(view)}`,
+        ...(extra.said ? { said: extra.said } : {}),
         expectedTool: extra.expectedTool,
         ...(extra.requestId ? { requestId: extra.requestId } : {}),
         ...(courseId && this.depths.get(courseId) ? { depth: this.depths.get(courseId)! } : {}),

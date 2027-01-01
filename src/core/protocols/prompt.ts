@@ -11,6 +11,7 @@ import { isAgain, lessonKey } from '../model/course/types.js'
 import type { GoalView } from '../model/derive.js'
 import { formatContextSummary } from '../model/derive.js'
 import { progressOf, waitingHint } from '../model/lecture/guide.js'
+import { handFrame } from '../model/lecture/hand-frame.js'
 import type { LectureView } from '../model/lecture/types.js'
 import { BOOK_PROTOCOL, EXAM_PROTOCOL, PAPER_PROTOCOL, TEXT_PROTOCOL, WEB_PROTOCOL } from './book.js'
 import { COURSE_PROTOCOL } from './course.js'
@@ -65,7 +66,8 @@ export interface CourseContextInput {
 }
 
 export function courseContextText(view: CourseView, input: CourseContextInput): string {
-  const { open, ahead, today, settled = () => false, leftOf, bestOf } = input
+  const { ahead, today, settled = () => false, leftOf, bestOf } = input
+  const open = input.open && handFrame(input.open)
   const text = courseSummary(
     view,
     open,

@@ -2,6 +2,7 @@ import type { BookPage } from '../model/book/types';
 import type { Jot } from '../model/lecture/jots';
 import { sheetMarkdown, sheetOf } from '../model/lecture/sheet';
 import type { BoardLook, LectureView, LessonSheet, Picture, SavedNotes, Segment, SharedLesson } from '../model/lecture/types';
+import { stepActions } from '../model/lecture/types';
 import { bytesToBase64 } from './pictures';
 
 export interface DocumentPages {
@@ -15,22 +16,23 @@ export function lessonModels(parts: readonly { readonly steps: Segment['steps'] 
 
 function fixesOf(segments: readonly Segment[], lessons: readonly Segment[]): Map<Segment, { host: string; step: number }> {
   const byId = new Map(segments.map((segment) => [segment.id, segment]));
-  const taught = new Set(lessons.flatMap(({ steps }) => steps.flatMap(({ do: action }) => (action && 'id' in action ? [action.id] : []))));
+  const taught = new Set(lessons.flatMap(({ steps }) => steps.flatMap(stepActions).flatMap((action) => ('id' in action ? [action.id] : []))));
   const told = new Set(lessons.map(({ id }) => id));
   const out = new Map<Segment, { host: string; step: number }>();
   for (const fix of [...segments].sort((a, b) => a.seq - b.seq)) {
     if (!fix.correction || fix.dropped || fix.anchor === undefined) continue;
     const crossed = fix.steps.flatMap(({ do: action }) => action?.type === 'cross' ? [action.target] : []);
     if (crossed.length > 0 && !crossed.some((target) => taught.has(target))) continue;
-    let [host = '', step = '0'] = fix.anchor.split(':');
-    if (!told.has(host) && !fix.steps.some(({ do: action }) => action && 'target' in action && taught.has(action.target))) continue;
+    const source = fix.frame && told.has(fix.frame.segmentId) ? `${fix.frame.segmentId}:${fix.frame.step}` : fix.anchor;
+    let [host = '', step = '0'] = source.split(':');
+    if (!told.has(host) && !fix.steps.flatMap(stepActions).some((action) => 'target' in action && taught.has(action.target))) continue;
     for (let hop = 0; byId.get(host)?.kind === 'answer' && hop <= segments.length; hop += 1) {
       [host = '', step = '0'] = (byId.get(host)?.anchor ?? '').split(':');
     }
     if (!lessons.some(({ id }) => id === host)) continue;
     out.set(fix, { host, step: Number(step) });
     told.add(fix.id);
-    for (const { do: action } of fix.steps) if (action && 'id' in action) taught.add(action.id);
+    for (const action of fix.steps.flatMap(stepActions)) if ('id' in action) taught.add(action.id);
   }
   return out;
 }
@@ -51,7 +53,7 @@ export async function sharedOf(
   const kept: Record<string, Picture> = {};
   for (const pick of new Set(picks)) {
     const picture = await pictures.read(pick);
-    if (picture) kept[pick] = picture;
+    if (picture) kept[pick] = picture.site ? { ...picture, src: '' } : picture;
   }
   return { v: 1, topic: lecture.topic, locale: lecture.locale, parts, pictures: kept };
 }
