@@ -19,7 +19,7 @@
   --dt2-board: var(--background-secondary, #f6f8fc);
   --dt2-raised: var(--background-primary);
   --dt2-hover: var(--background-modifier-hover);
-  --dt2-press: var(--background-modifier-active-hover, var(--background-modifier-hover));
+  --dt2-press: color-mix(in srgb, var(--dt2-text) 10%, transparent);
   --dt2-line: var(--background-modifier-border);
   --dt2-line-soft: rgba(0, 0, 0, 0.04);
   --dt2-text: var(--text-normal);
@@ -96,6 +96,7 @@ body.theme-dark .dsh-grind-root {
   --dt2-green-ink: #5fd487;
   --dt2-green-tint: rgba(78, 209, 126, 0.13);
   --dt2-dot: rgba(190, 208, 255, 0.11);
+  --dt2-lift-1: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 3px 8px rgba(0, 0, 0, 0.32);
   --dt2-lift-2: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 12px 32px -8px rgba(0, 0, 0, 0.5);
   --dt2-lift-3: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 24px 56px -16px rgba(0, 0, 0, 0.7);
 }
@@ -1481,8 +1482,63 @@ body.theme-dark .dsh-grind-root .dt2-dc {
 /* Bare headings keep the browser's own spacing (the sheets set size and weight themselves), whatever the active
    theme does to headings elsewhere. */
 .dsh-grind-root :is(h1, h2, h3, h4, h5, h6) {
+  color: inherit;
+  font-family: inherit;
   letter-spacing: inherit;
   line-height: inherit;
+}
+
+.dsh-grind-root :is(button, a, div, span, section, p, form, label, input, select, textarea)[hidden] {
+  display: none;
+}
+
+.dsh-grind-root .dt2-error {
+  margin: 0;
+  color: var(--dt2-red);
+  font-size: 13px;
+}
+
+.dsh-grind-root .dt2-error > small {
+  display: block;
+  margin-top: 4px;
+  color: var(--dt2-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.dsh-grind-root .dt2-muted,
+.dsh-grind-root .dsh-grind-muted {
+  margin: 0;
+  color: var(--dt2-muted);
+  font-size: 13px;
+}
+
+.dsh-grind-root .dsh-grind-strong {
+  font-weight: 600;
+}
+
+.dsh-grind-root:has(.dt2-bar, .dt2-wb-stage) {
+  padding: 0;
+  gap: 0;
+}
+
+.dsh-grind-root:has(.dt2-bar, .dt2-wb-stage) > .dsh-grind-topbar {
+  display: none;
+}
+
+.dsh-grind-root:has(.dt2-bar, .dt2-wb-stage) > .dsh-grind-route-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dsh-grind-root:has(.dt2-bar, .dt2-wb-stage) .dsh-grind-route-container {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  gap: 0;
 }
 
 /*

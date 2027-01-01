@@ -67,7 +67,7 @@ describe('ported style sheets', () => {
       vars.get('--dt2-text'), vars.get('--dt2-muted'), vars.get('--dt2-faint'), vars.get('font-family'), vars.get('font-size'), vars.get('line-height'),
     ]).toEqual([
       'var(--background-primary)', 'var(--background-primary)', 'var(--background-modifier-hover)',
-      'var(--background-modifier-active-hover, var(--background-modifier-hover))', 'var(--background-modifier-border)',
+      'color-mix(in srgb, var(--dt2-text) 10%, transparent)', 'var(--background-modifier-border)',
       'var(--text-normal)', 'var(--text-muted)', 'var(--text-faint)', 'var(--font-interface, system-ui, sans-serif)', '14px', '1.6',
     ]);
   });

@@ -1,6 +1,10 @@
 @import './shell.css';
 @import './dsh-ui.css';
 @import './dsh-study.css';
+@import './dsh-modals.css';
+@import './dsh-course.css';
+@import './dsh-board.css';
+@import './dsh-labs.css';
 
 .dsh-grind-view-content {
   padding: 0;
@@ -15,6 +19,7 @@
   gap: var(--size-4-2);
   color: var(--text-normal);
   background: var(--background-primary);
+  container: dt2-shell / inline-size;
 }
 
 .dsh-grind-root[data-route-kind='home'] {

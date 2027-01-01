@@ -60,8 +60,12 @@
 }
 
 .dsh-grind-breadcrumb-link {
+  height: auto;
+  min-height: 24px;
   padding: 0 var(--size-4-1);
+  border: 0;
   color: var(--text-muted);
+  font-size: var(--font-ui-small);
   background: transparent;
   box-shadow: none;
 }
@@ -96,9 +100,17 @@
 
 .dsh-grind-button,
 .dsh-grind-control button {
+  height: auto;
+  min-height: var(--input-height, 32px);
   max-width: 100%;
+  padding-block: 6px;
+  line-height: 1.4;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.dsh-grind-select {
+  max-width: 100%;
 }
 
 .dsh-grind-button:focus-visible,
@@ -134,6 +146,11 @@
   color: var(--text-muted);
   font-size: var(--font-ui-small);
   overflow-wrap: anywhere;
+}
+
+.dsh-grind-form-status:empty,
+.dsh-grind-error:empty {
+  display: none;
 }
 
 .dsh-grind-is-error,
