@@ -150,7 +150,7 @@ const InclineSchema = z.strictObject({
   ]),
 }).refine(({ parts: [plane, block] }) => plane.id !== block.id && plane.id === block.on, 'The block must be on this plane')
 export const FigureSchema = z.union([
-  InclineSchema, ActionSchema.refine(({ type }) => (FIGURE_TYPES as readonly string[]).includes(type)),
+  InclineSchema, ActionSchema.refine(({ type }) => type !== 'chalk' && (FIGURE_TYPES as readonly string[]).includes(type)),
 ]) as z.ZodType<Figure>
 /** 导师送来的白板图先收下，画法在 `host/course/figure.ts` 里查。 */
 const Drawing = z.preprocess((value) => { if (typeof value !== 'string') return value; try { return JSON.parse(value) as unknown } catch { return value } }, z.record(z.string(), z.unknown()))

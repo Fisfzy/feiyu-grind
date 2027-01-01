@@ -2,9 +2,9 @@
  * 导师出题时就把每个选项的回应备好了：学习者一选完，程序马上接着说，不用等导师现想。
  * 另写了一句话的，备好的对不上，照旧由导师回。不带 zod，存成文件的课在浏览器里也用这一份。
  */
-import { explicitVerdict, judged, rightOf, verdictFirst, withoutPraise } from './ask.js'
-import type { AskAction, Locale, Segment } from './types.js'
-import { stepKey } from './types.js'
+import { explicitVerdict, judged, rightOf, verdictFirst, withoutPraise } from './ask'
+import type { AskAction, Locale, Segment } from './types'
+import { stepKey } from './types'
 
 /** 选了这一项（null 是跳过）该说的话。 */
 export function preparedReply({ steps }: Pick<Segment, 'steps'>, reply: string | null): string | undefined {
@@ -12,6 +12,13 @@ export function preparedReply({ steps }: Pick<Segment, 'steps'>, reply: string |
   if (ask?.type !== 'ask' || !ask.replies || !ask.options) return undefined
   const at = reply === null ? ask.options.length : ask.options.indexOf(reply)
   return at < 0 ? undefined : ask.replies[at]
+}
+
+/** 马上回的那句话写在板上的气泡里；开头的「对。」「不对。」归下面的字幕说，两处不重复。 */
+const VERDICT = /^(?:不?对。|(?:Right|Not this one)\. )(?=\S)/
+export const splitVerdict = (said: string): { readonly verdict?: string; readonly why: string } => {
+  const verdict = VERDICT.exec(said)?.[0]
+  return verdict === undefined ? { why: said } : { verdict: verdict.trim(), why: said.slice(verdict.length) }
 }
 
 /** 跳过不判对错。旧课缺单独的跳过说明时，只取与正解对应的理由。 */
