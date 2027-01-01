@@ -1,4 +1,4 @@
-import type { Lecture, LectureView, RaisedHand, Segment } from './types.js'
+import type { Lecture, LectureView, RaisedHand, Segment } from './types'
 
 /** 旧课只有一只举起的手。后来每次发问各有一个号，兼容字段只显示最近一次。 */
 export function handsOf({ hands, raised, asked, question, point, mends }: Lecture): RaisedHand[] {
@@ -43,7 +43,7 @@ export function pendingLine(view: LectureView): string {
   const { hands, written, promises, ids } = pending(view)
   if (!ids.length) return ''
   const entries = [
-    ...hands.map(h => `${h.id} ${JSON.stringify(h.question ?? h.asked?.words ?? 'raised hand')}${h.point ? ` (point ${h.point})` : ''}`),
+    ...hands.map(h => `${h.id} ${JSON.stringify(h.question ?? h.asked?.words ?? 'raised hand')}${h.point ? ` (point ${h.point})` : ''}${h.edit?' (edited '+h.edit.target+' is already attached to the first answer step, explain this copy)':''}`),
     ...written.map(s => `${s.id} written answer`), ...promises.map(s => `${s.id} promised continuation`),
   ]
   return ` Pending: ${entries.slice(0, 16).join('; ')}. Set replyTo to exactly the IDs answered together, e.g. ${JSON.stringify(ids.slice(0, 1))}.`

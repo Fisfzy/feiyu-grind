@@ -1,4 +1,5 @@
-import type { Action, Segment, Step } from '@/core/model/lecture/types';
+import type { Segment, Step } from '@/core/model/lecture/types';
+import { stepActions } from '@/core/model/lecture/types';
 import type { Item } from '@/whiteboard/fold';
 import type { PlayerView } from '@/whiteboard/playing';
 
@@ -7,14 +8,8 @@ export interface CircuitContext {
   view: Pick<PlayerView, 'beats' | 'active'>;
 }
 
-// Older recordings have a single action per beat. New ones can also carry a diagram and an accent.
-type BoardStep = Step & { beside?: Action; accent?: Action };
-function stepActions({ beside, do: main, accent }: BoardStep): Action[] {
-  return [beside, main, accent].filter((action): action is Action => action !== undefined);
-}
-
 export function derivedTrace({ view, item }: CircuitContext): string | undefined {
-  const line: BoardStep | undefined = view.beats[view.active]?.step;
+  const line: Step | undefined = view.beats[view.active]?.step;
   const accent = line?.accent;
   return line?.do?.type === 'derive' && accent?.type === 'rewire' && accent.target === item.action.id
     ? accent.trace : undefined;

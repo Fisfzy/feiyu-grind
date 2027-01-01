@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ScenePart } from '../../../../src/core/model/lecture/scene.js'
-import { checkGrow, endsOf, grown, placesOf } from '../../../../src/core/model/lecture/scene.js'
+import { endsOf, grown, placesOf } from '../../../../src/core/model/lecture/scene.js'
+import { checkGrow } from '../../../../src/core/model/lecture/scene-check'
 import { opened } from '../../../../src/core/model/lecture/solid.js'
 
 const cube: ScenePart = { id: 's', is: 'solid', solid: 'cuboid', x: 50, y: 35 }
