@@ -1,4 +1,5 @@
 import type { Jot, JotChange, StrokeJot, TextJot } from '../../core/model/lecture/jots';
+import { JotSchema } from '../../core/model/lecture/jots';
 import { withJots } from '../../core/model/lecture/jots-limits';
 
 export type JotTool = 'none' | 'pen' | 'mark' | 'lit' | 'text' | 'eraser';
@@ -102,3 +103,123 @@ function segmentDistance(px: number, py: number, x1: number, y1: number, x2: num
 }
 
 const round = (value: number): number => Math.round(value * 10) / 10;
+
+// Keep the original step on older hosts whose jot schema predates side panels
+// and speech. The live canvas always uses the more precise address.
+function persistedJot(jot: Jot): Jot {
+  if (!/(:v|\/said)$/.test(jot.at) || JotSchema.safeParse(jot).success) return jot;
+  return { ...jot, at: jot.at.replace(/(:v|\/said)$/, '') };
+}
+
+/** A board owns one queue. Only a successful save of the same version removes
+ * an edit. Exports and autosave drain the same in-flight request. */
+export class JotSaver {
+  private readonly put = new Map<string, Jot>();
+  private readonly drop = new Set<string>();
+  private readonly refused = new Set<string>();
+  private sending: Promise<void> | undefined;
+  private single = 0;
+
+  constructor(private readonly save: (change: JotChange) => Promise<unknown>) {}
+
+  get dirty(): boolean { return !!this.sending || !!(this.put.size + this.drop.size + this.refused.size); }
+  get retryable(): boolean { return this.put.size + this.drop.size > 0; }
+
+  queue(change: JotChange): void {
+    for (const id of change.drop) {
+      this.refused.delete(id);
+      this.put.delete(id);
+      this.drop.add(id);
+    }
+    for (const jot of change.put) {
+      this.refused.delete(jot.id);
+      this.drop.delete(jot.id);
+      this.put.set(jot.id, structuredClone(jot));
+    }
+  }
+
+  async flush(): Promise<void> {
+    while (this.sending || this.retryable) {
+      await (this.sending ??= this.send().finally(() => { this.sending = undefined; }));
+    }
+    if (this.refused.size) throw new Error('Unsaved notes');
+  }
+
+  private async send(): Promise<void> {
+    const put = [...this.put.values()].slice(0, this.single ? 1 : 100);
+    const drop = [...this.drop];
+    try {
+      await this.save({ put: put.map(persistedJot), drop });
+      for (const id of drop) this.drop.delete(id);
+    } catch (error) {
+      const code = (error as { code?: string } | null)?.code;
+      if (!put.length || !(code === 'validation' || code === 'invalid-input' || (error instanceof Error && error.name === 'ZodError'))) throw error;
+      if (put.length > 1) { this.single = put.length; return; }
+      for (const jot of put) if (this.put.get(jot.id) === jot) this.refused.add(jot.id);
+    }
+    for (const jot of put) if (this.put.get(jot.id) === jot) this.put.delete(jot.id);
+    this.single = Math.max(0, this.single - 1);
+  }
+}
+
+export const REF_JOT_WIDTH = 800;
+const distance = (box: DOMRect, x: number, y: number) =>
+  Math.hypot(Math.max(0, box.left - x, x - box.right), Math.max(0, box.top - y, y - box.bottom));
+
+function nearest(root: HTMLElement, selector: string, x: number, y: number): HTMLElement | undefined {
+  let best: HTMLElement | undefined;
+  let gap = Infinity;
+  for (const item of root.querySelectorAll<HTMLElement>(selector)) {
+    const box = item.getBoundingClientRect();
+    if (!box.width || !box.height) continue;
+    const away = distance(box, x, y);
+    if (away < gap) { best = item; gap = away; }
+  }
+  return best;
+}
+
+type InkJot = Exclude<Jot, { kind: 'lit' }>;
+function origin(sheet: HTMLElement, item: HTMLElement, on: string | undefined, side: InkJot['side']) {
+  const root = sheet.getBoundingClientRect();
+  const unit = on && [...item.querySelectorAll<HTMLElement>('[data-u]')].find(el => 'u' + el.dataset.u === on);
+  const rect = (unit || item).getBoundingClientRect();
+  const scale = REF_JOT_WIDTH / (sheet.clientWidth || root.width || REF_JOT_WIDTH);
+  return { x: ((side === 'right' ? item.getBoundingClientRect().right : rect.left) - root.left) * scale,
+    y: (rect.top - root.top) * scale };
+}
+
+/** Sheet coordinates are used for pointer input. Store offsets from a nearby
+ * character or picture edge so a reflow moves the note with its card. */
+export function anchorJot(sheet: HTMLElement, jot: InkJot): Jot {
+  const root = sheet.getBoundingClientRect();
+  const scale = (sheet.clientWidth || root.width || REF_JOT_WIDTH) / REF_JOT_WIDTH;
+  const x = root.left + (jot.kind === 'text' ? jot.x : jot.dots[0]!) * scale;
+  const y = root.top + (jot.kind === 'text' ? jot.y : jot.dots[1]!) * scale;
+  const item = nearest(sheet, '.dsh-grind-wb-item[data-at]', x, y);
+  if (!item?.dataset.at) return jot;
+  const box = item.getBoundingClientRect();
+  const letter = x >= box.left && x <= box.right ? nearest(item, '[data-u]:not(.dsh-grind-wb-unit-hidden)', x, y) : undefined;
+  const on = letter ? 'u' + letter.dataset.u : undefined;
+  const side = letter ? undefined : x > box.right ? 'right' : 'left';
+  const offset = origin(sheet, item, on, side);
+  const moved = moveJot(jot, -offset.x, -offset.y);
+  return { ...moved, at: item.dataset.at, ...(on ? { on } : {}), ...(side ? { side } : {}) };
+}
+
+/** Unanchored jots are older, sheet-relative notes. */
+export function sheetJot(sheet: HTMLElement, jot: Jot): Jot | undefined {
+  if (jot.kind === 'lit' || (!jot.on && !jot.side)) return jot;
+  const item = [...sheet.querySelectorAll<HTMLElement>('.dsh-grind-wb-item[data-at]')].find(el => el.dataset.at === jot.at);
+  if (!item) return undefined;
+  const offset = origin(sheet, item, jot.on, jot.side);
+  return moveJot(jot, offset.x, offset.y);
+}
+
+const CONTROLS = 'button, a, input, textarea, select, label, summary, video, [data-jot-edit], [contenteditable=true], [role=button], [role=slider]';
+const GRIPS = '.dt2-wb-draw rect, .dt2-wb-grab, .dt2-wb-aim, .dt2-wb-bar-room, .dt2-lab-drag, [data-lab-miss], [data-grip], [data-point]';
+const TEXT = '[data-u], .dsh-grind-wb-line > span, .dsh-grind-wb-group-head > *, .dsh-grind-wb-card-title, .dsh-grind-wb-note, .dt2-rich-text, .dt2-wb-table-scroll, .dt2-wb-endcard, .dt2-kit-reads, .dt2-chalk-tools, .dt2-lab > header > *, .dt2-lab-below > *';
+
+export function canPan(target: Element, middle = false): boolean {
+  if (target.closest(CONTROLS) || target.closest(GRIPS)) return false;
+  return middle || !target.closest(TEXT);
+}

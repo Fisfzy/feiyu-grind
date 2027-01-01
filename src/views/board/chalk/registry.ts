@@ -1,3 +1,4 @@
+import { domains } from '@/core/model/lecture/chalk/names';
 import type { ChalkDomain, ChalkViewProps } from '@/core/model/lecture/chalk/types';
 import type { ComponentType } from '@/views/board/native';
 
@@ -9,6 +10,7 @@ import { View as exchange } from './exchange';
 import { View as flow } from './flow';
 import { View as graph } from './graph';
 import { View as incline } from './incline';
+import { View as kit } from './kit';
 import { View as linear } from './linear';
 import { View as linkage } from './linkage';
 import { View as linked } from './linked';
@@ -23,7 +25,8 @@ import { View as signal } from './signal';
 import { View as solid } from './solid';
 import { View as wave } from './wave';
 
-export const renderers: Record<ChalkDomain, ComponentType<ChalkViewProps>> = {
+export const renderers: Record<ChalkDomain | 'kit', ComponentType<ChalkViewProps>> = {
+  kit,
   motion,
   sightline,
   linear,
@@ -46,3 +49,5 @@ export const renderers: Record<ChalkDomain, ComponentType<ChalkViewProps>> = {
   math,
   circuit,
 };
+
+export const hasKitEngine = domains.some(domain => String(domain) === 'kit');

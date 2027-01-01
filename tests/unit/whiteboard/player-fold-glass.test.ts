@@ -10,6 +10,7 @@ import {
 } from '@/whiteboard';
 import { createLiquidGlass,edgeAt, solidity } from '@/whiteboard/glass';
 import { LecturePlayer } from '@/whiteboard/player';
+import { type PlaybackCursor, resumeCursor } from '@/whiteboard/playing';
 import type { SpeakOptions, Voice } from '@/whiteboard/voice';
 
 describe('bundled classroom styles', () => {
@@ -323,5 +324,80 @@ describe('compound lecture steps', () => {
     expect(state.places.has('a-mouth')).toBe(true);
     expect(state.places.has('b-liquid')).toBe(true);
     expect(foldBoard(beats.slice(0,1))[0]!.items[0]).toMatchObject({grows:[]});
+  });
+});
+
+describe('saved playback progress', () => {
+  it('reports the final step on entry and on completion, and resumes a paused last step', () => {
+    const voice = new FakeVoice();
+    const reported: PlaybackCursor[] = [];
+    const hooks = { onCursor: (cursor: PlaybackCursor) => reported.push(cursor) };
+    const parts = [seg('s1', 1, [{ say: 'Beginning.' }, { say: 'Final words.' }], { last: true })];
+    const player = new LecturePlayer(hooks, voice);
+    player.load(parts);
+    player.play();
+    player.skip();
+    player.pause();
+    expect(reported).toEqual([{ segmentId: 's1', step: 0 }, { segmentId: 's1', step: 1, playing: true }]);
+    const reopened = new LecturePlayer(hooks, voice);
+    reopened.load(parts, reported.at(-1));
+    reopened.play();
+    expect(voice.latest.text).toBe('Final words.');
+    reopened.skip();
+    expect(reported.at(-1)).toEqual({ segmentId: 's1', step: 1 });
+    expect(reopened.getView().phase).toBe('done');
+    player.dispose();
+    reopened.dispose();
+  });
+
+  it('reports a whole self-read part only once, even when the last step has a drawing', () => {
+    const reported: PlaybackCursor[] = [];
+    const player = new LecturePlayer({ onCursor: cursor => reported.push(cursor) }, new FakeVoice());
+    player.setReading(true);
+    player.load([seg('s1', 1, [{ say: 'First.' }, { say: 'Last.', do: { type: 'write', id: 'note', text: 'Last' } }], { last: true })]);
+    player.play();
+    expect(reported).toEqual([{ segmentId: 's1', step: 1 }]);
+    expect(player.getView().phase).toBe('done');
+    player.dispose();
+  });
+
+  it('reconstructs nested interruptions and preserves the farthest lesson across rewind', () => {
+    const player = new LecturePlayer({}, new FakeVoice());
+    const parts = [
+      seg('s1', 1, [{ say: 'Original.' }, { say: 'Next.' }]),
+      seg('s2', 2, [{ say: 'First answer.' }, { say: 'More.' }], { kind: 'answer', anchor: 's1:0', replyTo: ['q1'] }),
+      seg('s3', 3, [{ say: 'Second answer.' }], { kind: 'answer', anchor: 's2:0', replyTo: ['q2'] }),
+    ];
+    const furthest = { segmentId: 's1', step: 1, playing: true };
+    const answer = { segmentId: 's3', step: 0 };
+    expect(resumeCursor(parts, { segmentId: 's1', step: 0 }, furthest)).toEqual(furthest);
+    expect(resumeCursor(parts, answer, furthest)).toEqual(answer);
+    player.load(parts, answer);
+    expect(player.getView()).toMatchObject({ phase: 'answered', halted: 's1:0' });
+    player.play();
+    expect(player.getView().caption).toBe('First answer.');
+    player.skip();
+    player.skip();
+    expect(player.getView().phase).toBe('answered');
+    player.play();
+    expect(player.getView().caption).toBe('Original.');
+    player.dispose();
+  });
+
+  it('continues after a skipped question and still accepts a late explanation', () => {
+    const asks = seg('s1', 1, [{ say: 'Think.', do: { type: 'ask', question: 'What?' } }]);
+    const next = seg('s2', 2, [{ say: 'Continue.' }]);
+    const skipped = { ...asks, reply: null };
+    const player = new LecturePlayer({}, new FakeVoice());
+    player.load([asks]);
+    player.play();
+    player.skip();
+    player.load([skipped]);
+    expect(player.getView()).toMatchObject({ phase: 'part-end', awaiting: false, hasNext: false });
+    player.load([skipped, next]);
+    expect(player.getView()).toMatchObject({ onward: true, awaiting: false });
+    player.load([skipped, next, seg('s3', 3, [{ say: 'Explanation.' }], { kind: 'answer', anchor: 's1:0', instant: true })]);
+    expect(player.getView()).toMatchObject({ phase: 'playing', caption: 'Explanation.' });
+    player.dispose();
   });
 });

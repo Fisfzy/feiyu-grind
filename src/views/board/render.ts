@@ -7,8 +7,11 @@ import { mountBulbBoard, mountSchematicBoard } from '../../circuit/board';
 import { judged, rightOf } from '../../core/model/lecture/ask';
 import type { Unit } from '../../core/model/lecture/ink';
 import { bareTex, findSnippet, parseInk, plainMath, unitsOf } from '../../core/model/lecture/ink';
+import { splitVerdict } from '../../core/model/lecture/instant';
+import { uncoded } from '../../core/model/lecture/loose';
 import { modelOf, settings, stopTime } from '../../core/model/lecture/physics/registry';
 import { LOST_SAY } from '../../core/model/lecture/pointing';
+import { shownOf } from '../../core/model/lecture/said';
 import type {
   CircuitAction, Locale, PhysicsAction, PointAction, Revise,
 } from '../../core/model/lecture/types';
@@ -19,9 +22,11 @@ import {
 import type { Group, Item } from '../../whiteboard/fold';
 import { createLine } from '../design/words';
 import type { TranslateFn } from '../shared/i18n';
+import { mountGuarded } from './guard';
 import { mountBoardCard, mountChalkBoard } from './mount';
 import type { DocumentRenderPort, ExperimentRenderPort } from './ports';
 import { attachSymbolPad } from './symbols';
+import { codeLines } from './views/code-line';
 import { twin } from './views/twins';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -70,7 +75,8 @@ export function renderGroup(container: HTMLElement, group: Group, segment: Segme
   const head = section.appendChild(doc.createElement('div'));
   head.className = 'dsh-grind-wb-group-head';
   const title = head.appendChild(doc.createElement('span'));
-  title.textContent = group.title;
+  title.textContent = group.title.replace(/^#{1,6}\s+/, '');
+  title.dataset.titleAt = group.key;
   const headButtons = head.appendChild(doc.createElement('div'));
   button(headButtons, ctx.owner, ctx.t('wb.replayPart'), () => ctx.onReplayPart(group.segmentId), 'dsh-grind-wb-replay');
   button(headButtons, ctx.owner, ctx.t('wb.correct'), () => ctx.onCorrect(group.segmentId), 'dsh-grind-wb-correct');
@@ -84,8 +90,11 @@ export function renderGroup(container: HTMLElement, group: Group, segment: Segme
 
   if (group.instant) {
     const line = section.appendChild(doc.createElement('div'));
-    line.className = 'dsh-grind-wb-line';
-    renderInlineMath(line, group.instant);
+    line.className = 'dsh-grind-wb-item dt2-wb-bubble';
+    line.dataset.at = group.key + '/said';
+    line.dataset.kind = 'said';
+    const reply = splitVerdict(group.instant).why;
+    mountGuarded(line, () => renderSpoken(line, reply), () => lostCard(line, ctx));
   }
 
   if (segment?.lost?.length) {
@@ -132,12 +141,12 @@ export function renderItem(parent: HTMLElement, item: Item, ctx: RenderContext):
   el.setAttribute('data-at', item.at);
   el.setAttribute('data-kind', item.kind);
   el.setAttribute('data-beat', String(item.beat));
-  if ('style' in item.action && typeof item.action.style === 'string' && item.kind === 'write') el.classList.add(`style-${item.action.style}`);
-  if ('id' in item.action) el.setAttribute('data-id', item.action.id);
-  if (item.crossed !== undefined && (item.crossed < 0 || ctx.progressOf(item.crossed) > 0)) el.classList.add('is-crossed');
-  const progress = item.beat < 0 ? 1 : ctx.progressOf(item.beat);
+  mountGuarded(el, () => {
+    if ('style' in item.action && typeof item.action.style === 'string' && item.kind === 'write') el.classList.add(`style-${item.action.style}`);
+    if ('id' in item.action) el.setAttribute('data-id', item.action.id);
+    if (item.crossed !== undefined && (item.crossed < 0 || ctx.progressOf(item.crossed) > 0)) el.classList.add('is-crossed');
+    const progress = item.beat < 0 ? 1 : ctx.progressOf(item.beat);
 
-  try {
     switch (item.kind) {
       case 'write': renderWrite(el, item, progress, ctx); break;
       case 'derive': renderDerive(el, item, progress, ctx); break;
@@ -161,21 +170,48 @@ export function renderItem(parent: HTMLElement, item: Item, ctx: RenderContext):
       case 'circuit': renderCircuit(el, item, ctx); break;
       case 'schematic': renderSchematic(el, item, ctx); break;
       case 'physics': renderPhysics(el, item, ctx); break;
-      case 'said': renderInlineMath(el, item.action.text); break;
+      case 'said': renderSpoken(el, item.action.text); break;
       case 'ask': renderAsk(el, item, ctx); break;
     }
     if (item.kind === 'term' || item.kind === 'brace' || item.kind === 'versus' || item.kind === 'picture'
       || item.kind === 'page' || item.kind === 'exam' || item.kind === 'clip') {
       renderCardMarks(el, item, ctx);
     }
-  } catch {
-    el.replaceChildren();
-    const notice = el.appendChild(doc.createElement('div'));
-    notice.className = 'dsh-grind-wb-note';
-    notice.textContent = LOST_SAY[ctx.locale];
+  }, (_, retry) => {
+    lostCard(el, ctx);
+    button(el, ctx.owner, ctx.t('wb.retryCard'), retry);
     button(el, ctx.owner, ctx.t('wb.redraw'), () => ctx.onRedraw(segmentOfAt(item.at), 'id' in item.action ? item.action.id : 'unknown'));
-  }
+  });
   return el;
+}
+
+function lostCard(host: HTMLElement, ctx: RenderContext): void {
+  const notice = host.appendChild(host.ownerDocument.createElement('p'));
+  notice.className = 'dsh-grind-wb-note';
+  notice.setAttribute('role', 'status');
+  notice.textContent = LOST_SAY[ctx.locale];
+}
+
+function writeUnit(parent: HTMLElement, unit: Unit, index: number): HTMLElement {
+  const span = parent.appendChild(parent.ownerDocument.createElement('span'));
+  span.dataset.u = String(index);
+  if (unit.kind === 'math') {
+    span.dataset.math = unit.tex;
+    renderMathInto(span, unit.tex, unit.display);
+  } else {
+    span.textContent = unit.ch;
+    if (unit.bold) span.classList.add('dsh-grind-wb-bold');
+    if (unit.code && !parent.classList.contains('kind-code')) span.classList.add('dsh-grind-wb-code');
+  }
+  return span;
+}
+
+function renderSpoken(el: HTMLElement, text: string): void {
+  const line = el.appendChild(el.ownerDocument.createElement('div'));
+  line.className = 'dsh-grind-wb-line dt2-wb-spoken';
+  const units = unitsOf(parseInk(uncoded(shownOf(text)).replace(/\s*\n\s*/g, ' ').replace(/\$\$/g, '$')));
+  el.dataset.text = plainUnits(units);
+  units.forEach((unit, index) => writeUnit(line, unit, index));
 }
 
 const segmentOfAt = (at: string): string => at.split(':')[0] ?? '';
@@ -206,22 +242,13 @@ function renderWrite(el: HTMLElement, item: Extract<Item, { kind: 'write' }>, pr
   for (const block of blocks) {
     const line = el.appendChild(doc.createElement('div'));
     line.className = `dsh-grind-wb-line kind-${block.kind}`;
-    if (block.marker) line.appendChild(doc.createTextNode(`${block.marker} `));
+    if (block.marker) line.appendChild(doc.createElement('span')).textContent = block.marker + ' ';
     for (const unit of block.units) {
       const index = unitIndex++;
-      const span = line.appendChild(doc.createElement('span'));
-      span.setAttribute('data-u', String(index));
+      const span = writeUnit(line, unit, index);
       if (index >= limit) span.classList.add('dsh-grind-wb-unit-hidden');
       for (const range of ranges) {
         if (index >= range.from && index <= range.to) span.classList.add(...range.className.split(' '));
-      }
-      if (unit.kind === 'math') {
-        span.setAttribute('data-math', unit.tex);
-        renderMathInto(span, unit.tex, unit.display);
-      } else {
-        span.textContent = unit.ch;
-        if (unit.bold) span.classList.add('dsh-grind-wb-bold');
-        if (unit.code && block.kind !== 'code') span.classList.add('dsh-grind-wb-code');
       }
     }
   }
@@ -237,6 +264,7 @@ function renderWrite(el: HTMLElement, item: Extract<Item, { kind: 'write' }>, pr
 function renderDerive(el: HTMLElement, item: Extract<Item, { kind: 'derive' }>, progress: number, ctx: RenderContext): void {
   const doc = el.ownerDocument;
   const lines = item.action.lines;
+  const program = codeLines(lines.map(line => line.tex));
   const visible = progress >= 1 ? lines.length : Math.ceil(lines.length * progress);
   el.setAttribute('data-text', lines.map((line) => `${line.tex} ${line.why ?? ''}`).join('\n'));
   lines.forEach((line, index) => {
@@ -245,7 +273,14 @@ function renderDerive(el: HTMLElement, item: Extract<Item, { kind: 'derive' }>, 
     row.setAttribute('data-u', String(index));
     row.style.display = index < visible ? '' : 'none';
     const math = row.appendChild(doc.createElement('span'));
-    renderMathInto(math, bareTex(line.tex), true);
+    const code = program[index];
+    if (code === undefined) {
+      math.dataset.math = bareTex(line.tex);
+      renderMathInto(math, math.dataset.math, true);
+    } else {
+      math.className = 'dt2-math-code';
+      math.textContent = code;
+    }
     if (line.why) {
       const why = row.appendChild(doc.createElement('span'));
       why.className = 'dsh-grind-wb-why';
@@ -310,6 +345,7 @@ function renderTerm(el: HTMLElement, item: Extract<Item, { kind: 'term' }>, ctx:
   renderInlineMath(body, def);
   if (tex) {
     const mathBox = el.appendChild(doc.createElement('div'));
+    mathBox.className = 'dt2-wb-sheet-tex';
     renderMathInto(mathBox, bareTex(tex), true);
   }
   void ctx;

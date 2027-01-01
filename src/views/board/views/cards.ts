@@ -71,63 +71,64 @@ export function TableCard({ item, player }: CardProps<'table'>): ReactNode {
   const fade = Math.min(1, Math.abs(changing - 0.4) * 4);
   /** 矩阵里的每一格都是公式，念给导师时带上记号。 */
   const said = (text: string): string => (style === 'table' || text === '' ? text : `$${bareTex(text)}$`);
+  const table = _jsxs('table', {
+    children: [
+      head === 1 &&
+        _jsx('thead', {
+          children: _jsx('tr', {
+            style: { opacity: clamp01(p) },
+            children: cells[0]!.map((text, i) =>
+              _jsx(
+                'th',
+                {
+                  scope: 'col',
+                  'data-brief': briefly(text),
+                  ...spot(`h${i}`, spots.head(text)),
+                  children: headed(text),
+                },
+                i,
+              ),
+            ),
+          }),
+        }),
+      _jsx('tbody', {
+        children: cells
+          .slice(head)
+          .map((row, r) =>
+            _jsx(
+              'tr',
+              {
+                'data-dt2-row': r + 1,
+                ...spot(`w${r}`, spots.row(r + 1, row.map(said).join(', '))),
+                style: { opacity: clamp01(p - r - head) },
+                children: row.map((text, c) =>
+                  _jsx(
+                    'td',
+                    {
+                      'data-brief': briefly(text),
+                      ...spot(`d${r}-${c}`, spots.cell(r + 1, c + 1, said(text))),
+                      'data-lit': lit(r + 1, c + 1) ? '' : undefined,
+                      'data-fresh': fresh(r + 1, c + 1) ? '' : undefined,
+                      children: _jsx('span', {
+                        style: fresh(r + 1, c + 1) ? { opacity: fade } : undefined,
+                        children: cell(text),
+                      }),
+                    },
+                    c,
+                  ),
+                ),
+              },
+              r,
+            ),
+          ),
+      }),
+    ],
+  });
   return _jsxs('figure', {
     className: 'dt2-wb-table',
     'data-style': style,
     children: [
-      _jsxs('table', {
-        children: [
-          head === 1 &&
-            _jsx('thead', {
-              children: _jsx('tr', {
-                style: { opacity: clamp01(p) },
-                children: cells[0]!.map((text, i) =>
-                  _jsx(
-                    'th',
-                    {
-                      scope: 'col',
-                      'data-brief': briefly(text),
-                      ...spot(`h${i}`, spots.head(text)),
-                      children: headed(text),
-                    },
-                    i,
-                  ),
-                ),
-              }),
-            }),
-          _jsx('tbody', {
-            children: cells
-              .slice(head)
-              .map((row, r) =>
-                _jsx(
-                  'tr',
-                  {
-                    'data-dt2-row': r + 1,
-                    ...spot(`w${r}`, spots.row(r + 1, row.map(said).join(', '))),
-                    style: { opacity: clamp01(p - r - head) },
-                    children: row.map((text, c) =>
-                      _jsx(
-                        'td',
-                        {
-                          'data-brief': briefly(text),
-                          ...spot(`d${r}-${c}`, spots.cell(r + 1, c + 1, said(text))),
-                          'data-lit': lit(r + 1, c + 1) ? '' : undefined,
-                          'data-fresh': fresh(r + 1, c + 1) ? '' : undefined,
-                          children: _jsx('span', {
-                            style: fresh(r + 1, c + 1) ? { opacity: fade } : undefined,
-                            children: cell(text),
-                          }),
-                        },
-                        c,
-                      ),
-                    ),
-                  },
-                  r,
-                ),
-              ),
-          }),
-        ],
-      }),
+      style === 'table' ? _jsx('div', { className: 'dt2-wb-table-scroll', children: table }) : table,
       label && _jsx('figcaption', { children: _jsx(Line, { text: label }) }),
     ],
   });

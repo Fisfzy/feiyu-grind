@@ -58,6 +58,44 @@ function shaft(
     head: `M${b.x} ${b.y}L${bx - uy * wide} ${by + ux * wide}L${bx + uy * wide} ${by - ux * wide}Z`,
   };
 }
+/** 一支箭头的名字平常写在哪：接在别人尖上的写在中间旁边，从原点出发的写在尖的外面。 */
+function nameAt(
+  arrows: readonly Arrow[],
+  arrow: Arrow,
+  layout: PlaneLayout,
+  text: string,
+  show = 1,
+): { readonly x: number; readonly y: number; readonly anchor: 'start' | 'middle' | 'end' } {
+  const tail = tailOf(arrows, arrow),
+    point = arrow.as === 'point';
+  const [a, b] = [
+    { x: layout.toX(tail.x), y: layout.toY(tail.y) },
+    { x: layout.toX(tail.x + arrow.x * show), y: layout.toY(tail.y + arrow.y * show) },
+  ];
+  const length = Math.hypot(b.x - a.x, b.y - a.y),
+    middle = arrow.from !== undefined && !point;
+  // 更长的一支从它身上穿过去，字挪到尖的旁边
+  const beside = passedOver(arrows, arrow);
+  const [ux, uy] = length < 1 ? [0, -1] : [(b.x - a.x) / length, (b.y - a.y) / length];
+  // 差不多平着的箭头，字抬到上面去，不压在轴线上
+  const lift = !middle && !beside && !point && Math.abs(uy) < 0.2 ? -13 : 0;
+  const wide = Array.from(text).reduce((sum, ch) => sum + (/[\u2e80-\uffef]/.test(ch) ? 13.5 : 7.4), 0);
+  const at = beside
+    ? { x: b.x - uy * 13, y: b.y + ux * 15 }
+    : middle
+      ? { x: (a.x + b.x) / 2 - uy * 14, y: (a.y + b.y) / 2 + ux * 14 }
+      : { x: b.x + ux * 12, y: b.y + lift + uy * 14 };
+  const side = middle || beside ? -uy : ux;
+  const anchor = side > 0.35 ? 'start' : side < -0.35 ? 'end' : 'middle';
+  // 贴着边写不下时往里收
+  const left = anchor === 'start' ? at.x : anchor === 'end' ? at.x - wide : at.x - wide / 2;
+  return {
+    x: at.x + Math.max(0, 6 - left) - Math.max(0, left + wide - (layout.width - 6)),
+    y: Math.min(layout.height - 8, Math.max(14, at.y + 5)),
+    anchor,
+  };
+}
+
 interface Caption {
   readonly label: string;
   readonly text: string;
@@ -71,7 +109,8 @@ function captions(arrows: readonly Arrow[], layout: PlaneLayout): Caption[] {
     const tip = tipOf(arrows, arrow);
     return { x: toX(tip.x), y: toY(tip.y) };
   });
-  const taken = points.map(dotArea);
+  const taken = points.map(dotArea),
+    names: ReturnType<typeof areaOf>[] = [];
   return arrows.map((arrow, i) => {
     const label = plainMath(arrow.label ?? arrow.name);
     // 两个点停在同一处，名字合成一份。
@@ -93,8 +132,17 @@ function captions(arrows: readonly Arrow[], layout: PlaneLayout): Caption[] {
       ? `${label.slice(0, -4)} = ${num(Math.hypot(arrow.x, arrow.y))} N`
       : others +
         (piecesOf(label).some((piece) => piece.shift === 0 && piece.text.includes('(')) ? label : `${label} ${coords}`);
-    if (!point || hidden) return { label, text, hidden };
+    if (hidden) return { label, text, hidden };
     const { x, y } = points[i]!;
+    if (!point) {
+      // 也别压在另一支的尖上
+      const own = nameAt(arrows, arrow, layout, text),
+        box = areaOf(own.x, own.y, own.anchor, text);
+      if (!hits(box, [...names, ...points.filter((one) => Math.hypot(one.x - x, one.y - y) > 1).map(dotArea)])) {
+        names.push(box);
+        return { label, text, hidden };
+      }
+    }
     const half = areaOf(0, 0, 'start', text).right / 2;
     const options = [
       [half + 11, -6],
@@ -111,15 +159,19 @@ function captions(arrows: readonly Arrow[], layout: PlaneLayout): Caption[] {
         x: Math.max(6 + half, Math.min(width - 6 - half, x + dx)),
         y: Math.max(16, Math.min(height - 8, y + dy)),
       };
-      const box = areaOf(place.x, place.y, 'middle', text);
+      const box = areaOf(place.x, place.y, 'middle', text),
+        busy = point ? taken : [...names, ...taken.slice(0, points.length)];
       const axis = box.top < toY(0) + 19 && box.bottom > toY(0);
-      return { place, box, cost: 10 * hits(box, taken) + Number(axis) };
+      return { place, box, cost: 10 * hits(box, busy) + Number(axis) };
     });
     const best = choices.reduce((a, b) => (b.cost < a.cost ? b : a));
-    taken.push({ ...best.box, top: best.box.top - 3, bottom: best.box.bottom + 3 });
+    const used = { ...best.box, top: best.box.top - 3, bottom: best.box.bottom + 3 };
+    if (point) taken.push(used);
+    else names.push(used);
     return { label, text, hidden, place: best.place };
   });
 }
+
 function ArrowView({
   arrow,
   arrows,
@@ -151,24 +203,7 @@ function ArrowView({
   const length = Math.hypot(b.x - a.x, b.y - a.y);
   const { label, text, hidden, place } = caption;
   const name = point ? spots.point(text) : spots.arrow(text);
-  // 接在别人尖上的，字写在箭头中间旁边；从原点出发的，字写在尖的外面
-  const middle = arrow.from !== undefined && !point;
-  // 更长的一支从它身上穿过去，字挪到尖的旁边
-  const beside = passedOver(arrows, arrow);
-  const [ux, uy] = length < 1 ? [0, -1] : [(b.x - a.x) / length, (b.y - a.y) / length];
-  // 差不多平着的箭头，字抬到上面去，不压在轴线上
-  const lift = !middle && !beside && !point && Math.abs(uy) < 0.2 ? -13 : 0;
-  const wide = Array.from(text).reduce((sum, ch) => sum + (/[\u2e80-\uffef]/.test(ch) ? 13.5 : 7.4), 0);
-  const at = beside
-    ? { x: b.x - uy * 13, y: b.y + ux * 15 }
-    : middle
-      ? { x: (a.x + b.x) / 2 - uy * 14, y: (a.y + b.y) / 2 + ux * 14 }
-      : { x: b.x + ux * 12, y: b.y + lift + uy * 14 };
-  const side = middle || beside ? -uy : ux;
-  const anchor = side > 0.35 ? 'start' : side < -0.35 ? 'end' : 'middle';
-  // 贴着边写不下时往里收
-  const left = anchor === 'start' ? at.x : anchor === 'end' ? at.x - wide : at.x - wide / 2;
-  const x = at.x + Math.max(0, 6 - left) - Math.max(0, left + wide - (layout.width - 6));
+  const own = nameAt(arrows, arrow, layout, text, show);
   return _jsxs('g', {
     className: `dt2-tone-${tone}`,
     'data-vector': arrow.name,
@@ -195,9 +230,9 @@ function ArrowView({
         _jsx('text', {
           className: 'dt2-wb-vec-label',
           ...spot(`v${arrow.name}`, name),
-          x: place?.x ?? x,
-          y: place?.y ?? Math.min(layout.height - 8, Math.max(14, at.y + 5)),
-          textAnchor: place ? 'middle' : anchor,
+          x: place?.x ?? own.x,
+          y: place?.y ?? own.y,
+          textAnchor: place ? 'middle' : own.anchor,
           children: _jsx(Label, { text: text }),
         }),
       onGrab &&

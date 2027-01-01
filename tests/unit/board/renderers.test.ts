@@ -7,9 +7,11 @@ import {branchCircuit} from '@/circuit/fixtures';
 import { orderBeats } from '@/core/model/lecture/order';
 import type { Action, Picture, Segment } from '@/core/model/lecture/types';
 import { activeRootCount } from '@/labs/runtime';
+import { mountGuarded } from '@/views/board/guard';
 import { registerBoardMessages } from '@/views/board/i18n';
 import type { LabLocalState, RenderContext } from '@/views/board/render';
 import { renderGroup, renderInlineMath, renderItem } from '@/views/board/render';
+import { earlierOf } from '@/views/board/views/earlier';
 import { createI18n } from '@/views/shared/i18n';
 import { foldBoard } from '@/whiteboard/fold';
 
@@ -302,5 +304,61 @@ describe('native board component integration', () => {
     } finally { owner.unload(); }
     expect(host.querySelector('.dt2-chalk')).toBeNull();
     expect(activeRootCount()).toBe(0);
+  });
+});
+
+describe('card boundaries', () => {
+  it('clears partial content and allows a clean retry', () => {
+    const host = document.createElement('div');
+    let broken = true;
+    mountGuarded(host, el => {
+      el.append('drawing');
+      if (broken) throw Error('private details');
+    }, (el, retry) => {
+      const button = el.appendChild(document.createElement('button'));
+      button.textContent = 'Try again';
+      button.addEventListener('click', retry);
+    });
+    expect(host.textContent).toBe('Try again');
+    broken = false;
+    host.querySelector('button')!.click();
+    expect(host.textContent).toBe('drawing');
+    expect(host.hasAttribute('data-dt2-wb-broken')).toBe(false);
+  });
+
+  it('keeps the cards on both sides of a broken step usable', () => {
+    const owner = new MockComponent();
+    owner.load();
+    const host = document.createElement('div');
+    const segment = segmentWith([
+      { type: 'write', id: 'a', text: 'Before' },
+      { type: 'bars', id: 'b', items: [{ label: 'a', value: 1 }, { label: 'b', value: 2 }] },
+      { type: 'write', id: 'c', text: 'After' },
+    ]);
+    const group = foldBoard(orderBeats([segment], new Map(), new Set()))[0]!;
+    const ctx = makeContext(owner as unknown as Component, { progressOf: beat => {
+      if (beat === 1) throw Error('bad drawing');
+      return 1;
+    } });
+    renderGroup(host, group, segment, ctx);
+    expect(host.textContent).toContain('Before');
+    expect(host.textContent).toContain('After');
+    expect(host.querySelectorAll('[data-dt2-wb-broken] [role=status]')).toHaveLength(1);
+    expect(host.textContent).not.toContain('bad drawing');
+    owner.unload();
+  });
+
+  it('strips heading markers in earlier notes and preserves program lines and bare math', () => {
+    const owner = new MockComponent();
+    owner.load();
+    const host = document.createElement('div');
+    const first = segmentWith([{ type: 'write', id: 'a', text: '### **Heading**\n- Body' }]);
+    const next = { ...segmentWith([{ type: 'derive', id: 'b', lines: [{ tex: 'MOV R0, #0' }, { tex: 'x^2' }] }]), id: 's2', seq: 2 };
+    const groups = foldBoard(orderBeats([first, next], new Map(), new Set()));
+    expect(earlierOf(groups, 1)).toEqual([{ at: 's1:0', text: '**Heading** · Body' }]);
+    renderGroup(host, groups[1]!, next, makeContext(owner as unknown as Component));
+    expect(host.querySelector('.dt2-math-code')?.textContent).toBe('MOV R0, #0');
+    expect(host.querySelector('[data-u="1"] math')).not.toBeNull();
+    owner.unload();
   });
 });

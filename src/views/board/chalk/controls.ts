@@ -211,7 +211,7 @@ export function changes(before: Chalk, after: Chalk, zh: boolean): string {
       const change: Change = { id: p.id };
       for (const [key, value] of Object.entries(p))
         if (JSON.stringify(base[key]) !== JSON.stringify(value)) change[key] = value;
-      if (Object.keys(change).length > 1) lines.push(short(change));
+      if (Object.keys(change).length > 1) lines.push(p.kind === 'use' ? short(change).slice(p.id.length + 1) : short(change));
       initial.delete(p.id);
     }
   }
