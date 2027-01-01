@@ -1,9 +1,11 @@
 import type { App, SettingDefinitionItem } from 'obsidian';
-import { PluginSettingTab } from 'obsidian';
+import { Notice, PluginSettingTab } from 'obsidian';
 
+import { formatProviderHealthState, hasBackendSecret, probeProviderHealth, writeBackendSecret } from '../acp/providers';
 import { GrindError } from '../contracts/errors';
 import { normalizeVaultRoot } from '../contracts/paths';
 import type { GrindLocale } from '../contracts/settings';
+import { LibraryShelfModal } from '../views/library/LibraryShelfComponent';
 import { GRIND_VIEW_ICON } from '../views/shell/routes';
 import type { GrindPlugin } from './GrindPlugin';
 import { HomeVoiceModal } from './HomeModals';
@@ -158,6 +160,62 @@ export class GrindSettingTab extends PluginSettingTab {
     return SETTING_COPY[this.pluginHost.settings.locale];
   }
 
+  private secretSetting(backend: 'dsh' | 'claude' | 'codex', name: string): SettingDefinitionItem {
+    const zh = this.pluginHost.settings.locale === 'zh';
+    const storage = this.app.secretStorage;
+    return {
+      name,
+      desc: zh ? '仅保存在 Obsidian 密钥存储中。' : 'Stored only in Obsidian SecretStorage.',
+      searchable: false,
+      render: (setting) => {
+        if (!storage) {
+          setting.setDesc(zh ? '此版本不支持密钥存储' : 'SecretStorage is unavailable');
+          return;
+        }
+        const doc = setting.controlEl.ownerDocument;
+        const field = doc.createElement('input');
+        field.type = 'password';
+        field.autocomplete = 'new-password';
+        field.setAttribute('aria-label', name);
+        const refresh = () => {
+          field.value = '';
+          field.placeholder = hasBackendSecret(storage, backend)
+            ? (zh ? '已保存，输入可替换' : 'Saved. Enter to replace')
+            : (zh ? '未设置' : 'Not set');
+        };
+        const save = (value: string) => {
+          try {
+            writeBackendSecret(storage, backend, value);
+            refresh();
+          } catch {
+            new Notice(zh ? '无法更新密钥' : 'Could not update the key');
+          }
+        };
+        refresh();
+        setting.controlEl.appendChild(field);
+        setting.addButton((button) => button.setButtonText(zh ? '保存' : 'Save').onClick(() => {
+          if (field.value.trim()) save(field.value);
+        }));
+        setting.addButton((button) => button.setButtonText(zh ? '清除' : 'Clear').onClick(() => save('')));
+        return () => { field.value = ''; };
+      },
+    };
+  }
+
+  private async testConnection(): Promise<void> {
+    const { runtime, settings } = this.pluginHost;
+    const zh = settings.locale === 'zh';
+    if (!runtime) return;
+    try {
+      const adapter = runtime.providerRegistry.get(settings.backend);
+      // The probe runs adapter.detectCli before opening its temporary ACP session.
+      const health = await probeProviderHealth({ adapter, settings, secretStorage: this.app.secretStorage, deep: true });
+      new Notice([formatProviderHealthState(health.state, settings.locale), health.hint].filter(Boolean).join('\n'));
+    } catch {
+      new Notice(zh ? '连接失败，请检查 CLI 路径和登录状态。' : 'Connection failed. Check the CLI path and sign-in status.');
+    }
+  }
+
   override getSettingDefinitions(): SettingDefinitionItem[] {
     this.containerEl.classList.add('dsh-grind-root', 'dsh-grind-settings-root');
     const copy = this.copy();
@@ -237,6 +295,20 @@ export class GrindSettingTab extends PluginSettingTab {
             medium: copy.effortMedium,
             high: copy.effortHigh,
           },
+        },
+      },
+      this.secretSetting('dsh', 'DEEPSEEK_API_KEY'),
+      this.secretSetting('claude', 'ANTHROPIC_API_KEY'),
+      this.secretSetting('codex', 'OPENAI_API_KEY'),
+      {
+        name: zh ? '检测 CLI 与连接' : 'Test Connection',
+        action: () => { void this.testConnection(); },
+      },
+      {
+        name: zh ? '打开资料书架' : 'Open Library Shelf',
+        action: () => {
+          const shelf = this.pluginHost.runtime?.shelf;
+          if (shelf) new LibraryShelfModal(this.app, { app: this.app, shelf }).open();
         },
       },
       heading(zh ? '课程与 Vault' : 'Course & vault'),

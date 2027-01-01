@@ -12,6 +12,7 @@ import { asCourseId } from '../contracts/ids';
 import { assertOutsideVault, createDesktopStoragePaths } from '../contracts/paths';
 import type { GrindSettings } from '../contracts/settings';
 import type { CourseLearningModule } from '../core/course';
+import { cutToPixelRect, groupCutsByPage, pngDimensions } from '../core/documents/crop';
 import type { DesktopDocumentPipeline } from '../core/documents/pipeline';
 import type { PdfEngine } from '../core/documents/types';
 import { ExportService, importCoursePackage } from '../core/export';
@@ -23,8 +24,9 @@ import type { DshMigrationReport } from '../core/migration/types';
 import type { ClipAction, ExamAction, Locale, PageAction } from '../core/model/lecture/types';
 import { chosenVoice, silentVoice, type Voice as CoreVoice } from '../core/voice/playback';
 import type { VoiceSuite } from '../core/voice/suite';
-import { DesktopVoiceSuite, type DesktopVoiceSuiteOptions } from '../platform/audio';
+import { DesktopVoiceSuite, type DesktopVoiceSuiteOptions, isLoopbackBaseUrl, LocalWhisperHttpProvider } from '../platform/audio';
 import { createDesktopDocumentBackend, type CreateDesktopDocumentOptions } from '../platform/documents';
+import { cropPng } from '../platform/documents/png';
 import type { VaultRepositories } from '../platform/vault';
 import type { DocumentRenderPort, RetellRenderPort } from '../views/board/ports';
 import { createExporterShareHandlers, type SharePanelHandlers } from '../views/share';
@@ -157,10 +159,33 @@ export function createDocumentRenderPort(
 
     if (action.type === 'exam' && documentBackend && action.cuts && action.cuts.length > 0) {
       let renderedAny = false;
-      for (const cut of action.cuts) {
-        const pageImage = await shelf.renderPageImage(bookId, cut.page).catch(() => undefined);
+      for (const { page, cuts } of groupCutsByPage(action.cuts)) {
+        const image = await shelf.renderPageImage(bookId, page).catch(() => undefined);
         if (!alive) return;
-        if (pageImage && appendDocumentImage(container, pageImage.data, pageImage.mimeType, `${alt} p.${String(cut.page)}`, owner)) {
+        if (!image) continue;
+        const label = `${alt} p.${page}`;
+        const png = typeof image.data === 'string' ? undefined : image.data;
+        const size = png && pngDimensions(png);
+        const pieces: Uint8Array[] = [];
+        if (png && size) {
+          for (const cut of cuts) {
+            const rect = cutToPixelRect(cut, size.w, size.h);
+            if (!rect) break;
+            try {
+              const piece = cropPng(png, rect);
+              if (!piece) break;
+              pieces.push(piece);
+            } catch {
+              break;
+            }
+          }
+        }
+        // A fallback page covers every cut on it, including any that failed to decode.
+        if (pieces.length === cuts.length) {
+          for (const piece of pieces) {
+            if (appendDocumentImage(container, piece, 'image/png', label, owner)) renderedAny = true;
+          }
+        } else if (appendDocumentImage(container, image.data, image.mimeType, label, owner)) {
           renderedAny = true;
         }
       }
@@ -216,7 +241,11 @@ export function createRuntimeVoiceSuite(options: RuntimeVoiceSuiteOptions): Desk
   const settings = options.getSettings();
   const safeVault = options.vaultBaseDir.trim() || join(tmpdir(), 'feiyu-grind-virtual-vault');
   const resolved = resolveSafeVoiceSupportDir(safeVault, options.appSupportDir, settings.externalStorageDir || undefined);
+  const baseUrl = process.env.GRIND_LOCAL_WHISPER_URL?.trim();
+  const localAsrProvider = options.override?.localAsrProvider ??
+    (baseUrl && isLoopbackBaseUrl(baseUrl) ? new LocalWhisperHttpProvider({ baseUrl, transport: options.override?.transport }) : undefined);
   return new DesktopVoiceSuite({
+    localAsrProvider,
     appSupportDir: resolved.appSupportDir,
     vaultBaseDir: safeVault,
     ...(resolved.customStorageDir ? { customStorageDir: resolved.customStorageDir } : {}),
@@ -226,78 +255,76 @@ export function createRuntimeVoiceSuite(options: RuntimeVoiceSuiteOptions): Desk
   });
 }
 
-export function createWhiteboardVoiceAdapter(voiceSuite: VoiceSuite, getLocale: () => Locale): WhiteboardVoice {
-  let activeStop: (() => void) | undefined;
-  let activeVoice: CoreVoice | undefined;
+export function createWhiteboardVoiceAdapter(
+  voiceSuite: VoiceSuite,
+  getLocale: () => Locale,
+): WhiteboardVoice & { dispose(): void } {
+  let cached: { locale: Locale; choice: string; voice: Promise<CoreVoice> } | undefined;
+  let cancel: (() => void) | undefined;
+  let disposed = false;
 
-  const stopCurrent = (): void => {
-    const stop = activeStop;
-    activeStop = undefined;
-    stop?.();
-    activeVoice?.dispose?.();
-    activeVoice = undefined;
+  const release = () => {
+    cancel?.();
+    void cached?.voice.then((voice) => voice.dispose?.()).catch(() => undefined);
+    cached = undefined;
+  };
+  const resolve = () => {
+    const locale = getLocale();
+    const choice = voiceSuite.prefs.voice;
+    if (cached?.locale === locale && cached.choice === choice) return cached.voice;
+    release();
+    // Trouble reports can precede successful fallback playback. Only the
+    // per-utterance terminal callbacks determine whether playback failed.
+    const voice = chosenVoice(locale, choice, () => undefined, { speech: voiceSuite.speech })
+      .then((result) => result ?? silentVoice);
+    cached = { locale, choice, voice };
+    void voice.catch(() => { if (cached?.voice === voice) cached = undefined; });
+    return voice;
   };
 
   return {
     silent: false,
+    prepare(texts) {
+      if (disposed) return;
+      const pending = resolve();
+      void pending.then((voice) => {
+        if (cached?.voice === pending) voice.prepare?.(texts);
+      }).catch(() => undefined);
+    },
+    markWarmed() {
+      if (disposed) return;
+      const pending = resolve();
+      void pending.then((voice) => {
+        if (cached?.voice === pending) voice.markWarmed?.();
+      }).catch(() => undefined);
+    },
     speak(text, opts) {
-      stopCurrent();
-      let cancelled = false;
-      let fallbackStop: (() => void) | undefined;
-      const choice = voiceSuite.prefs.voice;
-      void chosenVoice(
-        getLocale(),
-        choice,
-        () => {
-          opts.onFail();
-        },
-        { speech: voiceSuite.speech },
-      )
-        .then((resolved) => {
-          if (cancelled) {
-            resolved?.dispose?.();
-            return;
-          }
-          if (!resolved) {
-            fallbackStop = silentVoice.speak(text, {
-              rate: opts.rate,
-              from: opts.from,
-              onStart: () => opts.onStart(),
-              onProgress: (index) => opts.onProgress(index),
-              onEnd: () => opts.onEnd(),
-              onFail: () => opts.onFail(),
-            });
-            activeStop = fallbackStop;
-            return;
-          }
-          activeVoice = resolved;
-          activeStop = resolved.speak(text, {
-            rate: opts.rate,
-            from: opts.from,
-            onStart: () => opts.onStart(),
-            onProgress: (index) => opts.onProgress(index),
-            onEnd: () => {
-              activeStop = undefined;
-              opts.onEnd();
-            },
-            onFail: () => {
-              activeStop = undefined;
-              opts.onFail();
-              opts.onEnd();
-            },
-          });
-        })
-        .catch(() => {
-          if (cancelled) return;
-          opts.onFail();
-          opts.onEnd();
-        });
-
-      return () => {
-        cancelled = true;
-        fallbackStop?.();
-        stopCurrent();
+      if (disposed) return () => undefined;
+      cancel?.();
+      const pending = resolve();
+      let stop: (() => void) | undefined;
+      const finish = (callback?: () => void) => {
+        if (cancel !== abort) return;
+        cancel = undefined;
+        callback?.();
       };
+      const abort = () => finish(stop);
+      cancel = abort;
+      void pending.then((voice) => {
+        if (cancel !== abort) return;
+        stop = voice.speak(text, {
+          ...opts,
+          onStart: () => { if (cancel === abort) opts.onStart(); },
+          onProgress: (index) => { if (cancel === abort) opts.onProgress(index); },
+          onEnd: () => finish(opts.onEnd),
+          onFail: () => finish(opts.onFail),
+        });
+      }).catch(() => finish(opts.onFail));
+      return abort;
+    },
+    dispose() {
+      disposed = true;
+      release();
     },
   };
 }
@@ -314,6 +341,10 @@ export function createSpokenRetellPort(voiceSuite: VoiceSuite): RetellRenderPort
       locale: context.locale,
       subscribeLecture: context.subscribeLecture,
       pickBoardSpot: context.pickBoardSpot,
+      ...(context.subscribeRunning && { subscribeRunning: context.subscribeRunning }),
+      ...(context.requestBoardSpot && { requestBoardSpot: context.requestBoardSpot }),
+      ...(context.locateAt && { locateAt: context.locateAt }),
+      ...(context.onCoveredChange && { onCoveredChange: context.onCoveredChange }),
     });
     context.owner.addChild(component);
     return () => {
@@ -362,11 +393,30 @@ export interface RuntimeShareHandlersOptions {
   readonly root: string;
   readonly events: GrindEventBus;
   readonly now?: (() => Date) | undefined;
-  readonly onCourseImported?: ((courseId: string) => void) | undefined;
+  readonly shelf: LibraryShelf;
+  readonly onCourseImported?: ((courseId: string) => void | Promise<void>) | undefined;
 }
 
 export function defaultDshHomeDir(): string {
   return join(homedir(), '.dsh');
+}
+
+function directoryPicker(): SharePanelHandlers['pickDshDirectory'] {
+  type Dialog = {
+    showOpenDialog(options: { properties: string[] }): Promise<{ canceled: boolean; filePaths: string[] }>;
+  };
+  try {
+    const host = window as Window & { require?: (module: string) => { remote?: { dialog?: Dialog }; dialog?: Dialog } };
+    const electron = host.require?.('electron');
+    const dialog = electron?.remote?.dialog ?? electron?.dialog;
+    if (dialog) return async () => {
+      const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });
+      return result.canceled ? undefined : result.filePaths[0];
+    };
+  } catch {
+    // The text field remains available without Electron's remote dialog.
+  }
+  return undefined;
 }
 
 export function createRuntimeShareHandlers(options: RuntimeShareHandlersOptions): {
@@ -402,6 +452,9 @@ export function createRuntimeShareHandlers(options: RuntimeShareHandlersOptions)
       paths: options.repos.paths,
       ...(options.now ? { now: options.now } : {}),
     });
+    if (report.imported.courses > 0) {
+      for (const id of new Set(Object.values(report.courseIdMap))) await options.onCourseImported?.(id);
+    }
     if (report.imported.courses > 0 || report.imported.studyRecords > 0) {
       options.events.emit('course:updated', { courseId: asCourseId('dsh-migration'), revision: 1, source: 'controller' });
     }
@@ -411,15 +464,18 @@ export function createRuntimeShareHandlers(options: RuntimeShareHandlersOptions)
     return report;
   };
 
+  const pickDshDirectory = directoryPicker();
   const handlers: SharePanelHandlers = {
     ...base,
+    ...(pickDshDirectory && { pickDshDirectory }),
     importCoursePackage: async (pkg) => {
       const imported = await importCoursePackage(pkg, {
         repositories: { courses: options.repos.courses, study: options.repos.study },
+        shelf: () => options.shelf.listBooks(),
         ...(options.now ? { now: options.now } : {}),
       });
       options.events.emit('course:updated', { courseId: imported.courseId, revision: 1, source: 'controller' });
-      options.onCourseImported?.(imported.courseId);
+      await options.onCourseImported?.(imported.courseId);
       return imported;
     },
     migrateDsh,

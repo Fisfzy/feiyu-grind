@@ -35,21 +35,22 @@ export class DshHomeView extends ObsidianComponent {
   private readonly design: DesignKit;
   private readonly provider: HomeDataProvider;
   private readonly options: DshHomeViewOptions;
-  private readonly locale: Locale;
-  private readonly copy: StudyCopy;
+  private locale: Locale;
+  private copy: StudyCopy;
   private readonly nowFn: () => Date;
   private readonly openable: (sessionId: string) => boolean;
   private readonly bodyEl: HTMLElement;
-  private readonly failedEl: HTMLElement;
-  private readonly sampleAgainBtn: HTMLButtonElement;
-  private readonly creditEl: HTMLElement;
+  private failedEl!: HTMLElement;
+  private sampleAgainBtn!: HTMLButtonElement;
+  private creditEl!: HTMLElement;
 
-  private readonly aboutBar: AboutBar;
-  private readonly todaySection: Today;
-  private readonly recallSection: RecallTeaser;
-  private readonly shelfSection: Shelf;
-  private readonly sampleCard: SampleCard;
-  private readonly justRemoved: JustRemoved;
+  private aboutBar!: AboutBar;
+  private todaySection!: Today;
+  private recallSection!: RecallTeaser;
+  private shelfSection!: Shelf;
+  private sampleCard!: SampleCard;
+  private justRemoved!: JustRemoved;
+  private localized = this.addChild(new ObsidianComponent());
   private resumeSection: Resume | null = null;
 
   private composerHost: HTMLElement | null = null;
@@ -87,16 +88,46 @@ export class DshHomeView extends ObsidianComponent {
     this.el.append(spacer, this.bodyEl);
     parentEl.appendChild(this.el);
 
-    this.aboutBar = this.addChild(new AboutBar({
+    this.buildLocalizedSections();
+    this.layout();
+    this.register(() => {
+      this.disposed = true;
+      this.loadAbort?.abort();
+      savedScrollTop = this.el.scrollTop;
+      this.clearPlanningTimer();
+      this.composerHandle?.dispose?.();
+    });
+  }
+
+  setLocale(locale: Locale): void {
+    if (this.disposed || locale === this.locale) return;
+    this.locale = locale;
+    this.copy = studyText(locale);
+    this.removeChild(this.localized);
+    this.localized = this.addChild(new ObsidianComponent());
+    if (this.resumeSection) this.removeChild(this.resumeSection);
+    this.resumeSection = null;
+    this.buildLocalizedSections();
+    this.todaySection.setActivity(this.activity);
+    this.shelfSection.setTopics(this.currentAll());
+    if (!this.options.composer && this.composerHost) {
+      this.composerHost.replaceChildren(make(this.doc, 'h2', 'dt2-home-h', this.copy.newHeading));
+    }
+    this.composerHandle?.refresh?.();
+    this.layout();
+  }
+
+  private buildLocalizedSections(): void {
+    this.aboutBar = this.localized.addChild(new AboutBar({
       doc: this.doc,
       design: this.design,
       provider: this.provider,
       locale: this.locale,
-      ...(options.version !== undefined ? { version: options.version } : {}),
+      ...(this.options.version !== undefined ? { version: this.options.version } : {}),
       now: this.nowFn(),
     }));
 
-    this.todaySection = this.addChild(new Today({
+    this.todaySection = this.localized.addChild(new Today({
       doc: this.doc,
       design: this.design,
       locale: this.locale,
@@ -109,13 +140,13 @@ export class DshHomeView extends ObsidianComponent {
     this.failedEl.appendChild(make(this.doc, 'span', undefined, this.copy.loadFailed));
     const retryBtn = make(this.doc, 'button', 'dt2-btn', this.copy.retry);
     retryBtn.type = 'button';
-    onClick(this, retryBtn, () => {
+    onClick(this.localized, retryBtn, () => {
       void this.refresh();
     });
     this.failedEl.appendChild(retryBtn);
 
     const initialRecall: RecallView = { today: localDay(this.nowFn()), cards: [], coming: [] };
-    this.recallSection = this.addChild(new RecallTeaser({
+    this.recallSection = this.localized.addChild(new RecallTeaser({
       doc: this.doc,
       design: this.design,
       provider: this.provider,
@@ -124,7 +155,7 @@ export class DshHomeView extends ObsidianComponent {
       openable: this.openable,
     }));
 
-    this.shelfSection = this.addChild(new Shelf({
+    this.shelfSection = this.localized.addChild(new Shelf({
       doc: this.doc,
       design: this.design,
       provider: this.provider,
@@ -144,7 +175,7 @@ export class DshHomeView extends ObsidianComponent {
       onDismissRemoved: () => this.justRemoved.hide(),
     }));
 
-    this.sampleCard = this.addChild(new SampleCard({
+    this.sampleCard = this.localized.addChild(new SampleCard({
       doc: this.doc,
       design: this.design,
       locale: this.locale,
@@ -156,28 +187,19 @@ export class DshHomeView extends ObsidianComponent {
     this.sampleAgainBtn.type = 'button';
     this.sampleAgainBtn.dataset.dt2Action = 'sample';
     this.sampleAgainBtn.append(this.design.createIcon(this.doc, 'play', 16), this.doc.createTextNode(this.copy.sampleAgain));
-    onClick(this, this.sampleAgainBtn, () => {
+    onClick(this.localized, this.sampleAgainBtn, () => {
       callVoid(() => this.provider.openSample?.());
     });
 
     this.creditEl = make(this.doc, 'p', 'dt2-home-credit', this.copy.artCredit);
 
-    this.justRemoved = this.addChild(new JustRemoved({
+    this.justRemoved = this.localized.addChild(new JustRemoved({
       doc: this.doc,
       design: this.design,
       locale: this.locale,
       provider: this.shelfSection,
       host: this.el,
     }));
-
-    this.layout();
-    this.register(() => {
-      this.disposed = true;
-      this.loadAbort?.abort();
-      savedScrollTop = this.el.scrollTop;
-      this.clearPlanningTimer();
-      this.composerHandle?.dispose?.();
-    });
   }
 
   override onload(): void {
