@@ -2,7 +2,7 @@
  * Simple mode: no whale girl and no little whale, only the covers stay. Once chosen it stays that way and every
  * screen changes together.
  */
-const KEY = 'obsidsh-grind:plain';
+const KEY = 'dsh-grind:plain';
 let plain: boolean | undefined;
 const listeners = new Set<() => void>();
 

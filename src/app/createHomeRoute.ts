@@ -79,7 +79,7 @@ function formatModelLabel(settings: GrindSettings): string {
 function openObsidianPluginSettings(app: App): void {
   const setting = (app as unknown as { setting?: { open?: () => void; openTabById?: (id: string) => void } }).setting;
   setting?.open?.();
-  setting?.openTabById?.('obsidsh-grind');
+  setting?.openTabById?.('dsh-grind');
 }
 
 function collectVaultNoteOptions(app: App): readonly ComposerVaultNoteOption[] {

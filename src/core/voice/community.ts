@@ -168,7 +168,7 @@ export class TtsCommunity {
         url,
         method: 'GET',
         timeoutMs: DOWNLOAD_TIMEOUT_MS,
-        headers: { 'user-agent': 'obsidsh-grind' },
+        headers: { 'user-agent': 'dsh-grind' },
         signal: controller.signal,
       });
       if (controller.signal.aborted) throw new PackError('cancelled');

@@ -14,7 +14,7 @@ import {
   TONES,
 } from '@/views/design/glass';
 
-const KEY = 'obsidsh-grind:glass';
+const KEY = 'dsh-grind:glass';
 const BASE = '--background-primary';
 const SVG = 'http://www.w3.org/2000/svg';
 

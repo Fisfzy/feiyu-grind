@@ -1,0 +1,52 @@
+DSH Grind for Obsidian · Distribution Notices / 分发声明
+Upstream / 上游项目: https://github.com/SenmuuuuW/dsh-Grind
+
+1. Project Code / 项目代码
+The TypeScript source code of this plugin and the ported upstream DSH-Grind code
+are licensed under the MIT License (see LICENSE in the repository root).
+Bundled illustrations, fonts, and third-party libraries have their own terms below.
+
+本插件源码及移植自上游 DSH-Grind 的项目代码按 MIT 许可分发，全文见根目录 LICENSE。
+随包分发的插画、字体和第三方组件适用各自许可条款。
+
+2. Illustrations / 插画资源 (CC BY-NC-SA 4.0)
+Original character 「溟月」 / 原角色「溟月」: 上善无形
+https://www.bilibili.com/opus/1231977657712771073
+Character design / 鲸鱼娘造型设计: ZipZipPipe
+https://space.bilibili.com/4168597
+
+Upstream DSH-Grind adapted the character and design using image generation tools to
+create tutor portraits, expressions, poses, subject covers, and illustrations
+(`src/views/design/art/*.webp`), which are ported and embedded into `main.js` for
+non-commercial educational use in Obsidian. Neither DSH-Grind nor this Obsidian
+plugin is affiliated with DeepSeek.
+
+Artwork License / 插画授权: CC BY-NC-SA 4.0
+(Attribution-NonCommercial-ShareAlike 4.0 International)
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+Give credit, indicate changes, use only for non-commercial purposes, and share
+adaptations under the same terms.
+
+Third-party lesson pictures fetched from Wikimedia Commons or other sources retain
+their respective authors, sources, and licenses.
+
+3. Math Typesetting / 数学排版 (KaTeX — MIT)
+KaTeX is licensed under the MIT License.
+https://github.com/KaTeX/KaTeX
+
+4. PDF Reading / PDF 阅读 (PDF.js — Apache License 2.0)
+Mozilla PDF.js (`pdfjs-dist`), Adobe CMaps, and PDFium JBIG2 / OpenJPEG decoders
+are bundled into the embedded offline PDF reader inside `main.js` under Apache
+License 2.0 and their respective upstream redistribution terms.
+https://github.com/mozilla/pdf.js
+
+5. Open Course Catalog / 公开课列表 (CS Self-Learning Guide — MIT)
+The open-course metadata list (course names, schools, prerequisites, difficulty,
+hours, and URLs) is derived from the CS Self-Learning Guide under the MIT License.
+https://csdiy.wiki
+https://github.com/PKUFlyingPig/cs-self-learning
+
+6. Protocol SDKs / 协议依赖 (MIT)
+- @agentclientprotocol/sdk (MIT)
+- @modelcontextprotocol/sdk (MIT)
+- zod (MIT)

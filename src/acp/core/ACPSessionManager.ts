@@ -314,7 +314,7 @@ export class ACPSessionManager implements ACPSessionManagerContract {
         clientConnection.agent.request(methods.agent.initialize, {
           protocolVersion: PROTOCOL_VERSION,
           clientCapabilities,
-          clientInfo: this.options.clientInfo ?? { name: 'obsidsh-grind', version: '0.1.0' },
+          clientInfo: this.options.clientInfo ?? { name: 'dsh-grind', version: '0.1.0' },
         }),
         this.timeouts.initializeTimeoutMs,
         'ACP initialize 超时',
@@ -457,7 +457,7 @@ export class ACPSessionManager implements ACPSessionManagerContract {
   private buildClientApp(courseId: CourseId) {
     const runtimes = this.runtimes;
     const logger = this.logger.child('rpc');
-    return client({ name: 'obsidsh-grind-client' })
+    return client({ name: 'dsh-grind-client' })
       .onNotification(methods.client.session.update, ({ params }) => {
         try {
           const runtime = runtimes.get(courseId);

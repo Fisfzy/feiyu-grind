@@ -1,5 +1,5 @@
 {
-  "name": "obsidsh-grind",
+  "name": "dsh-grind",
   "version": "0.1.0",
   "description": "Obsidian desktop learning plugin powered by ACP agents and MCP teaching tools.",
   "private": true,
@@ -12,7 +12,7 @@
     "dev": "node esbuild.config.mjs watch",
     "build": "node esbuild.config.mjs production",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint \"{src,tests}/**/*.ts\" \"*.{mjs,mts}\" --max-warnings=0",
+    "lint": "eslint \"{src,tests}/**/*.ts\" \"*.{mjs,mts}\" manifest.json --max-warnings=0",
     "test": "vitest run",
     "test:watch": "vitest"
   },

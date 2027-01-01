@@ -8,7 +8,7 @@ export function createMockApp(): App {
 
 export function createPluginManifest(overrides: Partial<PluginManifest> = {}): PluginManifest {
   return {
-    id: 'obsidsh-grind',
+    id: 'dsh-grind',
     name: 'DSH Grind',
     version: '0.1.0',
     minAppVersion: '1.13.0',

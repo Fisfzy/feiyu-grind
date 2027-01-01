@@ -194,13 +194,13 @@ export function defaultDesktopAppSupportDir(): string {
 
 function resolveSafeVoiceSupportDir(vaultBaseDir: string, preferred?: string, customDir?: string): { appSupportDir: string; customStorageDir?: string } {
   const candidateBase = preferred ?? defaultDesktopAppSupportDir();
-  const safeVault = vaultBaseDir.trim() || join(tmpdir(), 'obsidsh-grind-virtual-vault');
+  const safeVault = vaultBaseDir.trim() || join(tmpdir(), 'dsh-grind-virtual-vault');
   try {
     const paths = createDesktopStoragePaths(candidateBase, customDir);
     assertOutsideVault(paths.ttsDir, safeVault);
     return { appSupportDir: candidateBase, ...(customDir ? { customStorageDir: customDir } : {}) };
   } catch {
-    return { appSupportDir: join(tmpdir(), 'obsidsh-grind-support') };
+    return { appSupportDir: join(tmpdir(), 'dsh-grind-support') };
   }
 }
 
@@ -214,7 +214,7 @@ export interface RuntimeVoiceSuiteOptions {
 
 export function createRuntimeVoiceSuite(options: RuntimeVoiceSuiteOptions): DesktopVoiceSuite {
   const settings = options.getSettings();
-  const safeVault = options.vaultBaseDir.trim() || join(tmpdir(), 'obsidsh-grind-virtual-vault');
+  const safeVault = options.vaultBaseDir.trim() || join(tmpdir(), 'dsh-grind-virtual-vault');
   const resolved = resolveSafeVoiceSupportDir(safeVault, options.appSupportDir, settings.externalStorageDir || undefined);
   return new DesktopVoiceSuite({
     appSupportDir: resolved.appSupportDir,

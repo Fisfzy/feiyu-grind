@@ -207,7 +207,7 @@ export async function probeProviderHealth(options: ProbeProviderHealthOptions): 
   try {
     transport = await openProbeTransport(launch, options, probeCwd);
     const transportRef = transport;
-    const app = client({ name: 'obsidsh-grind-probe' })
+    const app = client({ name: 'dsh-grind-probe' })
       .onRequest(methods.client.session.requestPermission, () => ({ outcome: { outcome: 'cancelled' as const } }));
     conn = app.connect(transportRef.stream);
 
@@ -219,7 +219,7 @@ export async function probeProviderHealth(options: ProbeProviderHealthOptions): 
           terminal: false,
           session: { configOptions: { boolean: {} } },
         },
-        clientInfo: { name: 'obsidsh-grind', version: '0.1.0' },
+        clientInfo: { name: 'dsh-grind', version: '0.1.0' },
       }),
       options.initializeTimeoutMs ?? 20_000,
       'ACP initialize 超时',
@@ -331,7 +331,7 @@ async function runInitializeOnlyProbe(
   let conn: ReturnType<ReturnType<typeof client>['connect']> | null = null;
   try {
     transport = await openProbeTransport(launch, options, launch.cwd);
-    conn = client({ name: 'obsidsh-grind-probe' }).connect(transport.stream);
+    conn = client({ name: 'dsh-grind-probe' }).connect(transport.stream);
     const init = await withDeadline(
       conn.agent.request(methods.agent.initialize, {
         protocolVersion: PROTOCOL_VERSION,
@@ -340,7 +340,7 @@ async function runInitializeOnlyProbe(
           terminal: false,
           session: { configOptions: { boolean: {} } },
         },
-        clientInfo: { name: 'obsidsh-grind', version: '0.1.0' },
+        clientInfo: { name: 'dsh-grind', version: '0.1.0' },
       }),
       options.initializeTimeoutMs ?? 20_000,
       'ACP initialize 超时',

@@ -3,6 +3,7 @@ import { PluginSettingTab } from 'obsidian';
 
 import { GrindError } from '../contracts/errors';
 import { normalizeVaultRoot } from '../contracts/paths';
+import type { GrindLocale } from '../contracts/settings';
 import type { GrindPlugin } from './GrindPlugin';
 
 const SETTING_KEYS = new Set<string>([
@@ -19,6 +20,127 @@ const SETTING_KEYS = new Set<string>([
   'externalStorageDir',
 ]);
 
+interface SettingCopy {
+  readonly backendName: string;
+  readonly backendDesc: string;
+  readonly backendCustom: string;
+  readonly cliPathName: string;
+  readonly cliPathDesc: string;
+  readonly cliPathPlaceholder: string;
+  readonly customCmdName: string;
+  readonly customCmdDesc: string;
+  readonly customCmdRequired: string;
+  readonly customArgsName: string;
+  readonly customArgsDesc: string;
+  readonly modelName: string;
+  readonly modelDesc: string;
+  readonly modelPlaceholder: string;
+  readonly effortName: string;
+  readonly effortDesc: string;
+  readonly effortDefault: string;
+  readonly effortLow: string;
+  readonly effortMedium: string;
+  readonly effortHigh: string;
+  readonly vaultRootName: string;
+  readonly vaultRootDesc: string;
+  readonly vaultRootInvalid: string;
+  readonly courseKindName: string;
+  readonly courseKindDesc: string;
+  readonly courseKindShort: string;
+  readonly courseKindLong: string;
+  readonly picturesName: string;
+  readonly picturesDesc: string;
+  readonly storageDirName: string;
+  readonly storageDirDesc: string;
+  readonly storageDirPlaceholder: string;
+  readonly storageDirInvalid: string;
+  readonly localeName: string;
+  readonly localeDesc: string;
+  readonly unknownKey: (key: string) => string;
+  readonly customArgsMustBeText: string;
+}
+
+const SETTING_COPY: Record<GrindLocale, SettingCopy> = {
+  zh: {
+    backendName: 'Agent 后端',
+    backendDesc: '选择用于授课的 ACP Agent 后端',
+    backendCustom: '自定义 ACP 命令',
+    cliPathName: 'CLI 路径',
+    cliPathDesc: 'Agent CLI 可执行文件路径，留空则按 PATH 自动查找',
+    cliPathPlaceholder: '留空自动从 PATH 查找',
+    customCmdName: '自定义启动命令',
+    customCmdDesc: '后端选择“自定义 ACP 命令”时使用的可执行文件或脚本路径',
+    customCmdRequired: '自定义后端必须填写启动命令',
+    customArgsName: '自定义参数',
+    customArgsDesc: '每行一个命令参数，不经过 shell 拼接',
+    modelName: '模型',
+    modelDesc: '指定模型名称，留空使用 Agent 默认模型',
+    modelPlaceholder: 'Agent 默认模型',
+    effortName: '推理档位',
+    effortDesc: '传给支持该配置的 Agent 后端',
+    effortDefault: '默认',
+    effortLow: '低',
+    effortMedium: '中',
+    effortHigh: '高',
+    vaultRootName: 'Vault 数据目录',
+    vaultRootDesc: '课程、小测、回顾与书架在 Vault 内的根目录（Agent 工作目录位于其子目录）',
+    vaultRootInvalid: '数据目录必须是 Vault 内的非空子目录',
+    courseKindName: '默认学习类型',
+    courseKindDesc: '新建课程时的默认学习方式',
+    courseKindShort: '短时间搞懂',
+    courseKindLong: '长期自学',
+    picturesName: '真实图片',
+    picturesDesc: '允许白板检索并展示带授权来源的真实照片',
+    storageDirName: '外部桌面存储目录',
+    storageDirDesc: '可选的 Vault 外绝对目录，用于 GPT-SoVITS 模型、语音缓存等大文件；留空使用系统应用支持目录',
+    storageDirPlaceholder: '/Library/Application Support/dsh-grind（默认自动选择）',
+    storageDirInvalid: '请填写绝对路径，或留空使用默认目录',
+    localeName: '界面语言',
+    localeDesc: '原生界面与提示词使用的语言',
+    unknownKey: (key) => `未知设置项: ${key}`,
+    customArgsMustBeText: '自定义参数必须是文本',
+  },
+  en: {
+    backendName: 'Agent backend',
+    backendDesc: 'Select the local ACP agent backend used for tutoring.',
+    backendCustom: 'Custom ACP command',
+    cliPathName: 'CLI path',
+    cliPathDesc: 'Executable path for the agent CLI. Leave blank to auto-detect from PATH.',
+    cliPathPlaceholder: 'Auto-detect in PATH',
+    customCmdName: 'Custom launch command',
+    customCmdDesc: 'Executable or script path used when the backend is set to Custom ACP command.',
+    customCmdRequired: 'Enter a launch command for the custom backend.',
+    customArgsName: 'Custom arguments',
+    customArgsDesc: 'One command argument per line, passed directly without shell expansion.',
+    modelName: 'Model',
+    modelDesc: 'Optional model identifier. Leave blank to use the agent default.',
+    modelPlaceholder: 'Agent default',
+    effortName: 'Reasoning effort',
+    effortDesc: 'Passed to agent backends that support reasoning effort levels.',
+    effortDefault: 'Default',
+    effortLow: 'Low',
+    effortMedium: 'Medium',
+    effortHigh: 'High',
+    vaultRootName: 'Vault data folder',
+    vaultRootDesc: 'Subfolder inside your vault for courses, quizzes, review decks, and books.',
+    vaultRootInvalid: 'Enter a non-empty subfolder path inside your vault.',
+    courseKindName: 'Default course mode',
+    courseKindDesc: 'Default study mode selected when starting a new course.',
+    courseKindShort: 'Quick grasp',
+    courseKindLong: 'Long-term study',
+    picturesName: 'Real-world pictures',
+    picturesDesc: 'Allow lessons to fetch and display attributed Wikimedia Commons photographs.',
+    storageDirName: 'External desktop storage folder',
+    storageDirDesc: 'Optional absolute folder outside your vault for large TTS caches and local voice models.',
+    storageDirPlaceholder: '/Library/Application Support/dsh-grind (automatic default)',
+    storageDirInvalid: 'Enter an absolute directory path, or leave blank for the default.',
+    localeName: 'Interface language',
+    localeDesc: 'Language used by the native study interface and tutoring prompts.',
+    unknownKey: (key) => `Unknown setting key: ${key}`,
+    customArgsMustBeText: 'Custom arguments must be text.',
+  },
+};
+
 export class GrindSettingTab extends PluginSettingTab {
   private readonly pluginHost: GrindPlugin;
 
@@ -28,11 +150,16 @@ export class GrindSettingTab extends PluginSettingTab {
     this.icon = 'graduation-cap';
   }
 
+  private copy(): SettingCopy {
+    return SETTING_COPY[this.pluginHost.settings.locale];
+  }
+
   override getSettingDefinitions(): SettingDefinitionItem[] {
+    const copy = this.copy();
     return [
       {
-        name: 'Agent 后端',
-        desc: '选择用于授课的 ACP Agent 后端',
+        name: copy.backendName,
+        desc: copy.backendDesc,
         control: {
           type: 'dropdown',
           key: 'backend',
@@ -40,34 +167,34 @@ export class GrindSettingTab extends PluginSettingTab {
             dsh: 'DeepSeek Harness (DSH)',
             claude: 'Claude Code',
             codex: 'Codex',
-            custom: '自定义 ACP 命令',
+            custom: copy.backendCustom,
           },
         },
       },
       {
-        name: 'CLI 路径',
-        desc: 'Agent CLI 可执行文件路径，留空则按 PATH 自动查找',
+        name: copy.cliPathName,
+        desc: copy.cliPathDesc,
         control: {
           type: 'text',
           key: 'cliPath',
-          placeholder: 'Auto-detect in PATH',
+          placeholder: copy.cliPathPlaceholder,
         },
       },
       {
-        name: '自定义启动命令',
-        desc: '后端选择“自定义 ACP 命令”时使用的可执行文件或脚本路径',
+        name: copy.customCmdName,
+        desc: copy.customCmdDesc,
         visible: () => this.pluginHost.settings.backend === 'custom',
         control: {
           type: 'text',
           key: 'customCommand',
           placeholder: '/absolute/path/to/agent-acp',
           validate: (value) =>
-            value.trim().length === 0 ? '自定义后端必须填写启动命令' : undefined,
+            value.trim().length === 0 ? this.copy().customCmdRequired : undefined,
         },
       },
       {
-        name: '自定义参数',
-        desc: '每行一个命令参数，不经过 shell 拼接',
+        name: copy.customArgsName,
+        desc: copy.customArgsDesc,
         visible: () => this.pluginHost.settings.backend === 'custom',
         control: {
           type: 'textarea',
@@ -76,31 +203,31 @@ export class GrindSettingTab extends PluginSettingTab {
         },
       },
       {
-        name: '模型',
-        desc: '指定模型名称，留空使用 Agent 默认模型',
+        name: copy.modelName,
+        desc: copy.modelDesc,
         control: {
           type: 'text',
           key: 'model',
-          placeholder: 'Agent default',
+          placeholder: copy.modelPlaceholder,
         },
       },
       {
-        name: '推理档位',
-        desc: '传给支持该配置的 Agent 后端',
+        name: copy.effortName,
+        desc: copy.effortDesc,
         control: {
           type: 'dropdown',
           key: 'effort',
           options: {
-            default: '默认',
-            low: '低',
-            medium: '中',
-            high: '高',
+            default: copy.effortDefault,
+            low: copy.effortLow,
+            medium: copy.effortMedium,
+            high: copy.effortHigh,
           },
         },
       },
       {
-        name: 'Vault 数据目录',
-        desc: '课程、小测、回顾与书架在 Vault 内的根目录（Agent 工作目录位于其子目录）',
+        name: copy.vaultRootName,
+        desc: copy.vaultRootDesc,
         control: {
           type: 'text',
           key: 'vaultRoot',
@@ -110,47 +237,47 @@ export class GrindSettingTab extends PluginSettingTab {
               normalizeVaultRoot(value);
               return undefined;
             } catch {
-              return '数据目录必须是 Vault 内的非空子目录';
+              return this.copy().vaultRootInvalid;
             }
           },
         },
       },
       {
-        name: '默认学习类型',
-        desc: '新建课程时的默认学习方式',
+        name: copy.courseKindName,
+        desc: copy.courseKindDesc,
         control: {
           type: 'dropdown',
           key: 'defaultCourseKind',
           options: {
-            short: '短时间搞懂',
-            long: '长期自学',
+            short: copy.courseKindShort,
+            long: copy.courseKindLong,
           },
         },
       },
       {
-        name: '真实图片',
-        desc: '允许白板检索并展示带授权来源的真实照片',
+        name: copy.picturesName,
+        desc: copy.picturesDesc,
         control: {
           type: 'toggle',
           key: 'picturesEnabled',
         },
       },
       {
-        name: '外部桌面存储目录',
-        desc: '可选的 Vault 外绝对目录，用于 GPT-SoVITS 模型、语音缓存等大文件；留空使用系统应用支持目录',
+        name: copy.storageDirName,
+        desc: copy.storageDirDesc,
         control: {
           type: 'text',
           key: 'externalStorageDir',
-          placeholder: '/Library/Application Support/obsidsh-grind（默认自动选择）',
+          placeholder: copy.storageDirPlaceholder,
           validate: (value) =>
             value === '' || value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value)
               ? undefined
-              : '请填写绝对路径，或留空使用默认目录',
+              : this.copy().storageDirInvalid,
         },
       },
       {
-        name: '界面语言',
-        desc: '原生界面与提示词使用的语言',
+        name: copy.localeName,
+        desc: copy.localeDesc,
         control: {
           type: 'dropdown',
           key: 'locale',
@@ -171,9 +298,10 @@ export class GrindSettingTab extends PluginSettingTab {
   }
 
   override async setControlValue(key: string, value: unknown): Promise<void> {
-    if (!SETTING_KEYS.has(key)) throw new GrindError('validation', `未知设置项: ${key}`);
+    const copy = this.copy();
+    if (!SETTING_KEYS.has(key)) throw new GrindError('validation', copy.unknownKey(key));
     if (key === 'customArgs') {
-      if (typeof value !== 'string') throw new GrindError('validation', '自定义参数必须是文本');
+      if (typeof value !== 'string') throw new GrindError('validation', copy.customArgsMustBeText);
       const customArgs = value
         .split('\n')
         .map((line) => line.trim())
@@ -185,5 +313,4 @@ export class GrindSettingTab extends PluginSettingTab {
     await this.pluginHost.updateSettings({ [key]: value });
     this.refreshDomState();
   }
-
 }

@@ -113,7 +113,7 @@ export function createDesktopDocumentBackend(options: CreateDesktopDocumentOptio
       ? new FileArtifactStore(options.storeDir)
       : options.binaryAssets
         ? new VaultArtifactStore(options.binaryAssets, options.vaultPrefix ?? 'DSH-Grind')
-        : new FileArtifactStore(join(tmpdir(), 'obsidsh-grind-documents')));
+        : new FileArtifactStore(join(tmpdir(), 'dsh-grind-documents')));
 
   const pdf: PdfEngine =
     options.pdf ??

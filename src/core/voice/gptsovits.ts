@@ -270,7 +270,7 @@ export class GptSovitsRuntime {
         this.#ready = false;
       }
       exitState.reason = signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`;
-      this.#appendLog(`[obsidsh-grind] GPT-SoVITS exited (${exitState.reason})`);
+      this.#appendLog(`[dsh-grind] GPT-SoVITS exited (${exitState.reason})`);
     });
 
     const deadline = Date.now() + this.#startTimeoutMs;

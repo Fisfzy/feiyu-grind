@@ -38,13 +38,18 @@ describe('static project and security guards', () => {
 
   it('locks manifest, package and strict TypeScript baseline settings', () => {
     const manifest = JSON.parse(readFileSync(resolve(root, 'manifest.json'), 'utf8'));
+    const versions = JSON.parse(readFileSync(resolve(root, 'versions.json'), 'utf8'));
     const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
     const tsconfig = JSON.parse(readFileSync(resolve(root, 'tsconfig.json'), 'utf8'));
 
-    expect(manifest.id).toBe('obsidsh-grind');
+    expect(manifest.id).toBe('dsh-grind');
+    expect(manifest.id).not.toMatch(/obsi|obsidian|plugin$/i);
     expect(manifest.isDesktopOnly).toBe(true);
     expect(manifest.minAppVersion).toBe('1.13.0');
     expect(manifest.version).toBe(pkg.version);
+    expect(versions[manifest.version]).toBe(manifest.minAppVersion);
+    expect(readFileSync(resolve(root, 'LICENSE'), 'utf8')).toContain('MIT License');
+    expect(readFileSync(resolve(root, 'NOTICE'), 'utf8')).toContain('CC BY-NC-SA 4.0');
     expect(pkg.version).toBe('0.1.0');
     expect(pkg.engines.node).toBe('>=24 <25');
     expect(pkg.packageManager.startsWith('pnpm@')).toBe(true);

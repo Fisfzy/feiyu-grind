@@ -46,7 +46,7 @@ export function TutorReaction({ kind }: { kind: TutorReactionKind }): VNode {
   return createElement('span', { ref: inline((doc) => createTutorReaction(doc, kind)) });
 }
 
-const preferenceKey = 'obsidsh-grind:board-trying';
+const preferenceKey = 'dsh-grind:board-trying';
 export function useBoardPrefs(): { trying: string } {
   try {
     return { trying: localStorage.getItem(preferenceKey) ?? 'ask' };

@@ -223,7 +223,7 @@ export interface DesktopStoragePaths {
   readonly workspaceDir: (courseId: CourseId) => string;
 }
 
-export const DESKTOP_STORAGE_FOLDER_NAME = 'obsidsh-grind';
+export const DESKTOP_STORAGE_FOLDER_NAME = 'dsh-grind';
 
 export function createDesktopStoragePaths(appSupportDir: string, customDir?: string): DesktopStoragePaths {
   const appBase = normalizeAbsolutePath(appSupportDir);

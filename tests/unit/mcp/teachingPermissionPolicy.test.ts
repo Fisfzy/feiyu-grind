@@ -274,7 +274,7 @@ describe('Course teaching permission policy (gate + classifyToolPermission, neve
 
   it('GrindPlugin resolves mainJsPath from explicit option, main.ts bundleFilePath, or manifest.dir without hardcoding .obsidian', async () => {
     const app = createMockApp();
-    const manifest = createPluginManifest({ dir: 'custom-cfg/plug/obsidsh-grind' });
+    const manifest = createPluginManifest({ dir: 'custom-cfg/plug/dsh-grind' });
 
     const p1 = new GrindPlugin(app, manifest, { mainJsPath: '/explicit/injected/main.js' });
     await loadPlugin(p1);
@@ -287,7 +287,7 @@ describe('Course teaching permission policy (gate + classifyToolPermission, neve
     try {
       const pDirWins = new GrindPlugin(app, manifest);
       await loadPlugin(pDirWins);
-      expect(pDirWins.runtime?.mainJsPath).toBe('/mock-vault/custom-cfg/plug/obsidsh-grind/main.js');
+      expect(pDirWins.runtime?.mainJsPath).toBe('/mock-vault/custom-cfg/plug/dsh-grind/main.js');
       const rDir = pDirWins.runtime!;
       unloadPlugin(pDirWins);
       await rDir.dispose();
@@ -307,7 +307,7 @@ describe('Course teaching permission policy (gate + classifyToolPermission, neve
     GrindPlugin.bundleFilePath = undefined;
     const p3 = new GrindPlugin(app, manifest);
     await loadPlugin(p3);
-    expect(p3.runtime?.mainJsPath).toBe('/mock-vault/custom-cfg/plug/obsidsh-grind/main.js');
+    expect(p3.runtime?.mainJsPath).toBe('/mock-vault/custom-cfg/plug/dsh-grind/main.js');
     expect(p3.runtime?.mainJsPath).not.toContain('/.obsidian/');
     const r3 = p3.runtime!;
     unloadPlugin(p3);

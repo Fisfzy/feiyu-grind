@@ -17,7 +17,7 @@ beforeEach(() => {
 
 afterEach(() => {
   owner.unload();
-  localStorage.removeItem('obsidsh-grind:symbols');
+  localStorage.removeItem('dsh-grind:symbols');
 });
 
 const mount = (options: SymbolPadOptions = {}): SymbolPad => owner.addChild(new SymbolPad(host, input, options));
@@ -57,7 +57,7 @@ describe('数学符号面板', () => {
     press(toggle());
     expect(document.activeElement).toBe(input);
     expect(toggle().getAttribute('aria-controls')).toBe(pad()?.id);
-    expect(localStorage.getItem('obsidsh-grind:symbols')).toBe('1');
+    expect(localStorage.getItem('dsh-grind:symbols')).toBe('1');
     owner.removeChild(first);
     mount();
     expect(pad()).not.toBeNull();
@@ -67,7 +67,7 @@ describe('数学符号面板', () => {
     expect(host.querySelectorAll('.dt2-sym')).toHaveLength(2);
     press(toggle());
     expect(pad()).toBeNull();
-    expect(localStorage.getItem('obsidsh-grind:symbols')).toBe('0');
+    expect(localStorage.getItem('dsh-grind:symbols')).toBe('0');
   });
 
   it.each([['zh', '数学符号', '根号', '希腊字母'], ['en', 'Math symbols', 'square root', 'Greek']] as const)(
