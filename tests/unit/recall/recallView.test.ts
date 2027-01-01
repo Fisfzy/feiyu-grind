@@ -19,7 +19,7 @@ afterEach(async () => {
   harness = undefined;
 });
 
-async function mountReview(h: CourseHarness): Promise<GrindView> {
+async function mountReview(h: CourseHarness, cardId?: string): Promise<GrindView> {
   const v = new GrindView(new MockWorkspaceLeaf() as unknown as WorkspaceLeaf, {
     app: h.app,
     controller: h.controller,
@@ -28,7 +28,7 @@ async function mountReview(h: CourseHarness): Promise<GrindView> {
     routes: createCourseLearningRouteRenderers(h.module.course),
   });
   v.load();
-  v.navigate({ kind: 'review' });
+  v.navigate({ kind: 'review', ...(cardId ? { cardId } : {}) });
   await v.whenIdle();
   await v.refresh();
   return v;
@@ -99,7 +99,7 @@ describe('Native RecallView via GrindView review route', () => {
     expect(beforeText).not.toContain('幂法则');
 
     // Double click submit must score the card once only.
-    const optionBtn = view.containerEl.querySelector<HTMLButtonElement>('[data-recall-option]')!;
+    const optionBtn = [...view.containerEl.querySelectorAll<HTMLButtonElement>('[data-recall-option]')].find(button => button.textContent?.includes('瞬时变化率'))!;
     optionBtn.click();
     const submitBtn = view.containerEl.querySelector<HTMLButtonElement>('[data-action="submit-recall"]')!;
     submitBtn.click();
@@ -130,6 +130,58 @@ describe('Native RecallView via GrindView review route', () => {
     const afterRestart = await harness.module.recall.view();
     const answeredCardId = records[0]!.id;
     expect(afterRestart.cards.some((c) => c.id === answeredCardId)).toBe(false);
+  });
+
+  it('starts at the requested card and retries each miss only once without changing the schedule', async () => {
+    harness = await createCourseHarness();
+    const h = harness;
+    const id = await buildQuizReadyCourse(h);
+    await h.controller.answerQuiz(id, 'l1', 1, [null, null]);
+    h.clock.advanceDays(1);
+    const cards = (await h.module.recall.view()).cards;
+    const requested = cards[1]!.id;
+    const submit = vi.spyOn(h.controller, 'answerRecall');
+    view = await mountReview(h, requested);
+    const root = view.containerEl;
+    const click = (action: string) => root.querySelector<HTMLButtonElement>('[data-action="' + action + '"]')!.click();
+    for (const pass of [0, 1]) {
+      for (const expected of [requested, cards[0]!.id]) {
+        expect(root.querySelector<HTMLElement>('[data-card-id]')?.dataset.cardId).toBe(expected);
+        expect(!!root.querySelector('[data-recall-practice]')).toBe(pass === 1);
+        expect(root.querySelector('[data-result]')).toBeNull();
+        click('recall-unsure');
+        await vi.waitFor(() => expect(root.querySelector('[data-result="false"]')).toBeTruthy());
+        click('next-recall-card');
+      }
+    }
+    expect(submit).toHaveBeenCalledTimes(4);
+    expect(submit).toHaveBeenCalledWith(requested, null, expect.anything());
+    expect(root.querySelector('[data-review-summary="0/2"]')).toBeTruthy();
+    expect(h.module.recall.cardsForCourse(id)).toHaveLength(2);
+    expect((await h.module.repos.activity.loadDay(h.clock.current.toISOString().slice(0, 10)))?.value.answers).toBe(2);
+  });
+
+  it('limits the initial deck to ten and offers another round for remaining cards', async () => {
+    harness = await createCourseHarness();
+    const h = harness;
+    const id = await buildQuizReadyCourse(h);
+    await h.controller.answerQuiz(id, 'l1', 1, [null, null]);
+    h.clock.advanceDays(1);
+    const model = await h.module.recall.view();
+    const first = model.cards[0]!;
+    const cards = Array.from({ length: 11 }, (_, index) => ({ ...first, id: 'card-' + index, fixed: true }));
+    vi.spyOn(h.module.recall, 'view').mockResolvedValue({ ...model, cards });
+    const submit = vi.spyOn(h.controller, 'answerRecall').mockImplementation(async cardId => ({ cardId, correct: true }));
+    view = await mountReview(h);
+    const root = view.containerEl;
+    expect(root.querySelector('.dsh-grind-review-progress')?.textContent).toContain('1 / 10');
+    for (let i = 0; i < 10; i++) {
+      root.querySelector<HTMLButtonElement>('[data-action="recall-unsure"]')!.click();
+      await vi.waitFor(() => expect(root.querySelector('[data-result]')).toBeTruthy());
+      root.querySelector<HTMLButtonElement>('[data-action="next-recall-card"]')!.click();
+    }
+    expect(submit).toHaveBeenCalledTimes(10);
+    expect(root.querySelector('[data-action="next-recall-round"]')?.textContent).toBe('再来一轮');
   });
 
   it('renders empty state cleanly when nothing is due', async () => {

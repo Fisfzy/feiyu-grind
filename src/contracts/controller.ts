@@ -112,6 +112,8 @@ export interface ExportLessonNotesResult {
   readonly path: string;
 }
 
+export type AnswerChoice = number | readonly number[] | null;
+
 export interface GrindController {
   createCourse(input: CreateCourseInput, signal?: AbortSignal): Promise<CreateCourseResult>;
   answerIntake(
@@ -133,10 +135,10 @@ export interface GrindController {
     courseId: CourseId,
     lessonId: string,
     quizNo: number,
-    answers: readonly (number | null)[],
+    answers: readonly AnswerChoice[],
     signal?: AbortSignal,
   ): Promise<ControllerOperationResult>;
-  answerRecall(cardId: string, choice: number, signal?: AbortSignal): Promise<RecallAnswerResult>;
+  answerRecall(cardId: string, choice: AnswerChoice, signal?: AbortSignal): Promise<RecallAnswerResult>;
   exportLessonNotes(courseId: CourseId, lessonId: string, signal?: AbortSignal): Promise<ExportLessonNotesResult>;
   /**
    * Typed domain sub-controller lookup for full-version extensions (course admin,
@@ -188,10 +190,10 @@ export interface GrindServicePorts {
     courseId: CourseId,
     lessonId: string,
     quizNo: number,
-    answers: readonly (number | null)[],
+    answers: readonly AnswerChoice[],
     call: CourseCallContext,
   ): Promise<{ readonly revision: number }>;
-  answerRecall(cardId: string, choice: number, call: StandaloneCallContext): Promise<RecallAnswerResult>;
+  answerRecall(cardId: string, choice: AnswerChoice, call: StandaloneCallContext): Promise<RecallAnswerResult>;
   exportLessonNotes(courseId: CourseId, lessonId: string, call: CourseCallContext): Promise<ExportLessonNotesResult>;
 }
 

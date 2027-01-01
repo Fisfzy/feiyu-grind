@@ -84,6 +84,8 @@ describe('tutor_* MCP tools and diagnostic knowledge graph', () => {
     harness = await createCourseHarness();
     const courseId = await setupDiagnosticCourse();
 
+    const updates: CourseId[] = [];
+    harness.events.subscribe('course:updated', event => updates.push(event.courseId));
     const intake = await harness.callTool(courseId, 'tutor_intake', { background: '学过微积分，没学过线性代数' });
     expect(intake.data.ok).toBe(true);
     expect(intake.data.recorded).toEqual(['background']);
@@ -115,6 +117,7 @@ describe('tutor_* MCP tools and diagnostic knowledge graph', () => {
       intent: 'self rate baseline',
     });
     expect(q1.isError).toBe(false);
+    expect(updates).toEqual([courseId, courseId, courseId]);
     const probeId = q1.data.probeId as string;
 
     const concurrent = await harness.callTool(courseId, 'tutor_ask', {

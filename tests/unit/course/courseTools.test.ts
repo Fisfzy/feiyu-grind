@@ -44,7 +44,10 @@ describe('course_* MCP tools', () => {
     harness = await createCourseHarness();
     const h = harness;
     const id = await buildOpenLesson(h);
-    expect(await h.listTools(id)).not.toContain('course_work');
+    expect(await h.listTools(id)).toContain('course_work');
+    const disabled = await h.callTool(id, 'course_work', { lesson: 'l1', verdict: 'right', say: '很好。' });
+    expect(disabled.isError).toBe(true);
+    expect(disabled.data.error).toContain('Homework is disabled');
     await h.module.course.switchWork(id, true);
     expect(await h.listTools(id)).toContain('course_work');
     const multi = { question: '哪些是偶数？', options: ['二', '三', '四'], answer: ['二', '四'], why: '能被二整除。' };

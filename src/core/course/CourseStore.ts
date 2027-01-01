@@ -16,7 +16,7 @@ import { draftOf } from '@/core/model/book/pick';
 import { moved as moveExamQuestion } from '@/core/model/book/sort';
 import type { DraftBook } from '@/core/model/book/textbook';
 import type { CourseBook } from '@/core/model/book/types';
-import { circuitProblems } from '@/core/model/circuit/quiz';
+import { workFigureProblems } from '@/core/model/circuit/quiz';
 import { addLessons } from '@/core/model/course/add';
 import { wantsGauge } from '@/core/model/course/gauge';
 import { requestedQuiz } from '@/core/model/course/guide';
@@ -27,7 +27,7 @@ import type { LessonEdit, PlanArgs, QuizArgs } from '@/core/model/course/schema'
 import { BasicsSchema, CourseSchema, MAX_LESSONS, MAX_ROUNDS, QuizSchema, WaySchema } from '@/core/model/course/schema';
 import { WorkSchema } from '@/core/model/course/schema';
 import type { Course, CourseKind, CourseSource, CourseView, LessonView, PlanLesson, Quiz, Told } from '@/core/model/course/types';
-import { isNewcomer, waysOf } from '@/core/model/course/types';
+import { isNewcomer } from '@/core/model/course/types';
 import { tidyUnits, UNIT_FREE } from '@/core/model/course/units';
 import { takesWork, type Work } from '@/core/model/course/work';
 import { tellingsOf } from '@/core/model/lecture/tellings';
@@ -370,11 +370,11 @@ export class CourseStore {
     });
   }
 
-  setWay(sessionId: string, change: { way?: string | undefined; learn?: string | undefined }): Promise<CourseDetail> {
-    const clean: { way?: string; learn?: string } = {};
-    if (change.way !== undefined && change.way !== null) clean.way = parseInput(WaySchema, change.way);
-    if (change.learn !== undefined && change.learn !== null) clean.learn = parseInput(WaySchema, change.learn);
-    return this.patch(sessionId, ({ course }) => ({ ...waysOf(course), ...clean }));
+  setWay(sessionId: string, change: { way?: string | null | undefined; learn?: string | null | undefined }): Promise<CourseDetail> {
+    return this.patch(sessionId, () => ({
+      ...(change.way !== undefined ? { way: change.way === null ? undefined : parseInput(WaySchema, change.way) } : {}),
+      ...(change.learn !== undefined ? { learn: change.learn === null ? undefined : parseInput(WaySchema, change.learn) } : {}),
+    }));
   }
 
   setBasics(sessionId: string, basics: Told[], ways: { way?: string | undefined; learn?: string | undefined } = {}, signal?: AbortSignal): Promise<CourseDetail> {
@@ -575,7 +575,7 @@ export class CourseStore {
     return this.patch(sessionId, () => ({ checking: { lessonId, pauses }, quizRequest: undefined }));
   }
 
-  addQuiz(sessionId: string, args: QuizArgs, signal?: AbortSignal): Promise<{ detail: CourseDetail; quiz: Quiz }> {
+  addQuiz(sessionId: string, args: QuizArgs, signal?: AbortSignal): Promise<{ detail: CourseDetail; quiz: Quiz; workSaved: boolean }> {
     return this.write(async () => {
       const cleanQuestions = readable(args.questions);
       const current = await this.deps.courses.load(sessionId as CourseId, signal);
@@ -606,7 +606,7 @@ export class CourseStore {
       if (setsWork) {
         if (circuit && drawing) problems.push('Choose either work_circuit or work_figure.');
         if (drawing) problems.push(...drawn.problems.map(text => 'work_' + text));
-        else problems.push(...circuitProblems({ question: work, circuit, options: [], answer: '' }).map(text => 'work_circuit: ' + text));
+        else problems.push(...workFigureProblems(work, circuit).map(text => 'work_circuit: ' + text));
       }
       if (problems.length) throw new GrindError('validation', problems.join('; '));
       const requestKey = sessionId + ':' + args.lesson;
@@ -649,7 +649,7 @@ export class CourseStore {
       const detail = await this.buildDetail(courseSnap.value, courseRevision, signal);
       this.deps.events?.emit('quiz:updated', { courseId: sessionId as CourseId, lessonId: args.lesson, quizNo: no, revision: quizSnap.revision });
       this.emitCourse(sessionId, courseRevision, 'tool');
-      return { detail, quiz };
+      return { detail, quiz, workSaved: !!homework };
     });
   }
 

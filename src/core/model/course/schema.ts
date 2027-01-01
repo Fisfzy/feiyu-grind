@@ -7,7 +7,7 @@ import { Selection } from '../book/textbook.js'
 import type { CourseBook } from '../book/types.js'
 import { BOOK_ID, MAX_BOOKS, MAX_PAGES } from '../book/types.js'
 import { quizModels } from '../circuit/plan.js'
-import { CircuitSchema } from '../circuit/schema.js'
+import { BoardCircuitSchema } from '../circuit/schema.js'
 import { ActionSchema } from '../lecture/schema.js'
 import { LocaleSchema, SAFE_KEY } from '../schema.js'
 import type { Figure } from './figure.js'
@@ -147,13 +147,13 @@ const Drawing = z.preprocess((value) => { if (typeof value !== 'string') return 
 
 export const QuizSchema: z.ZodType<Quiz> = z.object({
   v: z.literal(1), sessionId: Key, lessonId: LessonId, no: z.number().int().positive(), createdAt: z.string(),
-  questions: z.array(z.object({ question: z.string(), circuit: CircuitSchema.optional(), lab: LabFigureSchema.optional(), figure: FigureSchema.optional(), options: z.array(z.string()), right: PickedSchema, why: z.string(), point: z.number().int().positive().optional(), pause: PauseId.optional(), like: QuestionId.optional(), kept: z.boolean().optional(), older: z.object({ lesson: LessonId, point: z.number().int().positive() }).optional() })).min(1),
+  questions: z.array(z.object({ question: z.string(), circuit: BoardCircuitSchema.optional(), lab: LabFigureSchema.optional(), figure: FigureSchema.optional(), options: z.array(z.string()), right: PickedSchema, why: z.string(), point: z.number().int().positive().optional(), pause: PauseId.optional(), like: QuestionId.optional(), kept: z.boolean().optional(), older: z.object({ lesson: LessonId, point: z.number().int().positive() }).optional() })).min(1),
   answers: z.array(PickedSchema.nullable()), times: z.array(z.string()).optional(), answeredAt: z.string().optional(),
 })
 
 const Before = z.strictObject({ title: z.string().trim().min(1).max(80), why: z.string().trim().min(1).max(200) })
 export const WorkSchema: z.ZodType<Work> = z.object({
-  v: z.literal(1), sessionId: Key, lessonId: LessonId, createdAt: z.string(), question: z.string(), circuit: CircuitSchema.optional(), figure: FigureSchema.optional(), skippedAt: z.string().optional(), bridge: z.enum(['yes', 'no']).optional(),
+  v: z.literal(1), sessionId: Key, lessonId: LessonId, createdAt: z.string(), question: z.string(), circuit: BoardCircuitSchema.optional(), figure: FigureSchema.optional(), skippedAt: z.string().optional(), bridge: z.enum(['yes', 'no']).optional(),
   turns: z.array(z.object({
     at: z.string(), lines: z.array(z.string()), stuck: z.boolean().optional(),
     review: z.object({ at: z.string(), verdict: z.enum(VERDICTS), line: z.number().int().nonnegative().optional(), say: z.string(), cause: z.string().optional(), before: Before.optional() }).optional(),
@@ -198,7 +198,7 @@ const Answer = z.string().trim().min(1).max(120)
 export const QuizArgsSchema = z.strictObject({
   lesson: LessonId,
   questions: z.array(z.strictObject({
-    question: z.string().trim().min(1).max(400), options: Options, circuit: CircuitSchema.optional(), lab: LabFigureSchema.optional(), figure: Drawing.optional(),
+    question: z.string().trim().min(1).max(400), options: Options, circuit: BoardCircuitSchema.optional(), lab: LabFigureSchema.optional(), figure: Drawing.optional(),
     /** 有好几项都对的，写成一组。 */
     answer: z.union([Answer, z.array(Answer).min(1).max(5)], '"answer" is the right option, copied exactly, or the list of all right options when several are right'), why: z.string().trim().min(1).max(400),
     /** 考的是这一节的第几个知识点。 */
@@ -213,7 +213,7 @@ export const QuizArgsSchema = z.strictObject({
   /** 课后写过程的那道题。 */
   work: z.string().trim().min(1).max(1200).optional(),
   /** 那道题的图：电路图，或者白板上那套图。 */
-  work_circuit: CircuitSchema.optional(), work_figure: Drawing.optional(),
+  work_circuit: BoardCircuitSchema.optional(), work_figure: Drawing.optional(),
 })
 export type QuizArgs = z.infer<typeof QuizArgsSchema>
 /** 看完学习者写的过程。 */

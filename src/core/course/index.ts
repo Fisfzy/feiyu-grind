@@ -2,6 +2,7 @@ import type { Vault } from 'obsidian';
 
 import type { GrindServicePorts } from '@/contracts/controller';
 import type { PartialGrindDomainMap } from '@/contracts/controllerDomains';
+import { GrindError } from '@/contracts/errors';
 import type { GrindEventBus } from '@/contracts/events';
 import type { CourseId } from '@/contracts/ids';
 import type { Logger } from '@/contracts/logger';
@@ -19,7 +20,7 @@ import type { VaultHost } from '@/platform/vault';
 import { createVaultRepositories, resolveVault } from '@/platform/vault';
 import type { VaultRepositories } from '@/platform/vault/VaultRepositories';
 
-import { CourseService } from './CourseService';
+import { CourseService, type CourseServiceHooks } from './CourseService';
 import { CourseStore } from './CourseStore';
 import type { CoursePromptBridge } from './prompt';
 import { TutorService } from './TutorService';
@@ -41,7 +42,7 @@ export * from './tutorOps';
 export * from './TutorService';
 export * from './work';
 
-export interface CourseLearningModuleOptions {
+export interface CourseLearningModuleOptions extends CourseServiceHooks {
   readonly root?: string;
   readonly paths?: VaultPaths;
   readonly repositories?: VaultRepositories;
@@ -91,6 +92,7 @@ export function createCourseLearningModule(host: VaultHost, options: CourseLearn
     ...(options.random ? { random: options.random } : {}),
   });
   const tutor = new TutorService({
+    ...(options.events ? { events: options.events } : {}),
     goals: repos.goals,
     sessionLinks: repos.sessionLinks,
     conceptMaps: repos.conceptMaps,
@@ -117,6 +119,10 @@ export function createCourseLearningModule(host: VaultHost, options: CourseLearn
     },
   });
   const course = new CourseService({
+    ...(options.lectureService && { lectureService: options.lectureService }),
+    ...(options.bindActiveLesson && { bindActiveLesson: options.bindActiveLesson }),
+    ...(options.onBooksAttached && { onBooksAttached: options.onBooksAttached }),
+    ...(options.prepareNext && { prepareNext: options.prepareNext }),
     store,
     tutor,
     recall,
@@ -151,15 +157,14 @@ export function createCourseLearningModule(host: VaultHost, options: CourseLearn
         description: WORK_DESCRIPTION,
         inputSchema: WorkArgsSchema,
         async execute({ lesson, ...review }, { courseId, signal }) {
+          const { course: current } = await store.need(courseId, signal);
+          if (!wantsWork(current) && !current.works?.length) {
+            throw new GrindError('conflict', 'Homework is disabled for this course and there is no work to review.');
+          }
           const detail = await store.changeWork(courseId, lesson, work => reviewed(work, review, options.now?.().toISOString()), signal, 'tool');
-          return { ok: true, lesson, title: store.needLesson(detail.view, lesson).title, verdict: review.verdict };
+          return { ok: true, lesson, title: store.needLesson(detail.view, lesson).title, verdict: review.verdict, next: await course.getHint(courseId) };
         },
-      }), {
-        visibleWhen: ({ courseId }) => {
-          const current = store.getCachedCourse(courseId);
-          return !!current && (wantsWork(current) || !!current.works?.length);
-        },
-      });
+      }));
       const dispose = () => { disposeWork(); disposeBase(); };
       toolDisposers.push(dispose);
       return dispose;

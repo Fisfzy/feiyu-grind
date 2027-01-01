@@ -1,6 +1,5 @@
 import { questionOf } from '@/core/model/book/exam';
-import { copyCircuit } from '@/core/model/circuit/plan';
-import { circuitProblems } from '@/core/model/circuit/quiz';
+import { circuitProblems, questionCircuit } from '@/core/model/circuit/quiz';
 import { readoutProblems, saveFigure } from '@/core/model/circuit/readout';
 import { isWalk } from '@/core/model/course/gauge';
 import { namedOnce } from '@/core/model/course/once';
@@ -40,11 +39,9 @@ export function quizProblems({ course }: CourseView, lesson: LessonView, questio
   });
   if (questions.length < 2 && !isWalk(lesson)) problems.push('give at least 2 questions');
   questions.forEach((q, i) => {
-    // The local circuit checker compares a single numeric reading to the key.
-    const single = { ...q, answer: typeof q.answer === 'string' ? q.answer : '' };
     const issues = q.figure ? figureProblems(q, readFigure(q.figure))
-      : q.lab ? (Array.isArray(q.answer) ? ['A lab reading needs one numeric answer'] : readoutProblems(single))
-        : circuitProblems(single);
+      : q.lab ? (Array.isArray(q.answer) ? ['A lab reading needs one numeric answer'] : readoutProblems({ ...q, answer: q.answer }))
+        : circuitProblems(q);
     problems.push(...issues.map(text => `question ${i + 1}: ${text}`));
   });
   if (!problems.length) problems.push(...wrongQuiz(questions));
@@ -72,7 +69,7 @@ export function asked(
       question,
       ...(figure ? { figure } : {}),
       ...(lab ? { lab: saveFigure(lab) } : {}),
-      ...(circuit ? { circuit: copyCircuit(circuit) } : {}),
+      ...(circuit ? { circuit: questionCircuit(circuit) } : {}),
       options,
       right: typeof answer === 'string' ? options.indexOf(answer) : answer.map(one => options.indexOf(one)).sort((a,b) => a-b),
       why,

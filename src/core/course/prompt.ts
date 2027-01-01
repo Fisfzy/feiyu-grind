@@ -7,7 +7,7 @@ import { minutesOf, placed } from '@/core/model/course/gauge';
 import { wantsGauge } from '@/core/model/course/gauge';
 import { isSprint, sprintMinutes } from '@/core/model/course/sprint';
 import type { CourseSource, CourseView, LessonView } from '@/core/model/course/types';
-import { localDay } from '@/core/model/course/types';
+import { isNewcomer, localDay } from '@/core/model/course/types';
 import { takesWork, workLines } from '@/core/model/course/work';
 
 export interface CoursePromptOptions {
@@ -91,13 +91,13 @@ export function materialPromptBlock(view: CourseView, extras?: SourceExtras): st
   const { source } = view.course;
   if (!source && !extras?.text) return '';
   const parts: string[] = [];
-  if (source?.kind === 'file' && source.path) {
+  const quoted = extras?.text?.trim();
+  if (!quoted && source?.kind === 'file' && source.path) {
     parts.push(say(view, `材料是这个文件，请先读一遍：\`${source.path}\``, `The material is this file. Please read it first: \`${source.path}\``));
   }
-  const quoted = extras?.text?.trim();
   if (quoted) {
     parts.push(
-      `${say(view, '我想弄懂的资料内容如下：', 'The material I want to understand is below:')}\n<study-material>\n${quoted}\n</study-material>\n${DATA_ONLY_NOTE[view.course.locale]}`,
+      `${say(view, '请直接使用下方标签中的学习资料，需要查阅所附教材时用 book_read。', 'Use the study material in the tags below directly. Use book_read for attached books.')}\n<study-material>\n${quoted}\n</study-material>\n${DATA_ONLY_NOTE[view.course.locale]}`,
     );
   }
   return parts.length ? `\n\n${parts.join('\n\n')}` : '';
@@ -187,10 +187,13 @@ export function carryOnPrompt(view: CourseView, running: boolean): string | unde
   const { sessionId: _sessionId, gauge, intakeSkippedAt } = view.course;
   void _sessionId;
   if (view.phase === 'gauging') {
-    if (gauge || running) return undefined;
+    if (gauge?.blocks.length || running) return undefined;
     return say(view, '先每一块出一道题，只问第一步做什么，看看我还记得多少。', 'First ask me one question per block, only about the first step, to see how much I still remember.');
   }
   if (view.phase !== 'planning') return undefined;
+  if (gauge && view.course.kind === 'review' && isNewcomer(view.course)) {
+    return say(view, '我从没学过这门课，请从基础开始排课。', 'I have never studied this subject. Plan from the basics.');
+  }
   if (gauge) return gaugeResultPrompt(view);
   return intakeSkippedAt
     ? say(view, '剩下的摸底问题先跳过，请按已有回答排课。', 'Skip the remaining questions. Plan from the answers I gave.')

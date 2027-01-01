@@ -31,6 +31,7 @@ export interface QuizSectionOptions {
   readonly ctx: CourseViewContext;
   readonly state: QuizSectionState;
   readonly onChanged: () => Promise<void> | void;
+  readonly onOpenChat?: () => void;
   readonly onLessonChange?: (lessonId: string) => void;
 }
 
@@ -102,6 +103,7 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
   const answered = item.right !== undefined || idx < quiz.answered;
 
   const askDirectly = (entry: QuizItem): Promise<unknown> => {
+    options.onOpenChat?.();
     const correct = textOf(entry.options, entry.right);
     const chosen = textOf(entry.options, entry.chosen) || copy.unsure;
     const source = hasPicture(entry) ? ' [' + pictureLine(entry) + ']' : '';
@@ -121,8 +123,7 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
     index: idx, total: quiz.items.length, selected: state.selectedChoice,
     onSelect: (choice) => { state.selectedChoice = choice; },
     onSubmit: async (chosen) => {
-      if (item.multi) await ctx.service.answerQuiz(model.courseId, lessonId, quiz.no, [chosen], ctx.signal, idx);
-      else await ctx.controller.answerQuiz(model.courseId, lessonId, quiz.no, [typeof chosen === 'number' ? chosen : null], ctx.signal);
+      await ctx.controller.answerQuiz(model.courseId, lessonId, quiz.no, [chosen], ctx.signal);
       state.selectedChoice = undefined;
       await onChanged();
     },
@@ -182,8 +183,10 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
         onClick: () => runUiAction({ button: help, statusEl: status, errorEl: alert, signal: ctx.signal, action: () => askDirectly(first) }),
       });
       help.el.setAttribute('data-action', 'quiz-try-one');
-    } else if (model.nextLessonId && model.nextLessonId !== lessonId) {
-      const nextId = model.nextLessonId;
+    }
+    const following = model.lessons[model.lessons.indexOf(lesson) + 1];
+    const nextId = model.nextLessonId && model.nextLessonId !== lessonId ? model.nextLessonId : following?.id;
+    if (nextId) {
       const nextLesson = model.lessons.find((l) => l.id === nextId);
       const nextLessonBtn = ctx.controls.button(actions, ctx.component, {
         text: '',
@@ -195,10 +198,15 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
             errorEl: alert,
             signal: ctx.signal,
             action: async () => {
-              await ctx.controller.openLesson(model.courseId, nextId, ctx.signal);
+              await ctx.service.openLessonAsync(model.courseId, nextId, ctx.signal);
               state.lessonId = undefined;
               options.onLessonChange?.(nextId);
-              ctx.navigate({ kind: 'whiteboard', courseId: model.courseId, lessonId: nextId });
+              if (nextLesson?.kind === 'test') {
+                if (options.onLessonChange) await onChanged();
+                else ctx.navigate({ kind: 'course', courseId: model.courseId, lessonId: nextId });
+              } else {
+                ctx.navigate({ kind: 'whiteboard', courseId: model.courseId, lessonId: nextId });
+              }
             },
           });
         },

@@ -42,6 +42,7 @@ export interface DiagnosticSectionOptions {
   readonly parent: HTMLElement;
   readonly model: CoursePageModel;
   readonly ctx: CourseViewContext;
+  readonly onOpenChat?: () => void;
   readonly onChanged: () => Promise<void> | void;
 }
 
@@ -66,7 +67,10 @@ export function renderDiagnosticSection(options: DiagnosticSectionOptions): HTML
           statusEl: status,
           errorEl: alert,
           signal: ctx.signal,
-          action: () => ctx.service.startDiagnostic(model.courseId, ctx.signal),
+          action: () => {
+            options.onOpenChat?.();
+            return ctx.service.startDiagnostic(model.courseId, ctx.signal);
+          },
           onDone: onChanged,
         });
       },
@@ -131,7 +135,10 @@ export function renderDiagnosticSection(options: DiagnosticSectionOptions): HTML
               statusEl: status,
               errorEl: alert,
               signal: ctx.signal,
-              action: () => ctx.service.answerProbe(model.courseId, probe.id, { option: optionIndex }, ctx.signal),
+              action: () => {
+                options.onOpenChat?.();
+                return ctx.service.answerProbe(model.courseId, probe.id, { option: optionIndex }, ctx.signal);
+              },
               onDone: onChanged,
             });
           },
@@ -154,7 +161,10 @@ export function renderDiagnosticSection(options: DiagnosticSectionOptions): HTML
             statusEl: status,
             errorEl: alert,
             signal: ctx.signal,
-            action: () => ctx.service.answerProbe(model.courseId, probe.id, { text }, ctx.signal),
+            action: () => {
+              options.onOpenChat?.();
+              return ctx.service.answerProbe(model.courseId, probe.id, { text }, ctx.signal);
+            },
             onDone: onChanged,
           });
         },
@@ -175,7 +185,10 @@ export function renderDiagnosticSection(options: DiagnosticSectionOptions): HTML
           statusEl: status,
           errorEl: alert,
           signal: ctx.signal,
-          action: () => ctx.service.endDiagnosis(model.courseId, ctx.signal),
+          action: () => {
+            options.onOpenChat?.();
+            return ctx.service.endDiagnosis(model.courseId, ctx.signal);
+          },
           onDone: onChanged,
         });
       },
@@ -251,7 +264,10 @@ export function renderDiagnosticSection(options: DiagnosticSectionOptions): HTML
             statusEl: status,
             errorEl: alert,
             signal: ctx.signal,
-            action: () => ctx.service.confirmBlueprint(model.courseId, latest.rev, ctx.signal),
+            action: () => {
+              options.onOpenChat?.();
+              return ctx.service.confirmBlueprint(model.courseId, latest.rev, ctx.signal);
+            },
             onDone: onChanged,
           });
         },

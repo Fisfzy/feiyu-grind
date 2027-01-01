@@ -7,7 +7,7 @@ export const design = createDesignKit();
 
 export function renderPageBar(host: HTMLElement, options: Omit<StudyBarRenderOptions, 'design'>): HTMLElement {
   const bar = renderStudyBar(host, { ...options, design });
-  // The course and recall routes have no embedded chat pane.
+  // Course pages provide their own tutor toggle. Recall has no chat pane.
   bar.querySelector('[data-dt2-action="toggle-chat"]')?.remove();
   return bar;
 }
