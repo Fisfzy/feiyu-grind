@@ -19,8 +19,9 @@ export const catalog = [...math, ...supplements, ...numbers, ...bio, ...cs, ...z
 export const chapterCard = (book: Title, topic: string | undefined): Title => biologyChapter(forChapter(book, topic), topic)
 
 const levels = ['middle', 'high', 'college', 'advanced', 'unspecified'] as const
-const normalize = (text: string): string => text.normalize('NFKC').toLowerCase().replace(/[\s-]+/g, ' ')
-const terms = [...Object.entries(topics), ...Object.entries(asked)].flatMap(([key, words]) => words.map((word) => ({ key, word: normalize(word) })))
+const normalize = (text: string): string => text.normalize('NFKC').replace(/[\s-]+/g, ' ')
+const terms = [...Object.entries(topics), ...Object.entries(asked)].flatMap(([key, words]) => words.map((word) => ({ key, word: normalize(word).toLowerCase() })))
+const acronyms = new Map(terms.filter(({ word }) => /^[a-z]{2,4}$/.test(word)).map(({ key, word }) => [word.toUpperCase(), key]))
 
 /** 量子力学包含力学；先保留完整的名字。多个独立主题时取后面点明的小节。 */
 export function topicOf(text: string): string | undefined {
@@ -33,12 +34,22 @@ export function topicOf(text: string): string | undefined {
 
 function findTopic(text: string): string | undefined {
   // 「行列式的几何意义」问的不是几何
-  const input = text.replace(/几何意义|物理意义|geometric meaning/g, '')
+  const input = text.toLowerCase().replace(/几何意义|物理意义|geometric meaning/g, '')
   const all = terms.flatMap(({ key, word }) => {
     const at = input.indexOf(word)
     if (at < 0 || (/^[a-z]/.test(word) && /[a-z]/.test(input[at - 1] ?? '')) || (/[a-z]$/.test(word) && /[a-z]/.test(input[at + word.length] ?? ''))) return []
     return [{ key, at, end: at + word.length }]
   })
+  // Explain 里的 ai 会挡住后面的 AI。没找到主题时，只补认单独写出的大写缩写。
+  if (!all.length) {
+    const words = text.split(' ')
+    for (let i = words.length - 1; i >= 0; i--) {
+      const name = words[i]!.replace(/\.$/, '')
+      if (name === 'ML' && /\d$/.test(words[i - 1] ?? '')) continue
+      const key = acronyms.get(name)
+      if (key) return key
+    }
+  }
   // 「减数分裂」里没有「数分」，「核函数」问的不是函数
   const hits = all.filter((one) => !all.some((other) => other.at <= one.at && other.end >= one.end && other.end - other.at > one.end - one.at))
   // 通用学科名不覆盖具体知识点，包括「线性代数，数学大一」。
@@ -47,18 +58,19 @@ function findTopic(text: string): string | undefined {
   return (specific.length ? specific : hits).sort((a, b) => b.end - a.end || a.at - b.at)[0]?.key
 }
 
-function context(course: Course): string {
+type Learner = Pick<Course, 'topic' | 'kind' | 'locale' | 'basics' | 'rounds'>
+function context(course: Learner): string {
   const answers = [...(course.basics ?? []).map(({ answer }) => answer), ...course.rounds.flatMap(({ answers }) => answers ?? [])]
   return [course.topic, ...answers].join(' ')
 }
 
-export function wantsBooks(course: Course): boolean {
+export function wantsBooks(course: Learner): boolean {
   const text = context(course)
   return !/不用书|不需要(书|教材)|without a (text)?book|skip the (text)?book/i.test(text) &&
     /无教材|没带(书|教材)|手里没书|没(有)?(合适的|自己的|指定的)?(教材|教科书|课本|书)|帮我(找|选|推荐)(一?本|教材|书)|推荐(教材|一本书)|还没有[，, ]*等你推荐|no (text)?book|don['’]t have (a |any )?(text)?books?|(?:recommend|find) (me )?a (text)?book/i.test(text)
 }
 
-export function profile(course: Course) {
+export function profile(course: Learner) {
   const text = context(course)
   const first = isNewcomer(course) || /零基础|没基础|入门|初学|刚开始|从零|听说过|beginner|heard (of|a little)|first time|from scratch/i.test(text)
   const quick = course.kind === 'short' || /今天|明天|十五分钟|半小时|一两个小时|today|tomorrow|half an hour|an hour or two|15 min/i.test(text)
@@ -72,7 +84,7 @@ export function profile(course: Course) {
   return { level: levels[level], pace, language, first }
 }
 
-export function recommend(course: Course, topic = topicOf(course.topic)): SelectionState {
+export function recommend(course: Learner, topic = topicOf(course.topic)): SelectionState {
   const { level, pace, language, first } = profile(course)
   const text = context(course)
   const score = (book: Title): number => {

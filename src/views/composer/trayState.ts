@@ -10,6 +10,7 @@
 import type { CourseKind } from '../../contracts/controller';
 import type { GrindLocale } from '../../contracts/settings';
 import { countPages, MAX_SPANS, mergeSpans, shortName } from '../../core/model/book/types';
+import type { GrindPrefill } from '../home/intake';
 import { composerText } from './text';
 import type { ComposerBookItem, ComposerBookRole, ComposerPageSpan, ComposerTicked, ComposerTocNode } from './types';
 
@@ -221,6 +222,7 @@ export function goalOf(locale: GrindLocale, topic: string, books: readonly Compo
 /* ------------------------------------------------------------- the tray itself */
 
 export interface ComposerDraft {
+  readonly background?: string;
   readonly kind: CourseKind;
   /** The learner picked the kind themselves, so it is not changed for them. */
   readonly chosen: boolean;
@@ -273,6 +275,16 @@ export class ComposerStore {
   setLocale(locale: GrindLocale): void {
     if (locale === this.locale) return;
     this.locale = locale;
+    this.emit();
+  }
+
+  prefillTopic({ topic, background }: GrindPrefill): void {
+    this.draft = { kind: 'short', chosen: false, topic, background: background.slice(0, TOPIC_MAX) };
+    this.emit();
+  }
+
+  setBackground(value: string): void {
+    this.draft = { ...this.draft, background: value.slice(0, TOPIC_MAX) };
     this.emit();
   }
 

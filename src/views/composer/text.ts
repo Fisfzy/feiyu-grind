@@ -6,6 +6,8 @@ import type { ComposerBookKind } from './types';
 const zh = {
   newHeading: '今天想学点什么？',
   topic: '想学什么',
+  requirements: '要求（选填）',
+  requirementsPlaceholder: '比如：我零基础，想这周每天学半小时，能认出校园里的常见植物',
   topicPlaceholders: { short: '想弄懂什么？比如：CPU 是怎么从内存里取数据的', long: '想学会什么？比如：从零开始学 Python', review: '要考什么？比如：明天考高数，极限和导数', paper: '先把论文放进来，PDF、Word 都行' },
   switchLabel: '怎么学',
   material: { 'vault-note': '照着这篇笔记学', selection: '照着选中的几段学', folder: '照着这个文件夹学', text: '照着一段回答学' } satisfies Record<CourseSource['type'], string>,
@@ -93,6 +95,8 @@ export type ComposerCopy = typeof zh
 const en: ComposerCopy = {
   newHeading: 'What do you want to learn today?',
   topic: 'What to learn',
+  requirements: 'Requirements (optional)',
+  requirementsPlaceholder: 'I am a beginner, can study 30 minutes a day this week, and want to identify common campus plants',
   topicPlaceholders: { short: 'What do you want to understand? e.g. how a CPU reads data from memory', long: 'What do you want to learn? e.g. Python from scratch', review: 'What is the exam about? e.g. calculus tomorrow: limits and derivatives', paper: 'Add the paper first, as a PDF or Word file' },
   switchLabel: 'How to learn',
   material: { 'vault-note': 'Based on this note', selection: 'Based on the selected text', folder: 'Based on this folder', text: 'Based on an answer' },

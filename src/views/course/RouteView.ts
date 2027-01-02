@@ -6,6 +6,7 @@ import { unitsOf } from '@/core/model/course/units';
 import { isHandedIn, lastTurn } from '@/core/model/course/work';
 import { ROUTE_RULES } from '@/core/model/rules';
 import { createLine } from '@/views/design/words';
+import { handleRenameKey, renameButton, renameInput } from '@/views/home/title';
 import { createDiv, createEl, createSpan } from '@/views/shared/dom';
 
 import type { CourseViewContext } from './context';
@@ -31,6 +32,7 @@ export interface RouteSectionOptions {
   readonly state: RouteSectionState;
   readonly onChanged: () => Promise<void> | void;
   readonly preferences?: HTMLElement;
+  readonly onRename?: (title: string | null) => void;
   readonly onSelectLesson?: (lessonId: string | undefined) => void;
 }
 
@@ -53,10 +55,36 @@ export function renderRouteSection(options: RouteSectionOptions): HTMLElement {
   }
 
   const header = root.appendChild(createEl('header', { className: 'dt2-route-head' }, doc));
-  header.append(design.createCover(doc, model.title));
+  header.append(design.createCover(doc, model.topic));
   const heading = header.appendChild(createDiv({}, doc));
   heading.append(createEl('p', { className: 'dt2-route-kind', text: copy.routeTitle }, doc));
-  heading.appendChild(createEl('h1', {}, doc)).append(createLine(doc, model.title));
+  const title = heading.appendChild(createDiv({ className: 'dt2-route-title' }, doc));
+  const name = title.appendChild(createEl('h1', {}, doc));
+  name.append(createLine(doc, model.title));
+  const { onRename } = options;
+  if (onRename && !model.study.deletedAt) {
+    const pencil = title.appendChild(renameButton(doc, design, copy.rename, true));
+    const input = renameInput(doc, model.study, copy.rename);
+    const finish = (save: boolean): void => {
+      // Replacing the focused input can itself cause blur. Settle before removing it.
+      if (!editing) return;
+      editing = false;
+      const value = input.value.trim();
+      title.replaceChildren(name, pencil);
+      if (save && value !== model.title) onRename(value || null);
+      else if (!save) pencil.focus();
+    };
+    let editing = false;
+    scope.registerDomEvent(pencil, 'click', () => {
+      editing = true;
+      input.value = model.title;
+      title.replaceChildren(input);
+      input.focus();
+      input.select();
+    });
+    scope.registerDomEvent(input, 'keydown', (event) => handleRenameKey(event, finish));
+    scope.registerDomEvent(input, 'blur', () => finish(true));
+  }
   const summary = createDiv({ className: 'dsh-grind-route-summary dt2-muted' }, doc);
   const minutes = model.schedule?.totalMinutes ?? model.lessons.reduce((s, l) => s + l.minutes, 0);
   summary.textContent = model.locale === 'zh' ? `${model.lessons.length} 节 · 约 ${minutes} 分钟` : `${model.lessons.length} lessons · about ${minutes} min`;

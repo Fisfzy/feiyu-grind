@@ -9,6 +9,7 @@ import type { DesignKit } from '../design/contracts';
 import { buzzOnTap } from '../shared/press';
 import { AboutBar } from './aboutBar';
 import { callVoid, make, onClick, runTask } from './dom';
+import type { GrindPrefill } from './intake';
 import { RecallTeaser, recallTeaserVisible, Resume } from './resumeAndRecall';
 import { SampleCard } from './sampleCard';
 import { JustRemoved, Shelf } from './shelf';
@@ -56,6 +57,7 @@ export class DshHomeView extends ObsidianComponent {
 
   private composerHost: HTMLElement | null = null;
   private composerHandle: HomeComposerSlotResult | null = null;
+  private pendingIntake: GrindPrefill | undefined;
   private composerBusy = false;
   private draftHasText = false;
   private sampled = false;
@@ -229,6 +231,16 @@ export class DshHomeView extends ObsidianComponent {
     super.onunload();
   }
 
+  /** Opening Home may still be waiting for its first list of courses. Consume the latest command once. */
+  prefillTopic(intake: GrindPrefill): void {
+    if (this.disposed) return;
+    if (!this.composerHandle) {
+      this.pendingIntake = intake;
+      return;
+    }
+    this.composerHandle.prefillTopic?.(intake);
+  }
+
   /** Called after closing the sample through “换我说一个主题”. */
   finishSample(): void {
     if (this.disposed) return;
@@ -383,6 +395,11 @@ export class DshHomeView extends ObsidianComponent {
     if (latest || this.sampled) nodes.push(this.sampleAgainBtn);
     nodes.push(this.creditEl);
     this.syncBodyChildren(nodes);
+    if (this.pendingIntake && this.composerHandle) {
+      const intake = this.pendingIntake;
+      this.pendingIntake = undefined;
+      this.prefillTopic(intake);
+    }
 
     const planning = out.some(({ course }) => course?.phase === 'planning');
     if (planning && this.planningTimer === null && !this.disposed) {

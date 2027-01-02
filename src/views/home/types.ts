@@ -2,6 +2,7 @@ import type { Component } from 'obsidian';
 
 import type { RecallView } from '../../core/model/recall';
 import type { ActivityDay, Arrange, StudyTopic } from '../../core/model/study';
+import type { GrindPrefill } from './intake';
 
 export interface HomeActivitySnapshot {
   readonly firstAt: string | null;
@@ -58,6 +59,7 @@ export interface HomeComposerSlotOptions {
 }
 
 export interface HomeComposerSlotResult {
+  prefillTopic?: (intake: GrindPrefill) => void;
   refresh?: () => void;
   setFirst?: (first: boolean) => void;
   dispose?: () => void;

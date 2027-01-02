@@ -9,6 +9,7 @@ import type { CourseKind, CourseSource } from '../../contracts/controller';
 import type { GrindLocale } from '../../contracts/settings';
 import { COURSE_KINDS } from '../../core/model/course/types';
 import type { DesignIconName, DesignKit } from '../design/contracts';
+import type { GrindPrefill } from '../home/intake';
 import { createDiv, createEl, createSpan } from '../shared/dom';
 import { droppedFolders } from './folder';
 import { PaperPickerComponent } from './paperPicker';
@@ -104,6 +105,7 @@ export class ComposerComponent extends ObsidianComponent {
   private readonly heading: HTMLHeadingElement;
   private readonly form: HTMLFormElement;
   private readonly text: HTMLTextAreaElement;
+  private readonly background: HTMLTextAreaElement;
   private readonly go: HTMLButtonElement;
   private readonly kinds: HTMLFieldSetElement;
   private readonly kindInputs = new Map<CourseKind, HTMLInputElement>();
@@ -164,6 +166,9 @@ export class ComposerComponent extends ObsidianComponent {
     ask.append(this.text, this.go);
     this.lacks = createEl('p', { className: 'dt2-composer-lacks', attrs: { role: 'status' } }, doc);
     this.form.append(ask, this.lacks);
+    this.background = createEl('textarea', {
+      className: 'dt2-composer-brief', attrs: { name: 'background', rows: '2', maxlength: String(TOPIC_MAX) },
+    }, doc);
     this.kinds = createEl('fieldset', { className: 'dt2-kinds' }, doc);
     for (const kind of COURSE_KINDS) {
       const label = createEl('label', { className: 'dt2-kind' }, doc);
@@ -207,6 +212,7 @@ export class ComposerComponent extends ObsidianComponent {
       void this.start();
     });
     this.registerDomEvent(this.text, 'input', () => this.edit(this.text.value));
+    this.registerDomEvent(this.background, 'input', () => this.store.setBackground(this.background.value));
     this.registerDomEvent(this.kinds, 'change', (event) => this.choose(event));
     this.registerDomEvent(this.el, 'click', (event) => this.onClick(event));
     this.registerDomEvent(this.el, 'dragenter', this.catches.dragenter);
@@ -241,6 +247,15 @@ export class ComposerComponent extends ObsidianComponent {
     this.render();
   }
 
+  prefillTopic({ topic, background }: GrindPrefill): void {
+    this.trouble = undefined;
+    this.showHint = false;
+    const source = this.actions.getActiveNoteSource?.();
+    if (source) this.dismissed = sourceKey(source);
+    this.store.prefillTopic({ topic: oneLine(topic), background });
+    if (this.isLoaded) this.look();
+  }
+
   /** The cursor in the topic box. */
   focus(): void {
     this.text.focus();
@@ -262,6 +277,15 @@ export class ComposerComponent extends ObsidianComponent {
     this.text.setAttribute('aria-label', copy.topic);
     this.text.disabled = this.starting;
     if (this.text.value !== draft.topic) this.text.value = draft.topic;
+    if (draft.background === undefined) {
+      this.background.remove();
+    } else {
+      if (!this.background.parentElement) this.lacks.after(this.background);
+      this.background.placeholder = copy.requirementsPlaceholder;
+      this.background.setAttribute('aria-label', copy.requirements);
+      this.background.disabled = this.starting;
+      if (this.background.value !== draft.background) this.background.value = draft.background;
+    }
     this.go.className = ready ? 'dt2-btn dt2-btn-accent dt2-composer-go' : 'dt2-btn dt2-composer-go';
     this.go.disabled = this.starting;
     this.go.textContent = this.starting ? copy.starting : tray === 'wait' ? copy.books.wait : copy.start;
@@ -313,6 +337,7 @@ export class ComposerComponent extends ObsidianComponent {
       if (payload.source) this.dismissed = sourceKey(payload.source);
       // The course started: the tray is cleared and the topic box is empty again; the way of learning stays
       this.picker.clearFolder();
+      this.picker.clearMaterials();
       this.store.resetAfterStart();
     });
   }
@@ -320,7 +345,11 @@ export class ComposerComponent extends ObsidianComponent {
   private payload(): ComposerStartPayload {
     const { draft, books } = this.store.getSnapshot();
     const source = this.source ?? undefined;
-    return { goal: goalOf(this.locale, draft.topic, books), kind: draft.kind, books: broughtBooks(books), ...(source ? { source } : {}) };
+    const background = draft.background?.trim();
+    return {
+      goal: goalOf(this.locale, draft.topic, books), kind: draft.kind, books: broughtBooks(books),
+      ...(background ? { background } : {}), ...(source ? { source } : {}),
+    };
   }
 
   /** A `.json` course file someone shared, chosen or dropped. */

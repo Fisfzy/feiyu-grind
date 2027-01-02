@@ -258,6 +258,17 @@ describe('home page layout', () => {
     expect(inside('@container dt2-course (max-width: 520px)', `${ROOT} .dt2-verdict > .dt2-btn`).get('grid-column')).toBe('1 / -1');
   });
 
+  it('keeps the shelf pencils visible and the route heading large beside its inline editor', () => {
+    const course = load('dsh-course.css').sheet;
+    const pencil = top(study, ROOT + ' .dt2-topic-actions > .dt2-topic-edit, ' + ROOT + ' .dt2-row-menu > .dt2-btn');
+    expect(Number(pencil.get('opacity'))).toBeGreaterThan(0);
+    expect(top(course, ROOT + ' .dt2-route-head h1').get('font-size')).toBe('24px');
+    expect(top(course, ROOT + ' .dt2-route-title > h1').get('min-width')).toBe('0');
+    expect(top(course, ROOT + ' .dt2-route-title > .dt2-input').get('font-size')).toBe('18px');
+    expect(top(study, ROOT + ' .dt2-web-item > label').get('flex')).toBe('1');
+    expect(top(study, ROOT + ' .dt2-composer-brief').get('resize')).toBe('none');
+  });
+
   it('clamps long titles and keeps the Resume menu visible and editable', () => {
     for (const name of ['.dt2-bar-title', '.dt2-resume-name', '.dt2-bar .dt2-seg-item > span']) {
       expect(top(study, ROOT + ' ' + name).get('text-overflow')).toBe('ellipsis');

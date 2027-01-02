@@ -6,6 +6,7 @@ import { basicBatchOf } from '@/core/course/intake';
 import { skipped, unasked } from '@/core/model/course/level';
 import { saysSprint } from '@/core/model/course/sprint';
 import { createLine } from '@/views/design/words';
+import { courseTitle } from '@/views/home/title';
 import { createDiv, createEl } from '@/views/shared/dom';
 
 import type { CourseViewContext } from './context';
@@ -82,7 +83,7 @@ export function renderIntakeSection(options: IntakeSectionOptions): HTMLElement 
     options.ctx.component.removeChild(scope);
     root.replaceWith(renderIntakeSection(options));
   };
-  const card = grillCard(root, batch.own ? copy.tutorBatchTitle : copy.basicsTitle, model.topic);
+  const card = grillCard(root, batch.own ? copy.tutorBatchTitle : copy.basicsTitle, courseTitle(model));
   if (!batch.own) {
     const plan = model.kind === 'review' ? '排复习。排好' : model.kind === 'paper' ? '定怎么讲。定好' : '排课。排好';
     const ahead = model.locale === 'zh' ? '答完这几题，导师就照着' + plan + '先给你看，你点头才开讲。'

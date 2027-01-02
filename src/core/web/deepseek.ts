@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { SECRET_STORAGE_KEYS } from '../../contracts/settings';
+import type { Ask } from './materials';
 import { type RawSend, requestUrlSend } from './request';
 
 export type WebTrouble = 'no-key' | 'no-balance' | 'busy' | 'refused' | 'failed';
@@ -21,6 +22,7 @@ export interface Hit {
 }
 
 export interface DeepSeekWeb {
+  readonly ask?: Ask;
   ready(): Promise<boolean>;
   search(query: string, signal: AbortSignal): Promise<Hit[]>;
   read(url: string, signal: AbortSignal): Promise<{ readonly title: string; readonly text: string }>;
@@ -35,6 +37,8 @@ export interface DeepSeekWebOptions {
   readonly secretId?: string | undefined;
   readonly getApiKey?: (() => string | null | undefined) | undefined;
   readonly send?: RawSend | undefined;
+  /** Only set when the user has selected a DeepSeek chat model for ranking. */
+  readonly materialsModel?: () => string | undefined;
 }
 
 const API_BASE = 'https://api.deepseek.com';
@@ -87,7 +91,7 @@ export function createDeepSeekWeb(options: DeepSeekWebOptions = {}): DeepSeekWeb
     }
   };
 
-  async function ask<T>(path: 'search' | 'fetch', body: object, shape: z.ZodType<T>, outer: AbortSignal): Promise<T> {
+  async function ask<T>(path: 'search' | 'fetch' | 'chat/completions', body: object, shape: z.ZodType<T>, outer: AbortSignal): Promise<T> {
     const key = apiKey();
     if (!key) throw new DeepSeekError('no-key');
     const signal = AbortSignal.any([outer, AbortSignal.timeout(PATIENCE)]);
@@ -95,7 +99,7 @@ export function createDeepSeekWeb(options: DeepSeekWebOptions = {}): DeepSeekWeb
     let status: number;
     try {
       const response = await send({
-        url: `${API_BASE}/v1/tools/${path}`,
+        url: path === 'chat/completions' ? `${API_BASE}/chat/completions` : `${API_BASE}/v1/tools/${path}`,
         method: 'POST',
         headers: {
           authorization: `Bearer ${key}`,
@@ -125,7 +129,19 @@ export function createDeepSeekWeb(options: DeepSeekWebOptions = {}): DeepSeekWeb
     }
   }
 
+  const choose: Ask = async (system, asked, signal) => {
+    const model = options.materialsModel?.();
+    if (!model) throw new DeepSeekError('failed');
+    const reply = await ask('chat/completions', {
+      model,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: asked }],
+      max_tokens: 4000,
+    }, z.object({ choices: z.array(z.object({ message: z.object({ content: z.string() }) })).nonempty() }), signal);
+    return reply.choices[0]!.message.content;
+  };
+
   return {
+    ...(options.materialsModel ? { ask: choose } : {}),
     async ready() {
       return apiKey() !== undefined;
     },
@@ -133,7 +149,7 @@ export function createDeepSeekWeb(options: DeepSeekWebOptions = {}): DeepSeekWeb
       const { results } = await ask('search', { type: 'text', query, count: COUNT, need_content: true }, Found, signal);
       return results.flatMap(({ title, url, snippet, summary, content, date }) =>
         /^https?:\/\//i.test(url)
-          ? [{ title: title.trim() || url, url, about: (snippet || summary).trim(), text: content, ...(date ? { date } : {}) }]
+          ? [{ title: title.trim() || url, url: url.replace(/#\d+$/, ''), about: (snippet || summary).trim(), text: content, ...(date ? { date } : {}) }]
           : [],
       );
     },

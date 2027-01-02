@@ -93,7 +93,9 @@ describe('home AboutBar and About dialog', () => {
     const qr = dialog?.querySelector<HTMLImageElement>('.dt2-about-group img');
     expect(qr?.getAttribute('src')).toContain('group-code.webp');
     expect(qr?.width).toBe(220);
-    expect(dialog?.querySelector('.dt2-about-group')?.textContent).toContain('2027 年 1 月 5 日');
+    expect(dialog?.querySelector('.dt2-about-group')?.textContent).toContain('2027 年 1 月 9 日');
+    expect(qr?.alt).toContain('4 群');
+    expect(dialog?.querySelector('.dt2-about-group')?.textContent).toContain('群已满');
 
     const links = Array.from(dialog?.querySelectorAll<HTMLAnchorElement>('a.dt2-btn') ?? []);
     expect(links.some((a) => a.href.includes('github.com/SenmuuuuW/dsh-Grind'))).toBe(true);
@@ -138,7 +140,7 @@ describe('home AboutBar and About dialog', () => {
   });
 
   it('shows expired QR fallback pointing to GitHub after GROUP_CODE_ENDS', () => {
-    const { bar } = mountAbout({ now: new Date(2027, 0, 6) });
+    const { bar } = mountAbout({ now: new Date(2027, 0, 9) });
     bar.el.querySelector<HTMLButtonElement>('[data-dt2-action="about"]')?.click();
     const dialog = bar.openDialogElement;
     expect(dialog?.querySelector('.dt2-about-group img')).toBeNull();

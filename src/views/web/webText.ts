@@ -3,7 +3,28 @@ import type { WebLocale } from '../../core/web/service';
 const SEARCH_YUAN = 5 / 1000;
 const FETCH_YUAN = 5 / 1000;
 
+interface FinderCopy {
+  readonly open: string;
+  readonly lead: string;
+  readonly ask: string;
+  readonly search: string;
+  readonly searching: string;
+  readonly cost: string;
+  readonly sends: string;
+  readonly kinds: Record<'syllabus' | 'exam', string>;
+  readonly none: Record<'syllabus' | 'exam', string>;
+  readonly missed: Record<'syllabus' | 'exam', string>;
+  readonly unpicked: string;
+  readonly page: string;
+  readonly add: (count: number) => string;
+  readonly full: string;
+  readonly books: string;
+  readonly checked: string;
+  readonly access: Readonly<Record<string, string>>;
+}
+
 export interface WebCopy {
+  readonly find: FinderCopy;
   readonly open: string;
   readonly which: string;
   readonly pick: string;
@@ -36,6 +57,13 @@ export interface WebCopy {
 }
 
 const zh: WebCopy = {
+  find: {
+    open: '找考纲和往年卷', lead: '有考纲和往年卷，哪些是重点才说得准。找不到也能开始，只是重点靠估计。', ask: '学校、课名，或者是什么考试，比如「浙江大学 数据结构 期末」',
+    search: '搜考纲和往年卷', searching: '正在搜和挑…', cost: `搜 2 次约 ${2 * SEARCH_YUAN} 元，从你的 DeepSeek 余额扣，金额以账单为准。搜完用你平时的模型挑一遍，另算。`, sends: '搜的是这两句：',
+    kinds: { syllabus: '考纲', exam: '往年卷' }, none: { syllabus: '没找到合适的考纲。', exam: '没找到合适的往年卷。' }, missed: { syllabus: '考纲没搜成，可以再搜一次，只补这一类。', exam: '往年卷没搜成，可以再搜一次，只补这一类。' },
+    unpicked: '模型没挑成，下面是按来源排的，先点开看看。', page: '这是网页，剪不成题。里面有文件的话，下好再放进来。', add: (count: number): string => (count > 0 ? `放进来（${count} 份）` : '勾了再放进来'), full: '放不下更多了。',
+    books: '教材', checked: '出处核对过，要自己去下载或借', access: { download: '免费 PDF', online: '免费在线看', buy: '要买或借', unknown: '' },
+  },
   open: '照网上的课学',
   which: '想跟哪门课？',
   pick: '挑一门课，或者贴一个网址',
@@ -81,6 +109,13 @@ const zh: WebCopy = {
 };
 
 const en: WebCopy = {
+  find: {
+    open: 'Find a syllabus and past papers', lead: 'With a syllabus and past papers, the tutor can tell what matters most. You can start without them, but the focus will be a guess.', ask: 'School and course, or the exam, such as “AP Chemistry”',
+    search: 'Search for both', searching: 'Searching and choosing…', cost: `2 searches, about ¥${2 * SEARCH_YUAN}, charged to your DeepSeek balance at the current rate. Your usual model then goes through the results, which costs extra.`, sends: 'Searches sent:',
+    kinds: { syllabus: 'Syllabus', exam: 'Past papers' }, none: { syllabus: 'No suitable syllabus found.', exam: 'No suitable past papers found.' }, missed: { syllabus: 'The syllabus search failed. Search again to fill in just this part.', exam: 'The past paper search failed. Search again to fill in just this part.' },
+    unpicked: 'The model could not choose, so these are ordered by source. Look before you add.', page: 'This is a web page, so its questions cannot be cut out. If it offers a file, download that and add it.', add: (count) => (count > 0 ? `Add ${count} ${count === 1 ? 'item' : 'items'}` : 'Tick what you want first'), full: 'There is no room for more.',
+    books: 'Textbooks', checked: 'Sources checked. Download or borrow one yourself.', access: { download: 'Free PDF', online: 'Free online', buy: 'Buy or borrow', unknown: '' },
+  },
   open: 'Follow an online course',
   which: 'Which course would you like to follow?',
   pick: 'Choose a course or paste a link',
