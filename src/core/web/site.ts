@@ -85,7 +85,7 @@ const garbled = (text: string): boolean => {
 /** 每一页都有的那几行（菜单、版权）只在第一页留着。 */
 function own(rows: readonly Row[], home: ReadonlySet<string>): Row[] { return rows.filter(({ text, level }) => level !== undefined || !home.has(text)) }
 
-export async function readSite(link: URL, outer: AbortSignal, { read = probe, spare }: { readonly read?: Reader; /** 搜索时一起带回来的正文。 */ readonly spare?: { readonly title: string; readonly text: string } | undefined } = {}): Promise<Site> {
+export async function readSite(link: URL, outer: AbortSignal, { read = probe, spare, alone = false }: { readonly alone?: boolean; readonly read?: Reader; /** 搜索时一起带回来的正文。 */ readonly spare?: { readonly title: string; readonly text: string } | undefined } = {}): Promise<Site> {
   const signal = AbortSignal.any([outer, AbortSignal.timeout(PATIENCE)])
   const backup = (): Site | undefined => {
     const page = spare && plainPage(spare.text.slice(0, MOST_CHARS), spare.title)
@@ -120,7 +120,7 @@ export async function readSite(link: URL, outer: AbortSignal, { read = probe, sp
   const parts: Part[] = [{ title, url: at.href, rows: cut(home.rows, MOST_PER_PAGE) }]
   const marks = new Set([markOf(home.rows)])
   const shared = new Set(home.rows.map(({ text }) => text))
-  const queue = nextPages(home.links, at)
+  const queue = alone ? [] : nextPages(home.links, at)
   const got: (Part | undefined)[] = []
   await Promise.all(Array.from({ length: AT_ONCE }, async (_, lane) => {
     for (let i = lane; i < queue.length; i += AT_ONCE) {

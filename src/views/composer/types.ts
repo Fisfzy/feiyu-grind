@@ -1,4 +1,6 @@
 import type { CourseKind, CourseSource } from '../../contracts/controller';
+import type { MaterialAdoption } from '../../core/web/materials';
+import type { MaterialsService } from '../web/MaterialsSearchComponent';
 
 /** What a tray item is made of. Same shapes the book model knows. */
 export type ComposerBookKind = 'pdf' | 'word' | 'slides' | 'photos' | 'web' | 'text';
@@ -54,6 +56,8 @@ export interface ComposerBookItem {
   readonly error?: string | undefined;
   /** The vault note or the outside file it came from. */
   readonly source?: string | undefined;
+  /** Public search result, independent of the local file path. */
+  readonly materialUrl?: string;
 }
 
 export interface ComposerVaultNoteOption {
@@ -65,6 +69,7 @@ export interface ComposerVaultNoteOption {
 }
 
 export interface ComposerStartPayload {
+  readonly background?: string;
   readonly goal: string;
   readonly kind: CourseKind;
   readonly source?: CourseSource | undefined;
@@ -81,6 +86,9 @@ export interface ComposerActions {
   onPickVaultNotes?(): Promise<readonly ComposerVaultNoteOption[]>;
   /** Read one of those. Resolve `null` to say nothing was added. */
   onAttachVaultNote?(option: ComposerVaultNoteOption): Promise<ComposerBookItem | null>;
+  /** Reuse the route's web service and its existing library-to-tray conversion. */
+  readonly materials?: MaterialsService;
+  onAdoptMaterial?(result: MaterialAdoption): ComposerBookItem | Promise<ComposerBookItem>;
   /** Show online courses in `host`. Return a function that takes them away again. */
   onOpenWebCourses?(host: HTMLElement, onAdopted: (book: ComposerBookItem) => void): void | (() => void);
   /** Recommend textbooks for `topic` in `host`. Return a function that takes them away again. */

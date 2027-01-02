@@ -4,13 +4,17 @@ import type { LibraryShelf } from '../library/LibraryShelf';
 import type { BookPage, CourseBook, Span } from '../model/book/types';
 import { coursesFor, siteOfCourse } from './courses';
 import { DeepSeekError, type DeepSeekWeb, type Hit } from './deepseek';
+import type { Ask, Gathered, MaterialAdoption, MaterialOffer } from './materials';
+import { booksFor, bring, gather, queriesOf, WANTS } from './materials';
 import { plainPage, sizeOf, THIN } from './page';
+import type { bytesAt } from './public-web';
 import { linkOf, type Reader, readSite, type Site, SiteError } from './site';
 import { webBook } from './web-book';
 
 const Locale = z.enum(['zh', 'en']);
 const Words = z.string().trim().min(2).max(120);
 const Search = z.strictObject({ words: Words, locale: Locale });
+const Material = z.strictObject({ hit: z.string().max(40), as: z.enum(WANTS) });
 const Add = z.union([
   z.strictObject({ url: z.string().trim().min(4).max(2000), paid: z.literal(true).optional() }),
   z.strictObject({ hit: z.string().max(40) }),
@@ -122,11 +126,14 @@ function toCourseBook(book: ReturnType<typeof webBook>['book'], id?: string): Co
  */
 export class WebCourseService {
   private readonly kept = new Map<string, { no: number; at: number; hits: Promise<Hit[]> }>();
+  private readonly gathered = new Map<string, Promise<Gathered>>();
   private last = 0;
 
   constructor(
     private readonly deps: {
       readonly deepseek: DeepSeekWeb;
+      readonly ask?: Ask | undefined;
+      readonly download?: typeof bytesAt | undefined;
       readonly read?: Reader | undefined;
       readonly shelf?: Pick<LibraryShelf, 'importTextFile'> | undefined;
       readonly now?: () => number;
@@ -147,17 +154,69 @@ export class WebCourseService {
     };
   }
 
-  private search(query: string): Promise<Hit[]> {
+  private search(query: string) {
     for (const [key, { at }] of this.kept) if (this.now() - at > KEEP_MS) this.kept.delete(key);
     const had = this.kept.get(query);
-    if (had) return had.hits;
+    if (had) return had;
     const hits = this.deps.deepseek.search(query, new AbortController().signal);
-    this.kept.set(query, { no: (this.last += 1), at: this.now(), hits });
+    const entry = { no: ++this.last, at: this.now(), hits };
+    this.kept.set(query, entry);
     hits.catch(() => {
       if (this.kept.get(query)?.hits === hits) this.kept.delete(query);
     });
     for (const old of [...this.kept.keys()].slice(0, -KEEP)) this.kept.delete(old);
-    return hits;
+    return entry;
+  }
+
+  async materialOffers(words: string, locale: WebLocale): Promise<MaterialOffer> {
+    const input = Words.safeParse(words);
+    return {
+      direct: await this.deps.deepseek.ready(),
+      queries: input.success ? queriesOf(input.data, locale).map(({ query }) => query) : [],
+      books: input.success ? booksFor(input.data, locale) : [],
+    };
+  }
+
+  async searchMaterialsPaid(input: unknown, options: ConfirmOptions = {}): Promise<Gathered> {
+    const parsed = Search.safeParse(input);
+    if (!parsed.success) throw new WebInputError();
+    if (options.confirmed !== true) throw new WebInputError('confirmation-required');
+    const { words, locale } = parsed.data;
+    // Tie picks to the actual result IDs. Retrying a partial failure reuses just the successful query.
+    const results = new Map(queriesOf(words, locale).map(({ query }) => [query, this.search(query)]));
+    const key = JSON.stringify([locale, ...Array.from(results.values(), ({ no }) => no)]);
+    const previous = this.gathered.get(key);
+    if (previous) return previous;
+    const all = gather(words, locale, {
+      ask: this.deps.ask ?? this.deps.deepseek.ask,
+      search: async (query) => {
+        const { no, hits } = results.get(query)!;
+        return { no, hits: await hits };
+      },
+    });
+    this.gathered.set(key, all);
+    for (const old of [...this.gathered.keys()].slice(0, -KEEP)) this.gathered.delete(old);
+    const drop = (): void => { if (this.gathered.get(key) === all) this.gathered.delete(key); };
+    void all.then(({ missed, picked }) => { if (missed.length || !picked) drop(); }, drop);
+    return all;
+  }
+
+  async addMaterial(input: unknown, options: ConfirmOptions = {}): Promise<MaterialAdoption> {
+    const parsed = Material.safeParse(input);
+    if (!parsed.success) throw new WebInputError();
+    const hit = await this.hitOf(parsed.data.hit);
+    if (!hit) throw new SiteError('web-link');
+    const signal = options.signal ?? new AbortController().signal;
+    return bring({
+      add: async (bytes, name) => {
+        if (!this.deps.shelf) throw new SiteError('web-pdf');
+        return (await this.deps.shelf.importTextFile({ name, bytes }, { signal })).book;
+      },
+      adopt: async (site) => {
+        const { book, libraryBookId } = await this.adoptSite(site, { signal });
+        return libraryBookId ? { ...book, id: libraryBookId } : book;
+      },
+    }, hit, parsed.data.as, signal, this.deps);
   }
 
   async searchPaid(input: unknown, options: ConfirmOptions = {}): Promise<WebSearchResult> {
@@ -165,8 +224,8 @@ export class WebCourseService {
     if (!parsed.success) throw new WebInputError('invalid-input');
     if (options.confirmed !== true) throw new WebInputError('confirmation-required');
     const query = queryOf(parsed.data.words, parsed.data.locale);
-    const hits = await this.search(query);
-    const { no: round } = this.kept.get(query) ?? { no: 0 };
+    const { no: round, hits: pending } = this.search(query);
+    const hits = await pending;
     const order = hits
       .map((hit, at) => ({ hit, at }))
       .sort((a, b) => Number(b.hit.text.length >= THIN) - Number(a.hit.text.length >= THIN));
@@ -223,6 +282,10 @@ export class WebCourseService {
       ? AbortSignal.any([controller.signal, options.signal])
       : controller.signal;
     const site = await this.siteOf(parsed.data, signal);
+    return this.adoptSite(site, options);
+  }
+
+  private async adoptSite(site: Site, options: ConfirmOptions): Promise<WebAdoption> {
     const built = webBook(site);
     const markdown = siteMarkdown(site);
     let libraryBookId: string | undefined;
@@ -256,11 +319,23 @@ export class WebCourseService {
           const offer = await this.offers(words, locale);
           return { status: 200, body: { ok: true, ...offer } };
         }
+        case 'materials': {
+          const body = (payload ?? {}) as { words?: unknown; locale?: unknown };
+          const offer = await this.materialOffers(typeof body.words === 'string' ? body.words : '', Locale.catch('zh').parse(body.locale));
+          return { status: 200, body: { ok: true, ...offer } };
+        }
+        case 'materials-search': {
+          const result = await this.searchMaterialsPaid(payload, options);
+          return { status: 200, body: { ok: true, ...result } };
+        }
         case 'search': {
           const result = await this.searchPaid(payload, { confirmed: options.confirmed === true });
           return { status: 200, body: { ok: true, ...result } };
         }
         case 'add': {
+          if (Material.safeParse(payload).success) {
+            return { status: 200, body: { ok: true, ...await this.addMaterial(payload, options) } };
+          }
           const result = await this.add(payload, { confirmed: options.confirmed === true });
           return { status: 200, body: { ok: true, book: result.book, adoption: result } };
         }

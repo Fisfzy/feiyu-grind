@@ -329,6 +329,23 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
         renderRouteSection({
           parent: bodyEl, model, ctx: viewCtx, state: routeState, preferences,
           onChanged: requestRefresh,
+          onRename: (title) => {
+            const course = controllerDomainCourse(viewCtx, service);
+            const next = { ...model, title: title ?? model.topic };
+            render(next);
+            runUiAction({
+              errorEl: footerAlert, signal: ctx.signal,
+              action: async () => {
+                try {
+                  await course.updateOrganization(courseId, { title }, ctx.signal);
+                } catch (error) {
+                  if (currentModel === next && !disposed && !ctx.signal.aborted) render(model);
+                  throw error;
+                }
+              },
+              onDone: requestRefresh,
+            });
+          },
           onSelectLesson: (id) => {
             state.selectedLessonId = id;
             state.tab = 'lesson';
@@ -576,7 +593,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
     const renderNotesBox = (model: CoursePageModel): void => {
       const host = bodyEl.appendChild(createDiv({ className: 'dsh-grind-notes-box dt2-notes' }, doc));
       const heading = host.appendChild(createEl('header', { className: 'dt2-notes-head' }, doc));
-      heading.append(design.createCover(doc, model.title));
+      heading.append(design.createCover(doc, model.topic));
       const info = heading.appendChild(createDiv({}, doc));
       info.appendChild(createEl('h1', {}, doc)).append(createLine(doc, model.title));
       info.append(createSpan({ className: 'dt2-muted', text: copy.notesTitle }, doc));

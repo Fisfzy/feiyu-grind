@@ -8,7 +8,7 @@ import type { StudyCopy } from './text';
 import { studyText } from './text';
 import type { HomeDataProvider, HomeModelSummary, HomeVoiceSummary } from './types';
 
-export const GROUP_CODE_ENDS = '2027-01-05';
+export const GROUP_CODE_ENDS = '2027-01-09';
 export const REPO = 'https://github.com/SenmuuuuW/dsh-Grind';
 
 export interface AboutBarOptions {
@@ -294,7 +294,7 @@ export class AboutBar extends Component {
       img.width = 220;
       img.height = 220;
       img.alt = about.codeAlt;
-      nodes.push(img, make(this.doc, 'p', undefined, about.scan), make(this.doc, 'small', undefined, about.until));
+      nodes.push(img, make(this.doc, 'p', undefined, about.scan), make(this.doc, 'small', undefined, about.until), make(this.doc, 'p', undefined, about.full));
     } else {
       nodes.push(make(this.doc, 'p', undefined, about.ended), this.externalLink(`${REPO}/blob/main/images/wechat-group.png`, about.newCode));
     }

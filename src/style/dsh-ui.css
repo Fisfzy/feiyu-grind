@@ -218,6 +218,12 @@ body.theme-dark .dsh-grind-root {
   padding: 0;
 }
 
+.dsh-grind-root .dt2-input[data-rename-input] {
+  box-sizing: border-box;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
 .dsh-grind-root .dt2-btn-link {
   display: inline-flex;
   align-items: center;

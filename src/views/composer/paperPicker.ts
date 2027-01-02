@@ -8,9 +8,10 @@ import { Component as ObsidianComponent } from 'obsidian';
 
 import type { GrindLocale } from '../../contracts/settings';
 import { ACCEPT, officeOf } from '../../core/model/book/formats';
-import { onlyWords, pageName, shortName } from '../../core/model/book/types';
+import { MAX_BOOKS, onlyWords, pageName, shortName, unreadYet } from '../../core/model/book/types';
 import type { DesignKit } from '../design/contracts';
 import { createDiv, createEl, createSpan } from '../shared/dom';
+import { MaterialsSearchComponent } from '../web/MaterialsSearchComponent';
 import type { Found } from './folder';
 import { chosenFolder, sortFolder, walkFolders } from './folder';
 import { drawPages, editRange } from './pageRanges';
@@ -360,6 +361,12 @@ class PaperCard {
       }
     }
 
+    if (book.materialUrl) {
+      this.statusEl.append(' · ', createEl('a', {
+        text: locale === 'zh' ? '打开网站' : 'Open website',
+        attrs: { href: book.materialUrl, target: '_blank', rel: 'noopener noreferrer' },
+      }, this.doc));
+    }
     this.drawScan(book, phase, copy);
     this.drawProgress(book, phase);
   }
@@ -555,6 +562,7 @@ export class PaperPickerComponent extends ObsidianComponent {
   private readonly importButton: HTMLButtonElement;
   private readonly importLabel: HTMLSpanElement;
 
+  private materials: MaterialsSearchComponent | undefined;
   private web: WebPanel | undefined;
   private webOpen = false;
   private topicTimer: number | undefined;
@@ -658,7 +666,38 @@ export class PaperPickerComponent extends ObsidianComponent {
     this.drawRow(snapshot, copy);
     this.drawWeb();
     this.drawVault(copy);
-    lineUp(this.el, [this.list, this.muchNote, this.missingNote, this.folderNote, this.row, this.web?.wrap, this.vault?.wrap]);
+    const materials = this.drawMaterials(snapshot, locale);
+    lineUp(this.el, [this.list, this.muchNote, this.missingNote, this.folderNote, this.row, materials, this.web?.wrap, this.vault?.wrap]);
+  }
+
+  private drawMaterials({ draft }: ComposerSnapshot, locale: GrindLocale): HTMLElement | undefined {
+    if (draft.kind !== 'review') {
+      this.materials?.el.remove();
+      return undefined;
+    }
+    this.materials ??= this.addChild(new MaterialsSearchComponent(this.el, {
+      service: this.actions.materials, kit: this.kit, topic: draft.topic, locale,
+      slotsLeft: () => Math.max(0, MAX_BOOKS - this.store.getSnapshot().books.length),
+      has: url => this.store.getSnapshot().books.some(book => book.status !== 'failed' && book.materialUrl === url),
+      onImporting: busy => this.setPending(this.pending + (busy ? 1 : -1)),
+      onAdopt: async (result, words) => {
+        const { book, role, url } = result;
+        const item = await this.actions.onAdoptMaterial?.(result) ?? {
+          id: book.id, name: book.name, pages: book.pages, kind: book.kind, shift: book.shift,
+          status: unreadYet(book) ? 'scan' as const : 'ready' as const,
+        };
+        if (!this.isLoaded) return;
+        this.store.addBooks([{ ...item, materialUrl: url, ...(role ? { role } : {}) }]);
+        if (!this.store.getSnapshot().draft.topic.trim()) this.store.setTopic(words);
+      },
+    }));
+    this.materials.update(draft.topic, locale, this.isLocked());
+    return this.materials.el;
+  }
+
+  clearMaterials(): void {
+    if (this.materials) this.removeChild(this.materials);
+    this.materials = undefined;
   }
 
   clearFolder(): void {
@@ -713,7 +752,12 @@ export class PaperPickerComponent extends ObsidianComponent {
       const updated = await recognize(book);
       if (!this.isLoaded) return;
       const current = this.store.getSnapshot().books.find((one) => one.id === bookId);
-      if (current) this.store.updateBook(updated ?? { ...book, progress: undefined });
+      if (current) {
+        const next = updated ?? { ...book, progress: undefined };
+        this.store.updateBook(book.materialUrl
+          ? { ...next, materialUrl: book.materialUrl, ...(book.role === 'exam' ? { role: 'exam' } : {}) }
+          : next);
+      }
     } catch (error) {
       if (!this.isLoaded) return;
       const current = this.store.getSnapshot().books.find((one) => one.id === bookId);

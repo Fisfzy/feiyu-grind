@@ -556,6 +556,38 @@ describe('Native course views via GrindView shell', () => {
     expect((await h.module.course.getPageModel(courseId))?.gauge?.revealed?.[0]?.why).toContain('WHY');
   });
 
+  it('renames beside the route title, preserves the original topic and settles Escape before blur', async () => {
+    harness = await createCourseHarness();
+    const h = harness;
+    const courseId = await buildOpenLesson(h);
+    const { containerEl: root } = await mountShell(h, { kind: 'course', courseId });
+    const heading = () => root.querySelector('.dt2-route-title > h1')?.textContent;
+    const edit = () => {
+      root.querySelector<HTMLButtonElement>('.dt2-route-title > [data-dt2-action="rename-course"]')!.click();
+      return root.querySelector<HTMLInputElement>('.dt2-route-title > input')!;
+    };
+    await vi.waitFor(() => expect(heading()).toBe('导数速通练习'));
+    const cancel = edit();
+    expect(cancel.value).toBe('导数速通练习');
+    cancel.value = '取消';
+    cancel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    cancel.dispatchEvent(new FocusEvent('blur'));
+    expect(heading()).toBe('导数速通练习');
+    expect((await h.module.repos.study.load(courseId))?.value.title).toBeUndefined();
+    const save = edit();
+    save.value = '  新课名  ';
+    save.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(heading()).toBe('新课名');
+    expect(root.querySelector('.dsh-grind-course-title')?.textContent).toBe('新课名');
+    await vi.waitFor(async () => expect((await h.module.repos.study.load(courseId))?.value.title).toBe('新课名'));
+    expect((await h.module.repos.courses.load(courseId))!.value.topic).toBe('导数速通练习');
+    const reset = edit();
+    reset.value = ' ';
+    reset.dispatchEvent(new FocusEvent('blur'));
+    await vi.waitFor(async () => expect((await h.module.repos.study.load(courseId))?.value.title).toBeUndefined());
+    expect(heading()).toBe('导数速通练习');
+  });
+
   it('supports rename, archive, soft delete and restore from native course admin bar, plus concept map and probe cards', async () => {
     harness = await createCourseHarness();
     const h = harness;

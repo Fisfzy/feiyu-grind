@@ -138,6 +138,22 @@ describe('Shelf menu actions: pin, rename, away, remove, restore and erase', () 
     shelf.unload();
   });
 
+  it('offers a pencil on each visible course and cancels without opening the course or saving on blur', () => {
+    const { shelf, fake } = mountShelf([makeTopic('a'), makeTopic('b', { course: makeCourse({ phase: 'finished' }) })]);
+    const pencils = shelf.el.querySelectorAll<HTMLButtonElement>('.dt2-topic-actions > [data-dt2-action="rename"]');
+    expect(pencils).toHaveLength(2);
+    expect(pencils[0]!.getAttribute('aria-label')).toBe('改名');
+    pencils[0]!.click();
+    const input = shelf.el.querySelector<HTMLInputElement>('[data-rename-input]')!;
+    input.value = '不要保存';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    expect(fake.spies.arrangeTopic).not.toHaveBeenCalled();
+    expect(fake.spies.openTopic).not.toHaveBeenCalled();
+    expect(shelf.el.querySelectorAll('.dt2-topic-edit')).toHaveLength(2);
+    shelf.unload();
+  });
+
   it('renames inline with Enter to save, Escape to cancel and empty to reset', async () => {
     const topics = [makeTopic('a', { title: '旧名字' }), makeTopic('b', { title: '另一门课' })];
     const { shelf, fake } = mountShelf(topics);

@@ -2,6 +2,8 @@ export type { AboutBarOptions } from './aboutBar';
 export { AboutBar, GROUP_CODE_ENDS, REPO } from './aboutBar';
 export type { DshHomeViewOptions } from './DshHomeView';
 export { createDshHomeView, DshHomeView } from './DshHomeView';
+export type { GrindPrefill, ParsedGrind } from './intake';
+export { parseGrind } from './intake';
 export type { Release, ReleasesOptions } from './releases';
 export { RELEASES, Releases, serial } from './releases';
 export type { RecallRound, RecallTeaserOptions, ResumeOptions } from './resumeAndRecall';
@@ -14,6 +16,7 @@ export type { StudyBarLevel, StudyBarRenderOptions, StudyBarSegmentOption, Trail
 export { renderStudyBar, renderTrail } from './studyBar';
 export type { Quote, StudyCopy } from './text';
 export { nameOf, progressText, quoteOf, resumeText, studyText, whenText } from './text';
+export { courseTitle } from './title';
 export type { TodayOptions } from './today';
 export { levelOf, Today } from './today';
 export type {

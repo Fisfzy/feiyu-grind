@@ -7,6 +7,7 @@ import type { DesignIconName, DesignKit, DesignSubject } from '../design/contrac
 import { callVoid, make, onClick, runTask, setAttr } from './dom';
 import type { StudyCopy } from './text';
 import { nameOf, progressText, studyText, whenText } from './text';
+import { renameButton } from './title';
 import { buildRemoveAskDom, TopicMenu } from './topicMenu';
 import type { HomeDataProvider, TopicActions } from './types';
 
@@ -534,7 +535,9 @@ export class Shelf extends Component {
       })(),
     );
 
-    li.append(openBtn, this.menu.buildMenuBox(topic));
+    const actions = make(this.doc, 'div', 'dt2-topic-actions');
+    actions.append(renameButton(this.doc, this.design, this.copy.rename), this.menu.buildMenuBox(topic));
+    li.append(openBtn, actions);
     return li;
   }
 

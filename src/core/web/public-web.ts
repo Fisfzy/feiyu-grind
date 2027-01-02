@@ -71,7 +71,7 @@ const PREFIX = 1024;
  * Obsidian follows redirects internally, so `probe` pre-validates the URL and every
  * resolved address before calling this hop, and caps the decoded payload size.
  */
-export function requestUrlLoad(send: RawSend = requestUrlSend): Load {
+export function requestUrlLoad(send: RawSend = requestUrlSend, most = LIMIT, patience = 9000): Load {
   return async (url, _address, pdf, signal) => {
     const reply = await send({
       url: url.href,
@@ -81,7 +81,7 @@ export function requestUrlLoad(send: RawSend = requestUrlSend): Load {
         'User-Agent': 'Mozilla/5.0 (compatible; DSH-Grind)',
         ...(pdf ? { Range: `bytes=0-${PREFIX - 1}` } : {}),
       },
-      timeoutMs: 9000,
+      timeoutMs: patience,
       signal,
     });
     const { status, headers } = reply;
@@ -90,7 +90,7 @@ export function requestUrlLoad(send: RawSend = requestUrlSend): Load {
     const size = Number.isSafeInteger(rawSize) && rawSize > 0 ? rawSize : undefined;
     if (status !== 200 && status !== 206) return { status, data: Buffer.alloc(0), location: headers['location'], type: headers['content-type'] };
     const slice = pdf ? reply.bytes.subarray(0, PREFIX) : reply.bytes;
-    if (reply.bytes.byteLength > LIMIT && !pdf) throw new Error('too large');
+    if (reply.bytes.byteLength > most && !pdf) throw new Error('too large');
     return {
       status,
       data: Buffer.from(slice),
@@ -115,6 +115,7 @@ function textOf(data: Buffer, type = ''): string {
 
 export interface ProbeOptions {
   readonly pdf?: boolean;
+  readonly patience?: number;
   readonly allow?: (url: URL) => boolean;
   readonly signal?: AbortSignal;
   readonly resolve?: (name: string) => Promise<string[]>;
@@ -125,12 +126,33 @@ export async function probe(
   link: string,
   options: ProbeOptions = {},
 ): Promise<{ url: string; text: string; bytes: number | null }> {
+  const { url, data, size, type } = await reach(link, options);
+  if (options.pdf) {
+    if (/html|json/i.test(type ?? '') || !/^%PDF-\d\.\d/.test(data.subarray(0, 9).toString('latin1'))) {
+      throw new Error('not a PDF');
+    }
+  } else if (/^%PDF-/.test(data.subarray(0, 5).toString('latin1'))) {
+    throw new Error('a PDF');
+  } else if (/\/(login|signin|sign-in)(\/|$)/i.test(url.pathname)) {
+    throw new Error('not a book page');
+  }
+  return { url: url.href, text: options.pdf ? '' : textOf(data, type), bytes: size ?? null };
+}
+
+/** Download a complete file through the same public-address and redirect checks as a page probe. */
+export async function bytesAt(link: string, options: Omit<ProbeOptions, 'pdf'> & { readonly most: number }): Promise<Buffer> {
+  return (await reach(link, options)).data;
+}
+
+async function reach(link: string, options: ProbeOptions & { readonly most?: number }) {
   const {
     pdf = false,
-    read = requestUrlLoad(),
+    most = LIMIT,
+    patience = 9000,
+    read = requestUrlLoad(requestUrlSend, most, patience),
     resolve = async (host: string) => (await lookup(host, { all: true })).map(({ address }) => address),
   } = options;
-  const timeout = AbortSignal.timeout(9000);
+  const timeout = AbortSignal.timeout(patience);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   let url = new URL(link);
   for (let redirects = 0; redirects <= 4; redirects++) {
@@ -165,18 +187,9 @@ export async function probe(
       continue;
     }
     if (status !== 200 && !(pdf && status === 206)) throw new Error(`HTTP ${status}`);
-    if (!rawData.length || rawData.length > LIMIT) throw new Error('bad size');
-    const data = encoding && !pdf ? await raceAbort(unpacked(rawData, encoding, UNPACKED), signal) : rawData;
-    if (pdf) {
-      if (/html|json/i.test(type ?? '') || !/^%PDF-\d\.\d/.test(data.subarray(0, 9).toString('latin1'))) {
-        throw new Error('not a PDF');
-      }
-    } else if (/^%PDF-/.test(data.subarray(0, 5).toString('latin1'))) {
-      throw new Error('a PDF');
-    } else if (/\/(login|signin|sign-in)(\/|$)/i.test(url.pathname)) {
-      throw new Error('not a book page');
-    }
-    return { url: url.href, text: pdf ? '' : textOf(data, type), bytes: size ?? null };
+    if (!rawData.length || rawData.length > most) throw new Error('bad size');
+    const data = encoding && !pdf ? await raceAbort(unpacked(rawData, encoding, options.most ?? UNPACKED), signal) : rawData;
+    return { url, data, size, type };
   }
   throw new Error('too many redirects');
 }

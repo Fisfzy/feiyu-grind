@@ -6,7 +6,8 @@ import type { DesignSubject } from '../design/contracts';
 const zh = {
   home: '主页', trail: '现在在哪', backTo: (where: string) => `回到「${where}」`, sampleFrom: '刚才的主题', switchLabel: '怎么学', returnToBoard: '回到白板', returnToBoardHint: '回到刚才学的地方', show: { board: '看白板', chat: '看对话' }, openChat: '打开对话', closeChat: '收起对话',
   about: {
-    open: '关于和交流', close: '关闭', group: '微信群「DSH-Grind（2 群）」', codeAlt: '微信群「DSH-Grind（2 群）」的二维码', scan: '用微信扫一扫进群，问问题、说想法都行。', until: '微信群码 7 天一换，这张在 2027 年 1 月 5 日前有效。',
+    open: '关于和交流', close: '关闭', group: '微信群「DSH-Grind（4 群）」', codeAlt: '微信群「DSH-Grind（4 群）」的二维码', scan: '用微信扫一扫进群，问问题、说想法都行。', until: '微信群码 7 天一换，这张在 2027 年 1 月 9 日前有效。',
+    full: '如果群已满，请等下一次更新群码。',
     ended: '这一版带的群码过期了。最新的放在 GitHub 上。', newCode: '看最新的群码', trouble: '碰到毛病', troubleNote: '群里消息容易被冲走，要修的毛病写在 GitHub 上，能带张截图最好。', issue: '反馈问题', changes: '更新记录',
     models: '在 Obsidian 中，除了 DeepSeek，你还可以使用所连接的 ACP 智能体提供的其他模型。',
     upstream: 'Feiyu Grind 基于 DSH-Grind 开发。',
@@ -87,7 +88,8 @@ export type StudyCopy = typeof zh;
 const en: StudyCopy = {
   home: 'Home', trail: 'Where you are', backTo: (where) => `Back to ${where}`, sampleFrom: 'Your topic', switchLabel: 'How to learn', returnToBoard: 'Back to the board', returnToBoardHint: 'Back to where you were', show: { board: 'Board', chat: 'Chat' }, openChat: 'Show chat', closeChat: 'Hide chat',
   about: {
-    open: 'About and community', close: 'Close', group: 'WeChat group “DSH-Grind” (group 2)', codeAlt: 'QR code of the WeChat group “DSH-Grind” (group 2)', scan: 'Scan it in WeChat to join. The chat is mostly in Chinese.', until: 'WeChat replaces group codes every 7 days. This one works until January 5, 2027.',
+    open: 'About and community', close: 'Close', group: 'WeChat group “DSH-Grind” (group 4)', codeAlt: 'QR code of the WeChat group “DSH-Grind” (group 4)', scan: 'Scan it in WeChat to join. The chat is mostly in Chinese.', until: 'WeChat replaces group codes every 7 days. This one works until January 9, 2027.',
+    full: 'If the group is full, please wait for the next QR code.',
     ended: 'The group code in this version has expired. The latest one is on GitHub.', newCode: 'See the latest code', trouble: 'Something wrong?', troubleNote: 'Chat messages get buried, so please report problems on GitHub, with a screenshot if you can.', issue: 'Report a problem', changes: 'Change log',
     models: 'In Obsidian, you can use DeepSeek or other models available through your connected ACP agent.',
     upstream: 'Feiyu Grind is based on DSH-Grind.',

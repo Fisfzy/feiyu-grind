@@ -5,10 +5,12 @@ export type { DeepSeekWeb, DeepSeekWebOptions, Hit, SecretReader, WebTrouble } f
 export { createDeepSeekWeb, DeepSeekError } from './deepseek';
 export type { GuideRow } from './guide-list';
 export { GUIDE_LICENSE, guideRows } from './guide-list';
+export type { Ask, Gathered, MaterialAdoption, MaterialBooks, MaterialOffer, Offered, Want } from './materials';
+export { booksFor, bring, gather, queriesOf, WANTS } from './materials';
 export type { Link, Page, Row } from './page';
 export { pageOf, plainPage, sizeOf, THIN, wordsOf } from './page';
 export type { ProbeOptions, Reply } from './public-web';
-export { isPublic, LIMIT, probe, requestUrlLoad } from './public-web';
+export { bytesAt, isPublic, LIMIT, probe, requestUrlLoad } from './public-web';
 export type { RawHttpRequest, RawHttpResponse, RawSend } from './request';
 export { requestUrlSend } from './request';
 export type { AddWebInput, CourseOffer, CourseOffers, SearchHitSummary, WebAdoption, WebDispatchReply, WebLocale, WebSearchResult } from './service';

@@ -4,6 +4,7 @@ import type { StudyTopic } from '../../core/model/study';
 import type { DesignKit } from '../design/contracts';
 import { make, runTask } from './dom';
 import type { StudyCopy } from './text';
+import { handleRenameKey, renameInput } from './title';
 import type { TopicActions } from './types';
 
 export function buildRemoveAskDom(doc: Document, copy: StudyCopy, topic: StudyTopic, forever: boolean): HTMLElement {
@@ -55,11 +56,7 @@ export class TopicMenu {
     this.doc = host.ownerDocument;
     owner.registerDomEvent(host, 'keydown', (event) => {
       if (!this.naming || event.target !== this.naming.input) return;
-      if (event.isComposing || Reflect.get(event, 'keyCode') === 229) return;
-      if (event.key === 'Enter' || event.key === 'Escape') {
-        event.preventDefault();
-        this.finishRename(event.key === 'Enter');
-      }
+      handleRenameKey(event, (save) => this.finishRename(save));
     });
     owner.registerDomEvent(host, 'focusout', (event) => {
       if (event.target === this.naming?.input) this.finishRename(true);
@@ -92,13 +89,7 @@ export class TopicMenu {
 
   private startRename(topic: StudyTopic): void {
     this.open = null;
-    const input = make(this.doc, 'input', 'dt2-input');
-    input.type = 'text';
-    input.defaultValue = topic.title;
-    input.setAttribute('aria-label', this.copy.rename);
-    input.maxLength = 120;
-    input.placeholder = topic.original ?? '';
-    input.setAttribute('data-rename-input', '');
+    const input = renameInput(this.doc, topic, this.copy.rename);
     this.naming = { topic, input };
     this.render();
     input.focus();
@@ -243,7 +234,7 @@ export class TopicMenu {
       this.actions.dismissRemoved?.();
       this.render();
       this.host.querySelector<HTMLButtonElement>('[data-dt2-action="remove-no"]')?.focus();
-    } else if (key === 'edit') this.startRename(topic);
+    } else if (action === 'rename' || key === 'edit') this.startRename(topic);
     else if (key === 'pin' || key === 'box') {
       this.close();
       this.actions.arrange(topic, key === 'pin' ? { pinned: !topic.pinned } : { away: !topic.away });
