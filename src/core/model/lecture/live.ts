@@ -21,7 +21,7 @@ export function liveFits(action: LiveAction, guess: readonly number[]): boolean 
 export function checkLiveGuess(action: LiveAction): string | null {
   const label = action.label ?? ''
   if (action.type === 'molecule' && ([Math.floor, Math.round].some((whole) => label.includes(String(whole(MOLECULES[action.formula].angle)))) || /弯|直线|折线|V ?[形型字]|bent|linear|straight|v-shape/i.test(label))) return 'the label is visible while the learner tries and gives the shape away; use only the name of the molecule'
-  if (action.type === 'circuit' && action.ohms.length === (action.out?.length ?? 0)) return 'every bulb is out, so there is nothing to guess'
+  if (action.type === 'circuit' && action.ohms.every((_, i) => action.out?.includes(i + 1))) return 'every bulb is out, so there is nothing to guess'
   if (action.type === 'ray' && action.angle < 10) return 'light that comes in straight does not bend; use an angle of at least 10 for a guess'
   return null
 }

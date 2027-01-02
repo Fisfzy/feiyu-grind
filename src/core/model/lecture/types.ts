@@ -141,6 +141,29 @@ export interface AskAction {
   /** 问的是第几个知识点；`of` 是以前哪一节的，不写就是这一节。 */
   point?: number | undefined
   of?: string | undefined
+  /** 只在答错指定选项时出现，答对、跳过和自由输入不套用。 */
+  fixes?: AskFix[] | undefined
+}
+
+/** 答错某个选项后按错因补讲，再问一道同一点的新题。 */
+export interface AskFollow {
+  question: string
+  options: string[]
+  answer: string
+  replies?: string[] | undefined
+}
+export interface AskFix {
+  for: string
+  say: string
+  follow: AskFollow
+}
+/** 打开、作答和跳过追问的请求，正确性由服务端计算。 */
+export type AskFollowMove = { act: 'open' } | { act: 'answer'; reply: string } | { act: 'skip' }
+export interface AskFollowAttempt {
+  for: string
+  openedAt: string
+  reply?: string | null | undefined
+  repliedAt?: string | undefined
 }
 
 /** 把前面画过的一样东西原样摆到正在讲的这一段，不改它。 */
@@ -279,6 +302,10 @@ export interface Segment {
   sheet?: LessonSheet | undefined
   /** 学习者另写了一句回答，等导师回应。 */
   owed?: boolean | undefined
+  /** 这道题答错时没有使用预写的即时反馈，不要再拿出 fixes。 */
+  fixBypassed?: boolean | undefined
+  /** 学习者点开了一次预写的追问题。 */
+  followup?: AskFollowAttempt | undefined
   /** 这份 `answer` 是导师出题时就备好的，学习者一选完就接上。 */
   instant?: boolean | undefined
   /** 学习者对这一段提问的回答，null 表示跳过。 */

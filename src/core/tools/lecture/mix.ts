@@ -1,4 +1,5 @@
-import type { Step } from '../../model/lecture/types';
+import { salvageFixes } from '../../model/lecture/ask';
+import type { AskAction, Step } from '../../model/lecture/types';
 import { keepsOrder } from '../../model/options';
 
 export function mixAsk(
@@ -8,20 +9,21 @@ export function mixAsk(
   const last = steps.at(-1);
   const ask = last?.do;
   if (!last || ask?.type !== 'ask' || !ask.options) return [...steps];
-  const { options: given, replies } = ask;
-  if (keepsOrder({ question: `${last.say}\n${ask.question}`, options: given, why: (replies ?? []).join('\n') })) return [...steps];
-  const options = shuffle(given, random);
-  return [
-    ...steps.slice(0, -1),
-    {
-      ...last,
-      do: {
-        ...ask,
-        options,
-        ...(replies ? { replies: [...options.map((option) => replies[given.indexOf(option)] ?? ''), ...replies.slice(given.length)] } : {}),
-      },
-    },
-  ];
+  const remix = <T extends { options: string[]; replies?: string[] | undefined }>(item: T, question: string): T => {
+    const given = item.options;
+    if (keepsOrder({ question, options: given, why: (item.replies ?? []).join('\n') })) return item;
+    const options = shuffle(given, random);
+    return {
+      ...item,
+      options,
+      ...(item.replies ? { replies: [...options.map((option) => item.replies![given.indexOf(option)] ?? ''), ...item.replies.slice(given.length)] } : {}),
+    };
+  };
+  const own = remix(ask as AskAction & { options: string[] }, `${last.say}\n${ask.question}`) as AskAction;
+  const fixes = salvageFixes(ask, ask.fixes)?.map((fix) => ({ ...fix, follow: remix(fix.follow, fix.follow.question) }));
+  const next: AskAction = { ...own, ...(fixes ? { fixes } : {}) };
+  if (own === ask && !ask.fixes) return [...steps];
+  return [...steps.slice(0, -1), { ...last, do: next }];
 }
 
 function shuffle(values: readonly string[], random: () => number): string[] {

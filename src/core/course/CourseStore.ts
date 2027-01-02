@@ -80,6 +80,7 @@ export interface StartCourseInput {
   readonly sessionId: CourseId;
   readonly kind: CourseKind;
   readonly topic: string;
+  readonly brief?: string | undefined;
   readonly locale: 'zh' | 'en';
   readonly textbooks?: boolean | undefined;
   readonly source?: CourseSource | undefined;
@@ -277,6 +278,7 @@ export class CourseStore {
         sessionId: input.sessionId,
         kind: input.kind,
         topic: input.topic.slice(0, 300),
+        ...(input.brief ? { brief: input.brief.trim().slice(0, 300) } : {}),
         locale: input.locale,
         createdAt: now,
         rounds: [],

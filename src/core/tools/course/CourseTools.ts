@@ -12,7 +12,7 @@ import { checkPlan, checkReading } from '@/core/model/course/check-plan';
 import { readerOf } from '@/core/model/course/reading';
 import { timingNote } from '@/core/model/course/schedule';
 import type { SortArgs } from '@/core/model/course/schema';
-import { AskArgsSchema, GaugeArgsSchema, PlanArgsSchema, QuizArgsSchema, SortArgsSchema } from '@/core/model/course/schema';
+import { AskArgsSchema, GaugeArgsSchema, PlanArgsSchema, QuizArgsSchema, SortArgsSchema, unpaddedPlan } from '@/core/model/course/schema';
 import type { CourseView } from '@/core/model/course/types';
 import { ASK_DESCRIPTION, PLAN_DESCRIPTION, QUIZ_DESCRIPTION, TOPICS_DESCRIPTION } from '@/core/protocols/course';
 import { GAUGE_DESCRIPTION } from '@/core/protocols/review';
@@ -111,6 +111,9 @@ export function createCourseTools(deps: CourseToolDeps) {
     description: PLAN_DESCRIPTION,
     inputSchema: PlanArgsSchema,
     async execute(args, context) {
+      // Keep this normalization at the tool boundary as well as in the schema so direct callers
+      // and MCP callers treat empty optional placeholders identically.
+      args = unpaddedPlan(args) as typeof args;
       const current = await deps.store.need(context.courseId, context.signal);
       requireIntake(current);
       const { course, lessons } = current;

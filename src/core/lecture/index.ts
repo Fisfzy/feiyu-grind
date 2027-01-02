@@ -1,6 +1,7 @@
 export * from './board-references';
 export * from './classroom';
 export * from './exportData';
+export * from './followup';
 export * from './live-board';
 export * from './mend';
 export * from './nudge';

@@ -78,7 +78,7 @@ const ChangeSchema = z.strictObject({ id: Id, x: Across.optional(), y: Down.opti
 
 /** 占整页的百分之几。 */
 const Part = z.number().min(0).max(100)
-export const ActionSchema = z.discriminatedUnion('type', [
+const RawActionSchema = z.discriminatedUnion('type', [
   ChalkSchema, ReviseSchema,
   z.strictObject({ type: z.literal('write'), id: Id, text: z.string().min(1).max(700), style: z.enum(['key', 'example', 'careful']).optional() }),
   z.strictObject({ type: z.literal('derive'), id: Id, lines: z.array(z.strictObject({ tex: z.string().trim().min(1).max(300), why: z.string().trim().max(60).optional() })).min(2).max(7) }),
@@ -124,8 +124,9 @@ export const ActionSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('grow'), target: Id, add: z.array(PartSchema).max(MOST_PARTS).optional(), change: z.array(ChangeSchema).max(MOST_PARTS).optional(), spread: z.number().int().min(1).max(4).optional(), clear: z.boolean().optional() }),
   z.strictObject({ type: z.literal('show'), target: Id }),
   z.strictObject({ type: z.literal('ask'), question: z.string().trim().min(1).max(300), options: z.array(z.string().trim().min(1).max(120)).min(2).max(4).optional(), replies: z.array(z.string().trim().min(1).max(400)).min(2).max(5).optional(),
-    answer: z.string().trim().min(1).max(160).optional(), point: PointNo.optional(), of: LessonRef.optional() }),
-]) satisfies z.ZodType<Action>
+    answer: z.string().trim().min(1).max(160).optional(), point: PointNo.optional(), of: LessonRef.optional(), fixes: z.array(z.record(z.string(), z.any())).optional() }),
+])
+export const ActionSchema: z.ZodType<Action> = RawActionSchema as unknown as z.ZodType<Action>
 
 export const StepSchema = z.strictObject({ say: z.string().trim().min(1).max(400), do: ActionSchema.optional() }) satisfies z.ZodType<Step>
 /** 只允许保存时带一张辅助图。导师仍使用严格的一句话、一个动作，不能借此夹带提问或操作。 */
@@ -238,5 +239,5 @@ export const SegmentSchema: z.ZodType<Segment> = z.object({
   title: z.string(), steps: z.array(StoredStep).min(1), covers: z.array(z.number().int()).optional(), lost: z.array(z.number().int().nonnegative()).optional(), heard: z.boolean().optional(), last: z.boolean().optional(), dropped: z.boolean().optional(), correction: z.boolean().optional(), more: z.boolean().optional(),
   redraw: z.array(z.object({ index:z.number().int().nonnegative(), line:z.string().max(400) })).max(MAX_STEPS.lesson).optional(),
   replyTo: z.array(Key).max(16).optional(), answeredHands: z.array(HandSchema).max(16).optional(), repairFor: z.string().max(40).optional(),
-  frame: CursorSchema.optional(), anchor: z.string().max(160).optional(), circled: CircledSchema.optional(), question: z.string().max(QUESTION_MAX).optional(), wonder: z.array(z.string().max(60)).max(3).optional(), card: CardSchema.optional(), sheet: SheetSchema.optional(), owed: z.boolean().optional(), instant: z.boolean().optional(), reply: z.string().max(2000).nullable().optional(), repliedAt: z.string().optional(), missed: z.array(z.number().int()).optional(), mends: z.string().max(40).optional(), repliedAfter: z.number().int().optional(), guesses: z.record(Id, z.array(z.number()).max(60).nullable()).optional(), createdAt: z.string(),
+  frame: CursorSchema.optional(), anchor: z.string().max(160).optional(), circled: CircledSchema.optional(), question: z.string().max(QUESTION_MAX).optional(), wonder: z.array(z.string().max(60)).max(3).optional(), card: CardSchema.optional(), sheet: SheetSchema.optional(), owed: z.boolean().optional(), instant: z.boolean().optional(), reply: z.string().max(2000).nullable().optional(), repliedAt: z.string().optional(), missed: z.array(z.number().int()).optional(), mends: z.string().max(40).optional(), fixBypassed: z.boolean().optional(), followup: z.object({ for: z.string().trim().min(1).max(120), openedAt: z.string().max(80), reply: z.string().trim().min(1).max(400).nullable().optional(), repliedAt: z.string().max(80).optional() }).optional(), repliedAfter: z.number().int().optional(), guesses: z.record(Id, z.array(z.number()).max(60).nullable()).optional(), createdAt: z.string(),
 })
