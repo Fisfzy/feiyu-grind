@@ -23,6 +23,9 @@ export interface CourseViewContext {
   readonly controls: ShellControlFactory;
   readonly markdown: MarkdownRenderFn;
   readonly service: CourseService;
+  readonly recognizeHandwriting?: (png: Uint8Array, signal?: AbortSignal) => Promise<readonly string[]>;
+  readonly convertHeic?: (file: File, signal?: AbortSignal) => Promise<Uint8Array>;
+  readonly handDeskAvailable?: () => { readonly ready: boolean; readonly via?: string | undefined };
   readonly navigate: (route: ShellRoute) => void;
   readonly signal: AbortSignal;
   readonly locale?: 'zh' | 'en';
