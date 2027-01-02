@@ -29,6 +29,9 @@ export interface CoursePageRendererOptions {
   readonly getAgentText?: (courseId: CourseId) => string;
   readonly getToolTitles?: (courseId: CourseId) => readonly string[];
   readonly onPickBooks?: (courseId: CourseId, topic: string) => void;
+  readonly recognizeHandwriting?: CourseViewContext['recognizeHandwriting'];
+  readonly convertHeic?: CourseViewContext['convertHeic'];
+  readonly handDeskAvailable?: CourseViewContext['handDeskAvailable'];
 }
 
 type CoursePageContextService = CourseService;
@@ -61,6 +64,9 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
       navigate: ctx.navigate,
       signal: ctx.signal,
       locale: ctx.i18n.getLocale(),
+      ...(options.recognizeHandwriting ? { recognizeHandwriting: options.recognizeHandwriting } : {}),
+      ...(options.convertHeic ? { convertHeic: options.convertHeic } : {}),
+      ...(options.handDeskAvailable ? { handDeskAvailable: options.handDeskAvailable } : {}),
     };
     let viewCtx = baseViewCtx;
     let renderScope: Component | null = null;

@@ -1022,6 +1022,8 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
       openShare: openShareModal,
       getAgentText: (courseId) => agentTextByCourse.get(courseId) ?? '',
       getToolTitles: (courseId) => toolTitlesByCourse.get(courseId) ?? [],
+      recognizeHandwriting: (png, signal) => documentBackend.recognizeHandwritingImage(png, signal),
+      handDeskAvailable: () => documentBackend.handwritingAvailability(),
       onPickBooks: (courseId) => {
         const picker = new LibraryShelfModal(app, {
           app, shelf, courseId,

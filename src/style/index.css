@@ -5,6 +5,7 @@
 @import './dsh-course.css';
 @import './dsh-board.css';
 @import './dsh-labs.css';
+@import './dsh-write.css';
 
 .dsh-grind-view-content {
   padding: 0;
@@ -53,4 +54,3 @@
 .dsh-grind-error {
   color: var(--text-error);
 }
-@import './dsh-write.css';

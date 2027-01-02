@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 
 import { GrindError } from '../../contracts/errors';
 import type {
@@ -33,6 +34,7 @@ import {
   pdfTroubleError,
   throwIfAborted,
 } from './errors';
+import { recognizeHandwritingPng } from './handwriting';
 import { inkPagesFromCache } from './inkBoxes';
 import { DocumentOcrService } from './ocrService';
 import { photoType } from './ocrText';
@@ -410,6 +412,39 @@ export class DesktopDocumentPipeline implements LibraryDocumentBackend {
 
   async ocrWays(): Promise<ReadWays> {
     return this.ocr.ways();
+  }
+
+  handwritingAvailability(): { readonly ready: boolean; readonly via?: string | undefined } {
+    if (this.options.modelOcr) return { ready: true, via: 'model' };
+    if (this.options.systemOcr?.ready()) return { ready: true, via: 'system' };
+    return { ready: false };
+  }
+
+  async recognizeHandwritingImage(png: Uint8Array, signal?: AbortSignal): Promise<readonly string[]> {
+    return recognizeHandwritingPng(png, {
+      ...(signal ? { signal } : {}),
+      ocrPage: async (bytes, sig) => {
+        if (this.options.modelOcr) {
+          const choices = await this.options.modelOcr.choices();
+          const reader = choices.chosen?.sees ? choices.chosen : choices.others[0];
+          if (reader) return this.options.modelOcr.readPage(reader, bytes, { no: 1, of: 1, name: 'handwriting' }, sig);
+        }
+        if (this.options.systemOcr?.ready() && this.options.systemOcr.photosToPdf) {
+          const dir = await mkdtemp(join(tmpdir(), 'feiyu-grind-hand-'));
+          try {
+            const imgPath = join(dir, 'hand.png');
+            const pdfPath = join(dir, 'hand.pdf');
+            await writeFile(imgPath, bytes);
+            await this.options.systemOcr.photosToPdf([imgPath], pdfPath, sig);
+            const pages = await this.options.systemOcr.readPdfFile(pdfPath, [1], sig);
+            return (pages.get(1) ?? []).map((line) => line.runs.map((run) => run[2]).join('').trim()).filter(Boolean);
+          } finally {
+            await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+          }
+        }
+        throw new GrindError('unsupported_capability', '当前未配置可用的图像识别引擎（请配置支持识图的模型或在 macOS 上使用系统识别）');
+      },
+    });
   }
 
   haltOcr(bookId: string): void {
