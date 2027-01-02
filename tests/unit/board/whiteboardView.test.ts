@@ -18,7 +18,7 @@ import { FeynmanRetellSession } from '@/core/voice/retellSession';
 import { circledFromRegion, circledFromText } from '@/views/board/circle';
 import type { AskFollowAttempt, AskFollowMove, BoardAsk } from '@/views/board/followup';
 import * as boardMount from '@/views/board/mount';
-import type { LessonExportPort, LessonExportRequest, LessonExportResult, WhiteboardIntegrationPorts } from '@/views/board/ports';
+import type { LessonExportPort, LessonExportRequest, LessonExportResult, RetellRenderContext, WhiteboardIntegrationPorts } from '@/views/board/ports';
 import { createWhiteboardRouteRenderer,WhiteboardClassroomView } from '@/views/board/WhiteboardView';
 import { createShellControls } from '@/views/shared/controls';
 import { createI18n } from '@/views/shared/i18n';
@@ -719,6 +719,254 @@ describe('WhiteboardClassroomView', () => {
     await mounted.dispose?.();
     expect(container.querySelector('.dsh-grind-wb')).toBeNull();
     (owner as unknown as ObsidianComponent).unload();
+  });
+});
+
+describe('interactive classroom', () => {
+  const click = (view: WhiteboardClassroomView, selector: string) =>
+    view.el.querySelector<HTMLButtonElement>(selector)!.click();
+  const pointer = (el: EventTarget, type: string, x: number, y: number) =>
+    el.dispatchEvent(new MouseEvent('pointer' + type, { bubbles: true, clientX: x, clientY: y, button: 0 }));
+
+  it('links spoken and written terms without replacing numbered units, splitting English words or revealing future terms', async () => {
+    const { view, service, sessionKey } = await harness({ empty: true, autoPlay: false });
+    await service.addSegment(sessionKey, {
+      kind: 'lesson', title: '力学', last: true,
+      card: { want: 'a', stuck: 'b', because: 'c', try: 'd', words: [
+        { word: '加速度', plain: '速度变化得有多快', en: 'acceleration' },
+        { word: '速度', plain: '位置变化得有多快' },
+        { word: '质量', plain: '物体的质量' },
+      ] },
+      steps: [
+        { say: '先看加速度。', do: { type: 'write', id: 'a', text: '加速度 acceleration accelerations' } },
+        { say: '再看质量。', do: { type: 'write', id: 'b', text: '质量' } },
+      ],
+    });
+    view.player.setInstant(true);
+    view.player.play();
+    const first = view.el.querySelector<HTMLButtonElement>('.dt2-wb-line-body .dt2-term')!;
+    expect([...first.querySelectorAll<HTMLElement>('[data-u]')].map(el => el.dataset.u)).toEqual(['0', '1', '2']);
+    expect(view.el.querySelectorAll('.dt2-wb-line-body .dt2-term')).toHaveLength(2);
+    expect(view.el.querySelectorAll('.dt2-wb-met .dt2-term')).toHaveLength(1);
+    expect(view.el.querySelector('.dt2-wb-met')?.textContent).not.toContain('质量');
+    first.click();
+    const pop = view.el.querySelector<HTMLElement>('.dt2-wb-mean[role=dialog]')!;
+    expect(view.player.getView().phase).toBe('paused');
+    expect(pop.textContent).toContain('速度变化得有多快');
+    expect(first.getAttribute('aria-controls')).toBe(pop.id);
+    expect(first.getAttribute('aria-expanded')).toBe('true');
+    pop.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(first);
+    expect(first.getAttribute('aria-expanded')).toBe('false');
+    click(view, '.dt2-wb-caption .dt2-term');
+    expect(view.el.querySelector('.dt2-wb-mean')).not.toBeNull();
+    click(view, '.dt2-wb-mean button');
+    view.player.nextStep();
+    expect(view.el.querySelectorAll('.dt2-wb-met .dt2-term')).toHaveLength(2);
+    click(view, '.dt2-wb-met .dt2-term');
+    expect(view.el.querySelector('.dt2-wb-mean')?.textContent).toContain('速度变化得有多快');
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    expect(view.el.querySelector('.dt2-wb-mean')).toBeNull();
+  });
+
+  it('tracks a closed SVG stroke and keeps the picked ring through redraw and submission', async () => {
+    const { view, service, sessionKey } = await harness({ action: { type: 'write', id: 'a', text: '合力变化' } });
+    view.player.setInstant(true);
+    view.player.play();
+    view.setCircleMode(true);
+    const sheet = view.el.querySelector<HTMLElement>('.dt2-wb-sheet')!;
+    const measure = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.at === 's1:0') return new DOMRect(10, 10, 80, 20);
+      if (this.dataset.u) return new DOMRect(10 + 20 * Number(this.dataset.u), 10, 20, 20);
+      return measure.call(this);
+    });
+    pointer(sheet, 'down', 3, 20);
+    pointer(window, 'move', 30, 2);
+    pointer(window, 'move', 55, 20);
+    pointer(window, 'move', 30, 38);
+    expect(sheet.querySelector('.dt2-wb-ink path')?.getAttribute('d')).toContain('Q');
+    pointer(window, 'up', 3, 20);
+    expect(sheet.querySelector('.dt2-wb-ink')).toBeNull();
+    expect(sheet.querySelector('.dt2-wb-rings path')?.getAttribute('d')).toContain('Q');
+    expect(view.el.querySelector('[data-role="circled-chip"]')?.textContent).toContain('合力 (s1:0)');
+    view.player.setRate(1.25);
+    expect(sheet.querySelector('.dt2-wb-rings path')).not.toBeNull();
+    view.el.querySelector<HTMLTextAreaElement>('[data-role="question-input"]')!.value = '为什么？';
+    click(view, '.dsh-grind-wb-send-question');
+    await settleAsync();
+    expect(service.requireView(sessionKey).lecture.asked).toMatchObject({ words: '合力', spots: ['u0-1'] });
+    expect(sheet.querySelector('.dt2-wb-rings [data-dt2-wb-ring="thinking"]')).not.toBeNull();
+  });
+
+  it('offers the floating quote for selected captions and clears cancelled ink', async () => {
+    const { view } = await harness();
+    view.player.play();
+    view.setCircleMode(true);
+    pointer(view.el.querySelector('.dt2-wb-sheet')!, 'down', 4, 5);
+    pointer(window, 'cancel', 4, 5);
+    expect(view.el.querySelector('.dt2-wb-ink')).toBeNull();
+    view.setCircleMode(false);
+    const range = document.createRange();
+    range.selectNodeContents(view.el.querySelector('.dt2-wb-caption')!);
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+    click(view, '.dt2-wb-quote');
+    expect(view.el.querySelector('.dt2-wb-quote')).toBeNull();
+    expect(view.el.querySelector('[data-role="circled-chip"]')?.textContent).toContain('s1:0/said');
+    expect(document.activeElement).toBe(view.el.querySelector('[data-role="question-input"]'));
+  });
+
+  it('lays out figures and data on the covered desk, peeks for a spot and restores the same retell session', async () => {
+    let port!: RetellRenderContext;
+    const renderRetell = vi.fn((host: HTMLElement, context: RetellRenderContext) => {
+      port = context;
+      host.appendChild(document.createElement('div'));
+      context.onCoveredChange?.(true);
+    });
+    const { view, service, sessionKey } = await harness({ empty: true, autoPlay: false, integrations: { renderRetell } });
+    await service.addSegment(sessionKey, {
+      kind: 'lesson', title: '水温', last: true, steps: [
+        { say: '测量一下。', do: { type: 'write', id: 'a', text: '茶 90 度，水 20 度，因此温度差 70 度' } },
+        { say: '画表格。', do: { type: 'table', id: 't', rows: [['茶', '水'], ['90', '20']] } },
+      ],
+    });
+    view.player.setInstant(true);
+    view.player.play();
+    view.player.nextStep();
+    view.player.nextStep();
+    click(view, '.dsh-grind-wb-toggle-retell');
+    const desk = () => view.el.querySelector<HTMLElement>('.dt2-wb-desk');
+    expect(desk()?.querySelectorAll('.dt2-wb-fact')).toHaveLength(2);
+    expect(desk()?.querySelector('.dt2-wb-fact:last-child [data-u]')?.getAttribute('data-u')).toBe('7');
+    expect(desk()?.textContent).not.toContain('因此');
+    expect(desk()?.querySelector('.dt2-wb-card [data-at="s1:1"]')).not.toBeNull();
+    port.locateAt?.('s1:1');
+    expect(desk()?.querySelector('[data-lit]')?.getAttribute('data-at')).toBe('s1:1');
+    const spot = vi.fn();
+    port.requestBoardSpot?.(spot);
+    expect(desk()).toBeNull();
+    expect(view.el.dataset.circleMode).toBe('true');
+    view.setCircled({ at: 's1:0', spots: ['u0-5'], words: '茶 90 度' });
+    expect(spot).toHaveBeenCalledOnce();
+    expect(desk()).not.toBeNull();
+    port.onCoveredChange?.(false);
+    expect(desk()).toBeNull();
+    expect(view.el.querySelector('.dt2-wb-line-body')?.textContent).toContain('因此');
+    expect(renderRetell).toHaveBeenCalledOnce();
+    click(view, '.dsh-grind-wb-toggle-retell');
+    expect(view.el.querySelector('.is-board-covered')).toBeNull();
+  });
+
+  it('lets a typed retell alternate between the desk and the board without losing the draft', async () => {
+    const { view } = await harness({ action: { type: 'write', id: 'a', text: '茶 90 度，水 20 度' }, last: true });
+    view.player.setInstant(true);
+    view.player.play();
+    view.player.nextStep();
+    click(view, '.dsh-grind-wb-toggle-retell');
+    expect(view.el.querySelector('.dt2-wb-desk')).not.toBeNull();
+    const draft = view.el.querySelector<HTMLTextAreaElement>('[data-role="retell-input"]')!;
+    draft.value = '我认为';
+    draft.dispatchEvent(new Event('input'));
+    click(view, '[data-role="desk-toggle"]');
+    expect(view.el.querySelector('.dt2-wb-desk')).toBeNull();
+    click(view, '[data-role="desk-toggle"]');
+    expect(view.el.querySelector<HTMLTextAreaElement>('[data-role="retell-input"]')?.value).toBe('我认为');
+    expect(view.el.querySelector('.dt2-wb-desk')).not.toBeNull();
+  });
+
+  it('enables quick pace and practice for started review lessons only', async () => {
+    const onSetPace = vi.fn(async () => undefined);
+    const onAsk = vi.fn(async () => undefined);
+    const { view, courseId, lessonId, sessionKey } = await harness({ integrations: { reviewMode: true, onSetPace, onAsk } });
+    expect(view.el.querySelector('.dt2-wb-quick')).toBeNull();
+    view.player.play();
+    expect(view.el.querySelectorAll('.dt2-wb-quick button')).toHaveLength(3);
+    for (const key of ['faster', 'slower']) {
+      click(view, '[data-dt2-wb-quick-act="' + key + '"]');
+      expect(onSetPace).toHaveBeenCalledWith(courseId, lessonId, key);
+      await settleAsync();
+    }
+    click(view, '[data-dt2-wb-quick-act="quiz"]');
+    expect(onAsk).toHaveBeenCalledExactlyOnceWith(sessionKey, { text: expect.stringContaining('出一道题') });
+    expect(view.player.getView().phase).toBe('interrupted');
+    const regular = await harness({ integrations: { reviewMode: false, onSetPace } });
+    regular.view.player.play();
+    expect(regular.view.el.querySelector('.dt2-wb-quick')).toBeNull();
+  });
+
+  it('boosts after a stationary hold, restores on release, cancel or blur and ignores clicks, pans and inputs', async () => {
+    vi.useFakeTimers();
+    const { view, owner, classroom } = await harness();
+    const cursor = vi.spyOn(classroom, 'reportCursor');
+    view.player.setRate(1.25);
+    view.player.play();
+    for (const end of ['pointerup', 'pointercancel', 'blur']) {
+      pointer(view.el, 'down', 1, 1);
+      vi.advanceTimersByTime(499);
+      expect(view.player.getView().rate).toBe(1.25);
+      vi.advanceTimersByTime(1);
+      expect(view.player.getView().rate).toBe(2);
+      expect(view.el.querySelector('.dt2-wb-fast')?.textContent).toContain('2×');
+      window.dispatchEvent(new MouseEvent(end));
+      expect(view.player.getView().rate).toBe(1.25);
+      expect(view.el.querySelector('.dt2-wb-fast')).toBeNull();
+    }
+    pointer(view.el, 'down', 0, 0);
+    pointer(window, 'up', 0, 0);
+    vi.advanceTimersByTime(550);
+    expect(view.player.getView().rate).toBe(1.25);
+    pointer(view.el.querySelector('.dt2-wb-sheet')!, 'down', 0, 0);
+    pointer(window, 'move', 25, 2);
+    vi.advanceTimersByTime(550);
+    expect(view.player.getView().rate).toBe(1.25);
+    pointer(window, 'up', 25, 2);
+    pointer(view.el.querySelector('textarea')!, 'down', 1, 1);
+    vi.advanceTimersByTime(550);
+    expect(view.player.getView().rate).toBe(1.25);
+    pointer(view.el, 'down', 1, 1);
+    vi.advanceTimersByTime(550);
+    view.player.nextStep();
+    expect(cursor.mock.calls.at(-1)?.[2]).toBe(1.25);
+    owner.unload();
+    expect(view.player.getView().rate).toBe(1.25);
+  });
+
+  it('includes the selected effort and circled words in the optional handler and remembers the setting', async () => {
+    const onAsk = vi.fn(async () => undefined);
+    const { view, sessionKey, classroom } = await harness({ integrations: { onAsk } });
+    const legacy = vi.spyOn(classroom, 'ask');
+    view.player.play();
+    click(view, '.dsh-grind-wb-raise-hand');
+    const select = view.el.querySelector<HTMLSelectElement>('.dt2-wb-effort select')!;
+    expect([...select.options].map(option => option.value)).toEqual(['default', 'low', 'medium', 'high']);
+    select.value = 'high';
+    select.dispatchEvent(new Event('change'));
+    const circled = { at: 's1:0', spots: ['u0-1'], words: '合力' };
+    view.setCircled(circled);
+    view.el.querySelector<HTMLTextAreaElement>('[data-role="question-input"]')!.value = '为什么？';
+    click(view, '.dsh-grind-wb-send-question');
+    expect(onAsk).toHaveBeenCalledExactlyOnceWith(sessionKey, { text: '为什么？', circled, effort: 'high' });
+    expect(legacy).not.toHaveBeenCalled();
+    const next = await harness();
+    expect(next.view.el.querySelector<HTMLSelectElement>('.dt2-wb-effort select')?.value).toBe('high');
+  });
+
+  it('links the end card to a raised-hand pause at the original step', async () => {
+    const { view, service, sessionKey } = await harness({ action: { type: 'write', id: 'a', text: '总结' }, last: true });
+    await service.setAsked(sessionKey, undefined, '怎么看出方向？');
+    await service.addSegment(sessionKey, {
+      kind: 'answer', title: '方向', anchor: 's1:0', steps: [{ say: '看合力。' }], last: false,
+    });
+    view.player.setInstant(true);
+    view.player.play();
+    view.player.nextStep();
+    view.player.nextStep();
+    const pause = view.el.querySelector<HTMLButtonElement>('.dt2-wb-end .dt2-wb-pauses [data-kind="ask"]');
+    expect(pause?.textContent).toContain('怎么看出方向？');
+    pause!.click();
+    expect(document.activeElement?.getAttribute('data-at')).toBe('s1:0');
   });
 });
 

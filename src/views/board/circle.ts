@@ -1,11 +1,13 @@
 import { findSnippet, parseInk, unitsOf } from '../../core/model/lecture/ink';
 import type { Circled, Segment } from '../../core/model/lecture/types';
+import { type Dot, regionOf } from './views/shape';
 
 export interface Region {
   readonly x: number;
   readonly y: number;
   readonly width: number;
   readonly height: number;
+  readonly contains?: (point: Dot) => boolean;
 }
 
 export function circledFromText(text: string, at: string, contextText = ''): Circled | null {
@@ -35,16 +37,23 @@ export function circledFromAction(text: string, segmentId: string, segment: Segm
 
 interface RectLike { left: number; top: number; right: number; bottom: number; width: number; height: number }
 
-const overlaps = (rect: RectLike, region: Region): number => {
+const overlaps = (rect: RectLike, region: Region, boundsOnly = false): number => {
   const x1 = Math.max(rect.left, region.x), x2 = Math.min(rect.right, region.x + region.width);
   const y1 = Math.max(rect.top, region.y), y2 = Math.min(rect.bottom, region.y + region.height);
   if (x2 <= x1 || y2 <= y1) return 0;
+  // A passing stroke can graze adjacent letters. Require their centres to be
+  // inside, while still accepting a small region within a larger figure.
+  if (!boundsOnly && region.contains) {
+    const x = rect.width > region.width ? (x1 + x2) / 2 : rect.left + rect.width / 2;
+    const y = rect.height > region.height ? (y1 + y2) / 2 : rect.top + rect.height / 2;
+    if (!region.contains({ x, y })) return 0;
+  }
   const area = (x2 - x1) * (y2 - y1);
   const own = Math.max(1, rect.width * rect.height);
   return area / own;
 };
 
-const IGNORED = 'button, input, select, textarea, [data-jot-id], [data-jot], [hidden], [aria-hidden="true"], .dsh-grind-wb-unit-hidden, svg, style, script';
+const IGNORED = 'button:not(.dt2-term), input, select, textarea, [data-jot-id], [data-jot], [hidden], [aria-hidden="true"], .dsh-grind-wb-unit-hidden, svg, style, script';
 const TITLES = '[data-title-at]';
 const wordEdge = /^[\s，。、；：！？,.;:!?（）()「」『』“”"'‘’]$/;
 
@@ -94,7 +103,7 @@ function looseWords(root: HTMLElement, region: Region, tap: boolean): string {
       letters.push({ text: wordsOf(math), line, hit: overlaps(math.getBoundingClientRect(), region) > 0, math: true });
       continue;
     }
-    if (!overlaps(line.getBoundingClientRect(), region) || doc.defaultView?.getComputedStyle(parent).visibility === 'hidden') continue;
+    if (!overlaps(line.getBoundingClientRect(), region, true) || doc.defaultView?.getComputedStyle(parent).visibility === 'hidden') continue;
     if (typeof range.getBoundingClientRect !== 'function') {
       if (overlaps(parent.getBoundingClientRect(), region)) letters.push({ text: node.textContent ?? '', line, hit: true });
       continue;
@@ -134,6 +143,17 @@ export function circledFromSelection(root: HTMLElement): Circled | null {
   return circledFromText(selection.toString(), at, item.dataset.text ?? item.textContent ?? '');
 }
 
+export function circledFromStroke(board: HTMLElement, dots: readonly Dot[]): Circled | null {
+  if (!dots.length) return null;
+  const { box, kind, has } = regionOf(dots);
+  if (kind === 'tap') return circledFromRegion(board, { x: box.x + box.w / 2, y: box.y + box.h / 2, width: 0, height: 0 });
+  // Two opposite corners are still accepted for an old-style drag selection.
+  return circledFromRegion(board, {
+    x: box.x, y: box.y, width: box.w, height: box.h,
+    ...(kind === 'loop' && dots.length > 3 ? { contains: has } : {}),
+  });
+}
+
 export function circledFromRegion(boardEl: HTMLElement, area: Region): Circled | null {
   const tap = area.width < 3 && area.height < 3;
   const region = tap ? { x: area.x - 3, y: area.y - 3, width: 6, height: 6 } : area;
@@ -141,11 +161,11 @@ export function circledFromRegion(boardEl: HTMLElement, area: Region): Circled |
   const caughtList: { at: string; spots: string[]; words: string; share: number }[] = [];
   for (const item of items) {
     const rect = item.getBoundingClientRect();
-    const share = overlaps(rect, region);
+    const share = overlaps(rect, region, true);
     if (share <= 0) continue;
     const at = item.dataset.at ?? item.dataset.titleAt;
     if (!at) continue;
-    const spotEls = [...item.querySelectorAll<HTMLElement>('[data-spot]')].filter(el => !el.closest('button, [hidden]') && overlaps(el.getBoundingClientRect(), region) > (tap ? 0 : 0.2));
+    const spotEls = [...item.querySelectorAll<HTMLElement>('[data-spot]')].filter(el => !el.closest('button:not(.dt2-term), [hidden]') && overlaps(el.getBoundingClientRect(), region) > (tap ? 0 : 0.2));
     const unitEls = [...item.querySelectorAll<HTMLElement>('[data-u]')].filter(el => !el.closest(IGNORED) && el.style.display !== 'none');
     const units = unitEls.map(el => ({
       line: el.parentElement ?? item, text: wordsOf(el), math: el.hasAttribute('data-math'),
@@ -162,6 +182,7 @@ export function circledFromRegion(boardEl: HTMLElement, area: Region): Circled |
       words = spotEls.map(el => el.dataset.name ?? el.dataset.label ?? wordsOf(el));
     } else {
       const loose = item.matches(TITLES) ? item.textContent : looseWords(item, region, tap);
+      if ((!loose || item.matches(TITLES)) && !overlaps(rect, region)) continue;
       if (!loose && item.querySelector('[data-u], button, textarea, select') && !item.querySelector('svg')) continue;
       const rx = Math.max(0, (region.x - rect.left) / Math.max(1, rect.width));
       const ry = Math.max(0, (region.y - rect.top) / Math.max(1, rect.height));
