@@ -12,9 +12,48 @@ export function createTutorChat(
   const zh = ctx.i18n.getLocale() === 'zh';
   const { component, controls, events, signal, service } = ctx;
   const panel = parent.appendChild(createEl('section', {
-    className: 'dsh-grind-tutor-chat dt2-work', attrs: { 'data-panel': 'tutor-chat', 'aria-label': zh ? '导师对话' : 'Tutor chat' },
+    className: 'dsh-grind-tutor-chat dt2-work dt2-course-chat-pane', attrs: { 'data-panel': 'tutor-chat', 'aria-label': zh ? '导师对话' : 'Tutor chat' },
   }, doc));
   panel.hidden = true;
+  const divider = parent.appendChild(createDiv({
+    className: 'dt2-divider', attrs: { role: 'separator', tabindex: '0', 'aria-label': zh ? '调整导师对话宽度' : 'Resize tutor chat' },
+  }, doc));
+  divider.hidden = true;
+  const widthKey = 'feiyu-grind:tutor-chat-width';
+  const readWidth = (): number | undefined => {
+    try {
+      const value = typeof window === 'undefined' ? null : window.localStorage.getItem(widthKey);
+      const parsed = value ? Number(value) : NaN;
+      return Number.isFinite(parsed) ? parsed : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const applyWidth = (width: number): void => {
+    const clamped = Math.max(280, Math.min(620, Math.round(width)));
+    parent.style.setProperty('--dt2-tutor-width', `${clamped}px`);
+    try { window.localStorage.setItem(widthKey, String(clamped)); } catch { /* storage is optional */ }
+  };
+  const storedWidth = readWidth();
+  if (storedWidth !== undefined) applyWidth(storedWidth);
+  let dragging = false;
+  let dragStartX = 0;
+  let dragStartWidth = storedWidth ?? 360;
+  ctx.component.registerDomEvent(divider, 'pointerdown', (event) => {
+    dragging = true;
+    dragStartX = event.clientX;
+    dragStartWidth = panel.getBoundingClientRect().width || dragStartWidth;
+    divider.setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+  });
+  if (typeof window !== 'undefined') {
+    ctx.component.registerDomEvent(window, 'pointermove', (event) => {
+      if (!dragging) return;
+      applyWidth(dragStartWidth + event.clientX - dragStartX);
+    });
+    ctx.component.registerDomEvent(window, 'pointerup', () => { dragging = false; });
+    ctx.component.registerDomEvent(window, 'pointercancel', () => { dragging = false; });
+  }
   const log = panel.appendChild(createDiv({ className: 'dsh-grind-tutor-log', attrs: { role: 'log' } }, doc));
   const initial = options.getAgentText?.(courseId);
   if (initial) log.append(createEl('p', { text: initial }, doc));
@@ -51,6 +90,9 @@ export function createTutorChat(
   let toggle: HTMLButtonElement | undefined;
   const show = (open: boolean): void => {
     panel.hidden = !open;
+    divider.hidden = !open;
+    parent.classList.toggle('dt2-course-split', open);
+    parent.dataset.courseLayout = open ? 'split' : 'single';
     toggle?.setAttribute('aria-expanded', String(open));
     if (open) panel.scrollIntoView?.({ block: 'nearest' });
   };
@@ -64,14 +106,27 @@ export function createTutorChat(
   };
 
   const active = new Set<RunId>();
-  const tools = new Map<string, string>();
+  const tools = new Map<string, { title: string; status: 'running' | 'completed' | 'failed'; detail?: string }>();
   const messages = new Map<RunId, Text>();
   let snapshot = options.getToolTitles?.(courseId) ?? [];
   let busy = service.isPromptRunning(courseId);
   let failure = service.getLastPromptError(courseId)?.message;
   const update = (): void => {
-    const titles = new Set([...snapshot, ...tools.values()]);
-    chips.replaceChildren(...[...titles].map(text => createSpan({ className: 'dt2-chip', text }, doc)));
+    const cards: { title: string; status: 'running' | 'completed' | 'failed'; detail?: string }[] = [
+      ...snapshot.map((title) => ({ title, status: 'completed' as const })),
+      ...tools.values(),
+    ];
+    chips.replaceChildren(...cards.map((tool) => {
+      const card = createEl('details', {
+        className: 'dt2-toolcard', attrs: { 'data-tool-status': tool.status },
+      }, doc);
+      const summary = card.appendChild(createEl('summary', { className: 'dt2-toolcard-label', text: tool.title }, doc));
+      summary.setAttribute('data-tool-status', tool.status);
+      const detail = card.appendChild(createDiv({ className: 'dt2-toolcard-details' }, doc));
+      detail.appendChild(createSpan({ className: 'dt2-toolcard-state', text: tool.status }, doc));
+      if (tool.detail) detail.appendChild(createSpan({ className: 'dt2-toolcard-message', text: tool.detail }, doc));
+      return card;
+    }));
     error.textContent = failure ?? '';
     status.textContent = busy && !failure ? (zh ? '导师正在回复…' : 'Tutor is responding…') : '';
     const banner = parent.querySelector<HTMLElement>('[data-tutor-waiting]');
@@ -126,8 +181,13 @@ export function createTutorChat(
       log.scrollTop = log.scrollHeight;
     } else if (chunk.sessionUpdate === 'tool_call' || chunk.sessionUpdate === 'tool_call_update') {
       snapshot = options.getToolTitles?.(courseId) ?? [];
-      if (chunk.status === 'completed' || chunk.status === 'failed') tools.delete(chunk.toolCallId);
-      else if (chunk.title) tools.set(chunk.toolCallId, chunk.title);
+      const status = chunk.status === 'failed' ? 'failed' : chunk.status === 'completed' ? 'completed' : 'running';
+      const current = tools.get(chunk.toolCallId);
+      if (chunk.title || current) tools.set(chunk.toolCallId, {
+        title: chunk.title ?? current?.title ?? (zh ? '工具调用' : 'Tool call'),
+        status,
+        ...(current?.detail ? { detail: current.detail } : {}),
+      });
       update();
     }
   }));

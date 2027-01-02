@@ -71,7 +71,7 @@ export function createCoursePageRouteRenderer(options: CoursePageRendererOptions
     }, doc));
     ctx.component.register(design.applyBackdrop(root));
     ctx.component.register(buzzOnTap(root));
-    const canvas = root.appendChild(createDiv({ className: 'dt2-course dsh-grind-course-body' }, doc));
+    const canvas = root.appendChild(createDiv({ className: 'dt2-course dsh-grind-course-body dt2-course-shell', attrs: { 'data-course-layout': 'single' } }, doc));
     const chat = createTutorChat(canvas, baseViewCtx, courseId, options);
     const bodyEl = canvas.appendChild(createDiv({ className: 'dsh-grind-course-content' }, doc));
     const footerStatus = makeStatus(canvas, doc);
