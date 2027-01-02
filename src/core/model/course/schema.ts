@@ -163,7 +163,7 @@ export const WorkSchema: z.ZodType<Work> = z.object({
 export const WorkLinesSchema = z.array(z.string().trim().min(1).max(LINE_MAX)).max(LINES_MAX)
 
 export const CourseSchema: z.ZodType<Course> = z.object({
-  v: z.literal(1), sessionId: Key, kind: CourseKindSchema, topic: z.string().min(1).max(300), locale: LocaleSchema, createdAt: z.string(),
+  v: z.literal(1), sessionId: Key, kind: CourseKindSchema, topic: z.string().min(1).max(300), locale: LocaleSchema, createdAt: z.string(), brief: z.string().trim().min(1).max(300).optional(),
   source: z.object({ kind: z.enum(['file', 'chat']), name: z.string(), path: z.string().optional() }).optional(),
   books: z.array(CourseBookSchema).max(MAX_BOOKS).optional(), exam: ExamSchema.optional(),
   textbooks: Selection.optional(), fromOther: FromOtherSchema.optional(), gauge: GaugeSchema.optional(),
@@ -180,12 +180,31 @@ export const CourseSchema: z.ZodType<Course> = z.object({
 /* ------------------------------------------------------- 导师的三个工具 */
 
 export const AskArgsSchema = z.strictObject({ questions: z.array(Question).min(1).max(5) })
-export const PlanArgsSchema = z.strictObject({
+export function unpaddedPlan(raw: unknown): unknown {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw;
+  const optional = new Set(['after', 'instead_of']);
+  const without = (value: Record<string, unknown>, keys: ReadonlySet<string>): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(value).filter(([key, item]) => !(keys.has(key) && (item === null || item === '' || (Array.isArray(item) && item.length === 0)))));
+  const plan = without(raw as Record<string, unknown>, optional);
+  const lessons = plan.lessons;
+  if (!Array.isArray(lessons)) return plan;
+  const lessonValues = lessons as unknown[];
+  const lessonOptional = new Set(['en', 'ask', 'unit', 'pages', 'exam', 'depth', 'blocks']);
+  return {
+    ...plan,
+    lessons: lessonValues.map((lesson) => lesson && typeof lesson === 'object' && !Array.isArray(lesson)
+      ? without(lesson as Record<string, unknown>, lessonOptional)
+      : lesson),
+  };
+}
+
+const PlanArgsObjectSchema = z.strictObject({
   note: z.string().trim().min(1).max(300),
   lessons: z.array(z.strictObject({ ...lessonFields, pages: Pages.optional(), exam: z.array(TopicId).min(1).max(8).optional(), depth: DepthSchema.optional(), blocks: z.array(BlockId).max(8).optional() })).min(1).max(MAX_LESSONS),
   /** 只加几节时才写：跟在哪一节后面，换掉哪几节还没上的。别的课原样不动。 */
   after: LessonId.optional(), instead_of: z.array(LessonId).min(1).max(40).optional(),
-})
+});
+export const PlanArgsSchema = z.preprocess(unpaddedPlan, PlanArgsObjectSchema);
 export type PlanArgs = z.infer<typeof PlanArgsSchema>
 /** 复习之前看看忘了多少：一块一道题。`needs`：前面第几块想不起来，这块就做不了。 */
 export const GaugeArgsSchema = z.strictObject({ blocks: z.array(z.strictObject({

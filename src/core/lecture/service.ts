@@ -1,4 +1,5 @@
 import { GrindError } from '../../contracts/errors';
+import { fixFor } from '../model/lecture/ask';
 import { ReviseSchema } from '../model/lecture/chalk-schema';
 import { guessFits, inviteOf } from '../model/lecture/guess';
 import { atEnd } from '../model/lecture/guide';
@@ -12,12 +13,13 @@ import { KEEP_ROUNDS } from '../model/lecture/retell';
 import { SAFE_KEY } from '../model/lecture/schema';
 import { halfwayOf, keepAhead, resumeLesson, startedAgain, tellingsOf } from '../model/lecture/tellings';
 import type {
-  Circled, Cursor, Guess, HeardBack, Lecture, LectureView, LessonCard, LessonSheet,
+  AskFollowMove, Circled, Cursor, Guess, HeardBack, Lecture, LectureView, LessonCard, LessonSheet,
   Locale, RaisedHand, Retell, Segment, SegmentKind, Step, ToldLine,
 } from '../model/lecture/types';
 import { heardEnd } from '../model/lecture/types';
 import { LESSON_RULES } from '../model/rules';
 import { KeyedWriteQueue } from '../store/writeQueue';
+import { advanceFollowup } from './followup';
 import { untouchedBoard } from './opening';
 import type { LecturePersistence } from './persistence';
 import { discardable, fitsBoard } from './standing';
@@ -412,6 +414,8 @@ export class LectureService {
       const repliedAfter = Math.max(0, ...full.segments.map((item) => item.seq));
       const instant = mends === undefined ? instantAnswer(segment, reply, repliedAfter + 1, full.lecture.locale) : undefined;
       const owed = reply !== null && !instant;
+      const ask = segment.steps.at(-1)?.do;
+      const hasFix = ask?.type === 'ask' && fixFor(ask, reply) !== undefined;
       owedResult = owed;
       const updated = full.segments.map((item) =>
         item.id === segmentId
@@ -421,6 +425,7 @@ export class LectureService {
               repliedAt: new Date().toISOString(),
               repliedAfter,
               ...(owed ? { owed: true, ...(mends !== undefined ? { repairFor: mends } : {}) } : {}),
+              ...(hasFix && !instant ? { fixBypassed: true } : {}),
             }
           : item,
       );
@@ -433,6 +438,18 @@ export class LectureService {
     return { view: this.requireView(sessionKey), owed: owedResult };
   }
 
+  /** Persist a targeted follow-up on the original question inside the same keyed write queue. */
+  async setFollowup(sessionKey: string, segmentId: string, move: AskFollowMove, signal?: AbortSignal): Promise<LectureView> {
+    return this.mutate(sessionKey, (full) => {
+      const segment = full.segments.find((item) => item.id === segmentId);
+      if (!segment) throw new GrindError('not_found', `no part "${segmentId}"`);
+      const result = advanceFollowup(segment, move, new Date().toISOString());
+      if (!result.ok) throw new GrindError(result.code === 'validation' ? 'validation' : 'conflict', result.message);
+      if (!result.changed) return full;
+      return { lecture: full.lecture, segments: full.segments.map((item) => item.id === segmentId ? { ...item, followup: result.followup } : item) };
+    }, signal);
+  }
+
   sayPrepared(sessionKey: string, id: string, signal?: AbortSignal): Promise<LectureView> {
     return this.mutate(sessionKey, (full) => {
       const segment = full.segments.find((item) => item.id === id);
@@ -440,7 +457,7 @@ export class LectureService {
       const instant = segment?.reply === undefined || !segment ? undefined : instantAnswer(segment, segment.reply, lastSeq + 1, full.lecture.locale);
       if (!segment || !instant) return full;
       const segments = [
-        ...full.segments.map((item) => item.id === id ? { ...item, owed: undefined, repairFor: undefined } : item),
+        ...full.segments.map((item) => item.id === id ? { ...item, owed: undefined, repairFor: undefined, fixBypassed: undefined } : item),
         instant,
       ];
       const nextView: LectureView = { lecture: full.lecture, segments };

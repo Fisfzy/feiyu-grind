@@ -196,7 +196,7 @@ export class ExportService {
     const content = buildCheatSheetMarkdown(detail, today);
     return this.deliver(
       'cheat-sheet-markdown',
-      exportFileName(detail.course.topic, 'md', 'notes'),
+      exportFileName(detail.topic.title, 'md', 'notes'),
       'text/markdown',
       content,
       'self',
@@ -290,10 +290,10 @@ export class ExportService {
   async exportPrint(courseId: CourseId, lessonId?: string, options: LessonExportOptions = {}): Promise<ExportArtifact> {
     const detail = await this.options.courses.detail(courseId, options.signal);
     const markdown = lessonId ? buildLessonMarkdown(await this.lessonView(courseId, lessonId, detail), { audience: 'self' }) : buildCheatSheetMarkdown(detail);
-    const content = renderPrintHtml({ title: detail.course.topic, markdown, locale: detail.course.locale });
+    const content = renderPrintHtml({ title: detail.topic.title, markdown, locale: detail.course.locale });
     return this.deliver(
       'print-html',
-      exportFileName(detail.course.topic, 'html'),
+      exportFileName(detail.topic.title, 'html'),
       'text/html',
       content,
       'self',

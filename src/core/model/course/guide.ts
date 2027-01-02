@@ -8,7 +8,7 @@ import { lastWordOpen, nextHint, progressOf, stateSummary, summarizeLecture, wai
 import { pausesOf } from '../lecture/pauses.js'
 import { bestOf, halfwayOf } from '../lecture/tellings.js'
 import type { LectureView } from '../lecture/types.js'
-import { isLearnWay, isTeachWay } from '../lecture/types.js'
+import { heardEnd, isLearnWay, isTeachWay } from '../lecture/types.js'
 import { pointsByPlace } from '../options.js'
 import { isDated, LESSON_RULES } from '../rules.js'
 import type { Heard, Left } from './carry.js'
@@ -26,7 +26,7 @@ import { readerLines } from './reading.js'
 import { examDay, scheduleOf, timingNote } from './schedule.js'
 import { MAX_ROUNDS } from './schema.js'
 import type { PointTries } from './slips.js'
-import { heardEnd, keepsGoingWrong, pointKey, pointTries, slipLine } from './slips.js'
+import { keepsGoingWrong, pointKey, pointTries, slipLine } from './slips.js'
 import { isSprint } from './sprint.js'
 import type { Course, CoursePhase, CourseView, LessonView, PauseView, PlanLesson, PointView, Quiz, QuizItem, QuizView } from './types.js'
 import { dayDate, dayNumber, isAgain, isNewcomer, localDay, pointParts, waysOf } from './types.js'
@@ -338,6 +338,7 @@ export function courseSummary(view: CourseView, lecture: LectureView | undefined
   const lines = [
     '[Course State]',
     `Topic: ${JSON.stringify(course.topic)}`,
+    ...(course.brief ? [`The learner's request in their own words: ${JSON.stringify(course.brief)}`] : []),
     ...(course.source ? [`Material: ${course.source.kind === 'file' ? `the file ${JSON.stringify(course.source.path)}` : 'the text quoted in the learner\'s first message'}`] : []),
     ...(course.books ? ['The learner\'s own material:', ...course.books.flatMap((book) => [bookLine(book), ...partLines(book, phase === 'learning' || phase === 'finished')])] : []),
     ...(course.exam ? examLines(course.exam) : []),

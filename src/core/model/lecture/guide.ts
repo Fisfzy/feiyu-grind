@@ -1,7 +1,7 @@
 /** 由讲课进度推出「导师下一步该做什么」和给模型看的状态摘要。只在这里算，别处不重复判断。 */
 import { diagramFacts, rewired } from '../circuit/lesson'
 import type { Schematic } from '../circuit/plan'
-import { judged, rightOf } from './ask'
+import { fixFor, followResult, judged, rightOf } from './ask'
 import { boardThrough } from './board-through'
 import { summary as chalkSummary } from './chalk/describe'
 import { revise } from './chalk/state'
@@ -319,7 +319,15 @@ export function stateSummary(view: LectureView, next = nextHint(view), shortHint
     ...segments.map((s) => {
       const status = s.dropped ? 'dropped' : s.instant ? 'your prepared reply, already said' : s === current ? 'in progress' : s.kind === 'answer' ? (s.correction ? 'correction' : 'answer') : s.seq < (current?.seq ?? 0) ? 'taught' : 'ready, not taught yet'
       const reply = s.reply === undefined ? '' : s.reply === null ? '; learner skipped the question' : `; learner answered: ${JSON.stringify(s.reply)}${markOf(s)}`
-      return `- ${s.id} [${s.kind}] ${JSON.stringify(s.title)}, ${s.steps.length} steps, ${status}${s.circled ? ` about what the learner circled: ${JSON.stringify(s.circled.words)}` : ''}${reply}${guessesOf(s)}`
+      const attempt = s.followup
+      const action = s.steps.at(-1)?.do
+      const fix = action?.type === 'ask' ? fixFor(action, s.reply) : undefined
+      const followed = !attempt ? '' : attempt.repliedAt === undefined
+        ? '; follow-up opened, not answered yet'
+        : attempt.reply === null || attempt.reply === undefined
+          ? '; learner skipped the follow-up'
+          : `; learner answered the follow-up: ${JSON.stringify(attempt.reply)}${fix ? ` (${followResult(fix.follow, attempt.reply) ? 'right' : 'wrong'}; right: ${JSON.stringify(fix.follow.answer)})` : ''}`
+      return `- ${s.id} [${s.kind}] ${JSON.stringify(s.title)}, ${s.steps.length} steps, ${status}${s.circled ? ` about what the learner circled: ${JSON.stringify(s.circled.words)}` : ''}${reply}${followed}${guessesOf(s)}`
     }),
     ...(lecture.renewed === undefined ? [] : [`The parts up to s${lecture.renewed} were written by older rules, and the learner asked for the rest the new way. What those parts established still holds, and their pictures can still be used. Do not teach them again, and do not copy their tone, pace or layout: write every part from here on by the rules as they are now.`]),
     at && playing

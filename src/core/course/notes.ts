@@ -43,7 +43,9 @@ export function buildCourseCheatSheet(
       : undefined;
   });
   const steps = firstSteps(view);
-  const base = notesMarkdown(course.topic, notes, course.locale, today, steps);
+  // `detail.topic.title` is the learner-facing name and includes an immediate rename.
+  const title = detail.topic.title || course.topic;
+  const base = notesMarkdown(title, notes, course.locale, today, steps);
   const link = sourceWikiLink(course.source);
   const markdown = link
     ? course.locale === 'zh'

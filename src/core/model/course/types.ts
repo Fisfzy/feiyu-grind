@@ -103,6 +103,8 @@ export interface Course {
   sessionId: string
   kind: CourseKind
   topic: string
+  /** 学习页开始时记录的学习者原话。 */
+  brief?: string | undefined
   source?: CourseSource | undefined
   /** 路线是别人排好、存成文件发过来的。 */
   fromOther?: FromOther | undefined

@@ -8,7 +8,7 @@ import type { GrindLocale } from '../../contracts/settings';
 import { prepAfter, progressOf, stepAt } from '../model/lecture/guide';
 import type { Jot, JotChange } from '../model/lecture/jots';
 import { openRetell, TELL_LENGTH, TELL_LINES } from '../model/lecture/retell';
-import type { Circled, Cursor, Guess, Lecture, LectureView, Locale, RaisedHand, ToldLine } from '../model/lecture/types';
+import type { AskFollowMove, Circled, Cursor, Guess, Lecture, LectureView, Locale, RaisedHand, ToldLine } from '../model/lecture/types';
 import type { Said } from '../protocols/tutor';
 import { continueText, lectureContextText } from './promptText';
 import type { LectureService } from './service';
@@ -218,6 +218,10 @@ export class LectureClassroom {
     );
     this.track(view, segmentId);
     return { view, owed };
+  }
+
+  async followup(sessionKey: string, segmentId: string, move: AskFollowMove, signal?: AbortSignal): Promise<LectureView> {
+    return this.service.setFollowup(sessionKey, segmentId, move, signal);
   }
 
   async ask(

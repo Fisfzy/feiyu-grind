@@ -612,13 +612,13 @@ export class CourseService {
     if (!LESSON_ID_PATTERN.test(lessonId)) throw new GrindError('validation', `invalid lessonId ${lessonId}`);
     const detail = await this.store.needDetail(courseId, call.signal);
     const { markdown } = buildCourseCheatSheet(detail, localDay(this.now()));
-    return this.writeNotesFile(courseId, detail.course.topic, detail.course.locale, markdown);
+    return this.writeNotesFile(courseId, detail.topic.title, detail.course.locale, markdown);
   }
 
   async exportCourseNotes(courseId: CourseId, signal?: AbortSignal): Promise<ExportLessonNotesResult> {
     const detail = await this.store.needDetail(courseId, signal);
     const { markdown } = buildCourseCheatSheet(detail, localDay(this.now()));
-    return this.writeNotesFile(courseId, detail.course.topic, detail.course.locale, markdown);
+    return this.writeNotesFile(courseId, detail.topic.title, detail.course.locale, markdown);
   }
 
   async getCheatSheetMarkdown(courseId: CourseId, signal?: AbortSignal): Promise<string> {

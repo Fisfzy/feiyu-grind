@@ -11,7 +11,7 @@ import { type Cues, takeCues } from '../../lecture/semantic-position';
 import { discardable, visibleElements } from '../../lecture/standing';
 import { type TeachInput, TeachInputSchema } from '../../lecture/teach-form';
 import { unpackDraft } from '../../lecture/unpack';
-import { answerConflicts } from '../../model/lecture/ask';
+import { answerConflicts, salvageFixes } from '../../model/lecture/ask';
 import { broughtAlong } from '../../model/lecture/bring';
 import type { CheckInput } from '../../model/lecture/check';
 import { actionsOf, checkSteps, elementsOf, issueLines, salvage } from '../../model/lecture/check';
@@ -28,7 +28,7 @@ import { spokenAdvice } from '../../model/lecture/spoken';
 import { cardOf, checkTalk } from '../../model/lecture/talk';
 import { pacing, stillTheirs } from '../../model/lecture/turns';
 import type { LectureView, Step } from '../../model/lecture/types';
-import { wrongWork } from '../../model/lecture/worked';
+import { soundFix, wrongWork } from '../../model/lecture/worked';
 import { TOOL_DESCRIPTION } from '../../protocols/lecture';
 import { measurements } from '../../protocols/physics';
 import { tidyTeach } from './mend';
@@ -95,7 +95,19 @@ function readArgs(raw: unknown, tries: number, damaged: Set<number>, cues: Cues)
     const spoilt = new Set(parsed.error.issues.map(({ path }) => path[0]));
     parsed = TeachArgsSchema.safeParse(Object.fromEntries(Object.entries(args as object).filter(([key]) => !spoilt.has(key))));
   }
-  if (parsed.success) return parsed.data;
+  if (parsed.success) {
+    // Follow-up branches are optional. Salvage each branch independently so one malformed branch
+    // never rejects the main lesson part, and verify its calculations with the normal work checker.
+    const steps = parsed.data.steps.map((step) => {
+      const action = step.do;
+      if (action?.type !== 'ask' || action.fixes === undefined) return step;
+      const fixes = salvageFixes(action, action.fixes, soundFix);
+      const { fixes: _raw, ...ask } = action;
+      void _raw;
+      return { ...step, do: { ...ask, ...(fixes ? { fixes } : {}) } };
+    });
+    return steps === parsed.data.steps ? parsed.data : { ...parsed.data, steps };
+  }
   const problems = parsed.error.issues.slice(0, 8).map((issue) => {
     const [root, index, ...rest] = issue.path;
     const where =

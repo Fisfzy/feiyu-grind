@@ -3,7 +3,7 @@
  *
  * 对错只从导师写的话里来。没写哪项对、又看不出来的，就是「不知道」，界面不打勾也不打叉。
  */
-import type { AskAction, Locale, Step } from './types.js'
+import type { AskAction, AskFix, AskFollow, AskFollowAttempt, Locale, Segment, Step } from './types.js'
 
 /** 选哪一项都不算对错的题（问想法、问想先看哪个），导师在 `answer` 里写这个词。 */
 export const NO_RIGHT = 'none'
@@ -52,6 +52,97 @@ export function rightOf(ask: Key): string | undefined {
 export function judged(ask: Key, reply: string | null | undefined): boolean | undefined {
   const right = rightOf(ask)
   return right === undefined || typeof reply !== 'string' || !ask.options?.includes(reply) ? undefined : reply === right
+}
+
+/** 答错后的定点补讲与追问题。附件是可选增强，单条写坏只丢这一条。 */
+export const MOST_FIXES = 3
+
+const fixText = (value: unknown, most: number): string | undefined => {
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
+  return text.length > 0 && text.length <= most ? text : undefined
+}
+const fixRecord = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+
+function cleanFollow(raw: unknown): AskFollow | undefined {
+  const item = fixRecord(raw)
+  if (!item) return undefined
+  const question = fixText(item.question, 300)
+  const given = Array.isArray(item.options) ? item.options : []
+  const options = given.map((one) => fixText(one, 120))
+  if (!question || options.length < 2 || options.length > 4 || options.some((one) => one === undefined)) return undefined
+  const clean = options as string[]
+  if (new Set(clean).size !== clean.length) return undefined
+  const answer = fixText(item.answer, 120)
+  if (!answer || !clean.includes(answer)) return undefined
+  if (!Array.isArray(item.replies) || item.replies.length !== clean.length + 1) return undefined
+  const replies = item.replies.map((one) => fixText(one, 400))
+  if (replies.some((one) => one === undefined)) return undefined
+  const lines = replies as string[]
+  for (let i = 0; i < clean.length; i += 1) {
+    const said = explicitVerdict(lines[i]!)
+    if (said !== undefined && said !== (clean[i] === answer)) return undefined
+  }
+  if (explicitVerdict(lines[clean.length]!) === true) return undefined
+  return { question, options: clean, answer, replies: lines }
+}
+
+/** 从原始附件里挑出能安全展示的错因分支，坏分支、重复分支和超量分支直接忽略。 */
+export function salvageFixes(
+  ask: Pick<AskAction, 'options' | 'replies' | 'answer' | 'question'>,
+  raw: unknown,
+  sound: (fix: AskFix) => boolean = () => true,
+): AskFix[] | undefined {
+  if (!Array.isArray(raw) || !ask.options || ask.options.length < 2) return undefined
+  const key = rightOf(ask)
+  if (key === undefined) return undefined
+  const seen = new Set<string>()
+  const out: AskFix[] = []
+  for (const one of raw) {
+    if (out.length >= MOST_FIXES) break
+    const item = fixRecord(one)
+    if (!item) continue
+    const from = fixText(item.for, 120)
+    if (!from || from === key || !ask.options.includes(from) || seen.has(from)) continue
+    const say = fixText(item.say, 400) ?? fixText(ask.replies?.[ask.options.indexOf(from)], 400)
+    if (!say || explicitVerdict(say) === true) continue
+    const follow = cleanFollow(item.follow)
+    if (!follow || !sound({ for: from, say, follow })) continue
+    seen.add(from)
+    out.push({ for: from, say, follow })
+  }
+  return out.length ? out : undefined
+}
+
+/** 只给真实选错的选项取分支，答对、跳过、自由输入和写坏附件都没有。 */
+export function fixFor(ask: AskAction, reply: string | null | undefined): AskFix | undefined {
+  if (judged(ask, reply) !== false) return undefined
+  return salvageFixes(ask, ask.fixes)?.find((fix) => fix.for === reply)
+}
+
+export function followResult(follow: AskFollow, reply: string | null | undefined): boolean | undefined {
+  return typeof reply === 'string' && follow.options.includes(reply) ? reply === follow.answer : undefined
+}
+
+/** 这道题此刻是否还开着一条没作答的追问。 */
+export function openFollowup(segment: Segment): string | undefined {
+  const attempt = segment.followup
+  if (!attempt || attempt.repliedAt !== undefined) return undefined
+  const action = segment.steps.at(-1)?.do
+  const fix = action?.type === 'ask' ? fixFor(action, segment.reply) : undefined
+  return fix?.for === attempt.for ? attempt.for : undefined
+}
+
+export function attemptOf(
+  segment: Pick<Segment, 'steps' | 'reply' | 'followup' | 'fixBypassed'>,
+  ask: AskAction,
+): { fix: AskFix; attempt?: AskFollowAttempt | undefined } | undefined {
+  if (segment.fixBypassed) return undefined
+  const fix = fixFor(ask, segment.reply)
+  if (!fix) return undefined
+  const attempt = segment.followup?.for === fix.for ? segment.followup : undefined
+  return { fix, attempt }
 }
 
 /** 首轮、重交、补救后都核对每个选项，不能用一条肯定句代替逐项核对。 */

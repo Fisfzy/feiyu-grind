@@ -4,16 +4,13 @@
  * 课上选错的、小测答错的、以后的课里考到它又答错的、自己写的回答里讲错的，原来散在四处，谁也看不出是同一个地方在反复错。
  * 这里把它们按「哪一节的第几个知识点」归到一起。只摆事实，不打分。
  */
-import { explicitVerdict, judged, NO_RIGHT, rightOf } from '../lecture/ask.js'
-import type { AskAction, Cursor, LectureView, Segment } from '../lecture/types.js'
+import { explicitVerdict, fixFor, followResult, judged, NO_RIGHT, rightOf } from '../lecture/ask.js'
+import type { AskAction, LectureView, Segment } from '../lecture/types.js'
+import { heardEnd } from '../lecture/types.js'
 import type { Pictured } from './figure.js'
 import { hasPicture, pictureLine, pictureOf } from './figure.js'
 import { isRight, textOf } from './picks.js'
 import type { PlanLesson, Quiz } from './types.js'
-
-// The cursor can already be on the last step while its narration is still playing.
-export const heardEnd = (segment: Segment, cursor?: Cursor & { playing?: boolean | undefined }): boolean =>
-  cursor?.segmentId === segment.id && cursor.step === segment.steps.length - 1 && !cursor.playing
 
 export interface Slip extends Pictured {
   /** 是在哪一节里错的。 */
@@ -26,6 +23,8 @@ export interface Slip extends Pictured {
   readonly right?: string | undefined
   /** 小测里的题：第几份的第几题。每天回顾靠它对上。 */
   readonly quiz?: { readonly no: number; readonly index: number } | undefined
+  /** 是答错后的订正追问，不是原来的课堂题。 */
+  readonly followup?: boolean | undefined
 }
 interface Try extends Slip { readonly of: string; readonly point: number; readonly ok: boolean | undefined; readonly at: string }
 
@@ -77,12 +76,19 @@ function triesOf(quizzes: readonly Quiz[], boards: Boards): Try[] {
       if (!ask || segment.dropped || typeof segment.reply !== 'string') return []
       const at = segment.repliedAt ?? segment.createdAt
       const said = { in: lesson, question: ask.question, chose: segment.reply, at }
-      if (segment.missed?.length) return [...new Set(segment.missed)].map((point): Try => ({ ...said, of: ask.of ?? lesson, point, ok: false, on: 'words' }))
+      const tries: Try[] = []
+      if (segment.missed?.length) tries.push(...[...new Set(segment.missed)].map((point): Try => ({ ...said, of: ask.of ?? lesson, point, ok: false, on: 'words' })))
       const [ok, aim] = [judged(ask, segment.reply), aimOf(ask, segment, lesson)]
-      if (!aim) return []
-      if (ok !== undefined) return [{ ...said, of: aim.lesson, point: aim.point, ok, on: 'board', right: rightOf(ask) }]
-      if (!approved.has(segment.id) || ask.answer === NO_RIGHT || ask.options?.includes(segment.reply)) return []
-      return [{ ...said, of: aim.lesson, point: aim.point, ok: true, on: 'words' }]
+      if (!aim) return tries
+      if (!tries.length && ok !== undefined) tries.push({ ...said, of: aim.lesson, point: aim.point, ok, on: 'board', right: rightOf(ask) })
+      else if (!tries.length && approved.has(segment.id) && ask.answer !== NO_RIGHT && !ask.options?.includes(segment.reply)) tries.push({ ...said, of: aim.lesson, point: aim.point, ok: true, on: 'words' })
+      const fix = fixFor(ask, segment.reply)
+      const attempt = fix && segment.followup?.for === fix.for ? segment.followup : undefined
+      if (fix && attempt?.repliedAt && attempt.reply != null) {
+        const right = followResult(fix.follow, attempt.reply)
+        if (right !== undefined) tries.push({ in: lesson, question: fix.follow.question, chose: attempt.reply, right: fix.follow.answer, at: attempt.repliedAt, of: aim.lesson, point: aim.point, ok: right, on: 'board', followup: true })
+      }
+      return tries
     })
   }))
   return [...onBoard, ...inQuiz].sort((a, b) => a.at.localeCompare(b.at))
@@ -171,5 +177,5 @@ export function pointTries(lessons: readonly PlanLesson[], quizzes: readonly Qui
 
 const quoted = (text: string, most = 160): string => JSON.stringify(text.length > most ? `${text.slice(0, most)}…` : text)
 /** 一次错，写给导师看。 */
-export const slipLine = ({ in: lesson, on, question, chose, right, ...rest }: Slip): string =>
-  `${lesson} ${on === 'quiz' ? 'quiz' : on === 'board' ? 'on the board' : 'in their own words'}: ${quoted(question)}${hasPicture(rest) ? ` [${pictureLine(rest)}]` : ''} (${on === 'words' ? 'wrote' : 'chose'} ${chose === null ? '"not sure"' : quoted(chose)}${right === undefined ? '' : `; right: ${quoted(right)}`})`
+export const slipLine = ({ in: lesson, on, question, chose, right, followup, ...rest }: Slip): string =>
+  `${lesson} ${on === 'quiz' ? 'quiz' : on === 'board' ? (followup ? 'on a follow-up' : 'on the board') : 'in their own words'}: ${quoted(question)}${hasPicture(rest) ? ` [${pictureLine(rest)}]` : ''} (${on === 'words' ? 'wrote' : 'chose'} ${chose === null ? '"not sure"' : quoted(chose)}${right === undefined ? '' : `; right: ${quoted(right)}`})`

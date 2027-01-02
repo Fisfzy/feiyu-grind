@@ -4,7 +4,7 @@ import { optionOf } from '../options'
 import { mathIn, wrongCalculus, wrongRoots, wrongUnits } from '../sums/calculus'
 import { wrongIn, wrongLines, wrongReply, wrongResult, wrongSums } from '../sums/check'
 import type { Issue } from './check'
-import { type Action, type LessonSheet, type Step,stepActions } from './types'
+import { type Action, type AskFix, type LessonSheet, type Step,stepActions } from './types'
 
 /** “没错”和“算错了”意思相反。只有明说这句是错例、或请学生辨错的地方可以展示错式。 */
 const EXAMPLE = /错例|误区|常(?:犯|见)(?:的)?错|错(?:误)?[的地]?(?:写法|示范|做法|例子)|(?:算|写|做|想)错了|(?:是|就)错(?:误)?的|[，, ]这(?:样|个式子)?(?:不对|不成立)|(?:找|纠|改|判)错|是否(?:正确|成立)|对不对|对还是错|\b(?:wrong|incorrect) (?:answer|calculation|example)|\b(?:a (?:common )?mistake|is (?:wrong|incorrect)|does not hold|true or false|spot the error)\b/i
@@ -38,6 +38,10 @@ export const wrongQuiz = (questions: QuizArgs['questions']): string[] => questio
   }
   return [...new Set(errors)].map(one => 'question ' + (i + 1) + ', "why": ' + one + '. Recheck the full question, key and final value. Mark a deliberate error explicitly in the same sentence.')
 })
+
+/** 答错后的补讲和追问题，里面的算式也必须能通过同一套计算检查。 */
+export const soundFix = ({ say, follow }: AskFix): boolean =>
+  wrongWork([{ say }, { say: follow.question, do: { type: 'ask', ...follow } }]).length === 0
 
 /** 留下原话。只有真正划过的部分不再是最终结论。 */
 export function wrongWork(steps: readonly Step[], notes?: LessonSheet): Issue[] {

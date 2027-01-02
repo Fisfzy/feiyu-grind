@@ -130,6 +130,17 @@ export function teachParameters() {
           point: '1-based point.',
           replies: 'One reply per option in order, then a skip reply. Close both ask and step.',
         });
+        if (action.properties?.fixes) action.properties.fixes = {
+          description: 'For graded questions, one targeted branch for a likely wrong option.',
+          type: 'array', items: { type: 'object', additionalProperties: true, properties: {
+            for: { description: 'Wrong option, copied exactly.', type: 'string' },
+            say: { description: 'Short correction before the fresh question.', type: 'string' },
+            follow: { description: 'Fresh question on the same misunderstanding.', type: 'object', additionalProperties: true, properties: {
+              question: { type: 'string' }, options: { type: 'array', items: { type: 'string' } }, answer: { type: 'string' },
+              replies: { description: 'One line per option and one skip line.', type: 'array', items: { type: 'string' } },
+            } },
+          } },
+        };
     }
   }
   return form;
