@@ -8,10 +8,11 @@ import type { Beat } from '@/core/model/lecture/order'
 import { grown, type ScenePart } from '@/core/model/lecture/scene'
 import { SIGHTS } from '@/core/model/lecture/seen'
 import type {
-  Action, AdjustAction, AreaAction, AskAction, BarsAction, BraceAction, Chalk, CircuitAction, ClipAction, CrossAction, CurveAction, DeriveAction, DiagramAction, ExamAction, FillAction, GrowAction, LightAction, MarkAction,
+  Action, AdjustAction, AreaAction, BarsAction, BraceAction, Chalk, CircuitAction, ClipAction, CrossAction, CurveAction, DeriveAction, DiagramAction, ExamAction, FillAction, GrowAction, LightAction, MarkAction,
   MoleculeAction, PageAction, PhysicsAction, PictureAction, PlaneAction, PlotAction, PointAction, RayAction, Revise, Rewire, SceneAction, Schematic, Segment, SendAction, SetAction, TableAction, TermAction, TimelineAction, TransformAction, TuneAction, VectorAction, VersusAction, WriteAction,
 } from '@/core/model/lecture/types'
 import { stepActions, stepKey } from '@/core/model/lecture/types'
+import type { AskState, BoardAsk } from '@/views/board/followup'
 
 export const FIGURES: ReadonlySet<string> = new Set<Item['kind']>(['diagram', 'plot', 'plane', 'table', 'bars', 'timeline', 'brace', 'versus', 'picture', 'molecule', 'circuit', 'schematic', 'ray', 'physics', 'chalk', 'scene'])
 export const SCALED: ReadonlySet<string> = new Set<Item['kind']>(['diagram', 'plot', 'plane', 'molecule', 'circuit', 'ray', 'scene'])
@@ -54,7 +55,7 @@ type Made =
   | { readonly kind: 'scene'; readonly beat: number; readonly action: SceneAction; readonly grows: At<GrowAction>[] }
   /** 导师说的那几句话。自己读的时候才摆到板上。 */
   | { readonly kind: 'said'; readonly beat: number; readonly action: { readonly type: 'said'; readonly text: string } }
-  | { readonly kind: 'ask'; readonly beat: number; readonly action: AskAction; readonly segmentId: string; readonly reply: string | null | undefined }
+  | { readonly kind: 'ask'; readonly beat: number; readonly action: BoardAsk; readonly segmentId: string; readonly reply: string | null | undefined } & AskState
 
 /** 连在一起的一组东西：一段课，或者插在中间的一次回答。 */
 /** `instant`：选完一项，导师马上接着说的那句，不写板书，把话留在板上。 */
@@ -281,7 +282,11 @@ function board(restore?: (segment: Segment) => Map<string, Item>, narrow = false
       case 'tune': if (target?.kind === 'physics') target.moves.push({ action, beat }); break
       case 'ray': item = { kind: 'ray', beat, action, moves: [] }; break
       case 'scene': item = { kind: 'scene', beat, action, grows: [] }; break
-      case 'ask': item = { kind: 'ask', beat, action, segmentId: segment.id, reply: segment.reply }; break
+      case 'ask': {
+        const { fixBypassed, followup }: Segment & AskState = segment
+        item = { kind: 'ask', beat, action, segmentId: segment.id, reply: segment.reply, ...(fixBypassed ? { fixBypassed } : {}), ...(followup ? { followup } : {}) }
+        break
+      }
       // 接过来就看得见了，别的不用做
       case 'show': if (target?.kind === 'physics') target.again = true; break
       case 'adjust': if (target?.kind === 'molecule' || target?.kind === 'circuit' || target?.kind === 'ray') target.moves.push({ action, beat }); break

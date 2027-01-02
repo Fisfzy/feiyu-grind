@@ -49,6 +49,47 @@ function makeContext(owner: Component, overrides: Partial<RenderContext> = {}): 
 }
 
 describe('native board renderers', () => {
+  it('removes the old indent before remeasuring the circled phrase in a narrow column', () => {
+    const owner = new MockComponent();
+    owner.load();
+    const host = document.createElement('div');
+    const disconnect = vi.fn();
+    let measure!: () => void;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { measure = callback; }
+      observe() {}
+      disconnect = disconnect;
+    });
+    try {
+      const segment = segmentWith([
+        { type: 'write', id: 'w', text: '速度和加速度' },
+        { type: 'mark', target: 'w', snippet: '加速度', style: 'circle', note: '变化快慢' },
+      ]);
+      const group = foldBoard(orderBeats([segment], new Map(), new Set()))[0]!;
+      renderGroup(host, group, segment, makeContext(owner as unknown as Component));
+      const aside = host.querySelector<HTMLElement>('.dt2-wb-aside')!;
+      const label = aside.querySelector('span')!;
+      const marked = host.querySelector<HTMLElement>('.dsh-grind-wb-mark-circle')!;
+      let width = 400;
+      aside.getBoundingClientRect = () => new DOMRect(20, 50, width, 30);
+      marked.getBoundingClientRect = () => new DOMRect(210, 20, 10, 30);
+      const indent = () => aside.style.getPropertyValue('--dsh-aside-indent');
+      label.getBoundingClientRect = () => new DOMRect(20, 50, indent() === '0px' ? 90 : 10, 30);
+      measure();
+      expect(indent()).toBe('190px');
+      width = 125;
+      measure();
+      expect(indent()).toBe('31px');
+      width = 75;
+      measure();
+      expect(indent()).toBe('0px');
+    } finally {
+      owner.unload();
+      vi.unstubAllGlobals();
+    }
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+
   it('renders inline and paired dollars once and leaves code literal', () => {
     const host = document.createElement('div');
     renderInlineMath(host, '**Read** $x^2$ and $$y^3$$ with `$raw$`');
