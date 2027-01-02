@@ -16,6 +16,7 @@ import type { Action, LessonSheet, Revise } from '@/core/model/lecture/types';
 import { createListenTool } from '@/core/tools/lecture/listen';
 import { FeynmanRetellSession } from '@/core/voice/retellSession';
 import { circledFromRegion, circledFromText } from '@/views/board/circle';
+import type { AskFollowAttempt, AskFollowMove, BoardAsk } from '@/views/board/followup';
 import * as boardMount from '@/views/board/mount';
 import type { LessonExportPort, LessonExportRequest, LessonExportResult, WhiteboardIntegrationPorts } from '@/views/board/ports';
 import { createWhiteboardRouteRenderer,WhiteboardClassroomView } from '@/views/board/WhiteboardView';
@@ -713,6 +714,189 @@ describe('WhiteboardClassroomView', () => {
     await mounted.dispose?.();
     expect(container.querySelector('.dsh-grind-wb')).toBeNull();
     (owner as unknown as ObsidianComponent).unload();
+  });
+});
+
+describe('question cover and playback', () => {
+  const ask: BoardAsk = {
+    type: 'ask', question: '月亮自己发光吗？', options: ['会', '不会'], answer: '不会',
+    replies: ['不对。月亮反射太阳光。', '对。月亮反射太阳光。', '想想太阳的作用。'],
+  };
+  const click = (view: WhiteboardClassroomView, selector: string) =>
+    view.el.querySelector<HTMLButtonElement>(selector)!.click();
+
+  it('defaults to an uncovered question and remembers the setting for the next question', async () => {
+    const { view } = await harness({ action: ask });
+    view.player.play();
+    view.player.skip();
+    expect(view.el.querySelector('.dt2-wb-closed')).toBeNull();
+    expect(view.el.querySelector('[data-dt2-cover-ask="off"]')?.getAttribute('aria-pressed')).toBe('true');
+    click(view, '.dsh-grind-wb-toggle-tune');
+    click(view, '[data-dt2-cover-ask="on"]');
+    expect(view.el.querySelector('.dt2-wb-closed')).toBeNull();
+    const { view: next } = await harness({ action: ask });
+    next.player.play();
+    next.player.skip();
+    expect(next.el.querySelectorAll('.dt2-wb-ask')).toHaveLength(1);
+    expect(next.el.querySelector('.dt2-wb-board[inert][aria-hidden="true"]')).not.toBeNull();
+    expect(next.el.querySelector('.dt2-wb-float[inert]')).not.toBeNull();
+    expect(document.activeElement).toBe(next.el.querySelector('.dt2-wb-closed .dsh-grind-wb-choice'));
+    expect(next.el.querySelector('.dt2-wb-dock')?.closest('[inert]')).toBeNull();
+    click(next, '.dsh-grind-wb-choice');
+    expect(next.el.querySelector('.dt2-wb-closed .dsh-grind-wb-skip:disabled')).not.toBeNull();
+    await settleAsync();
+    expect(next.el.querySelector('.dt2-wb-closed')).toBeNull();
+    expect(next.el.querySelector('.dt2-wb-board[inert]')).toBeNull();
+    expect(next.el.querySelectorAll('.dt2-wb-ask')).toHaveLength(1);
+    expect(next.el.querySelector('.dt2-wb-board .is-wrong')?.textContent).toBe('会');
+  });
+
+  it('keeps the same draft through peek, re-cover, hand, redraw, disabling and submission', async () => {
+    const { view, service, sessionKey } = await harness({ action: { type: 'ask', question: '怎么算？' } });
+    click(view, '[data-dt2-cover-ask="on"]');
+    view.player.play();
+    view.player.skip();
+    const panel = view.el.querySelector<HTMLElement>('.dt2-wb-closed')!;
+    const input = panel.querySelector('textarea')!;
+    input.value = '先算路程';
+    const peek = panel.querySelector<HTMLButtonElement>('[data-dt2-wb-act="peek-board"]')!;
+    expect(peek.textContent).toBe('看一眼白板');
+    peek.click();
+    expect(panel.hasAttribute('data-peek')).toBe(true);
+    expect(peek.getAttribute('aria-expanded')).toBe('true');
+    expect(view.el.querySelector('.dt2-wb-board')?.hasAttribute('aria-hidden')).toBe(false);
+    peek.click();
+    expect(panel.hasAttribute('data-peek')).toBe(false);
+    click(view, '.dsh-grind-wb-raise-hand');
+    expect(panel.hidden).toBe(true);
+    expect(view.el.querySelector('.dt2-wb-board[inert]')).toBeNull();
+    expect(document.activeElement).toBe(view.el.querySelector('[data-role="question-input"]'));
+    click(view, '.dsh-grind-wb-raise-hand');
+    await settleAsync();
+    expect(panel.hidden).toBe(false);
+    expect(panel.querySelector('textarea')).toBe(input);
+    click(view, '[data-dt2-cover-ask="off"]');
+    expect(panel.hasAttribute('data-peek')).toBe(true);
+    expect(panel.querySelector('.dt2-wb-peek')).toBeNull();
+    expect(input.value).toBe('先算路程');
+    click(view, '.dsh-grind-wb-answer-submit');
+    await settleAsync();
+    expect(service.requireView(sessionKey).segments[0]?.reply).toBe('先算路程');
+    expect(view.el.querySelector('.dt2-wb-closed')).toBeNull();
+  });
+
+  it('keeps a failed reply retryable under the cover even without browser storage', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+    const { view, classroom } = await harness({ action: ask });
+    click(view, '[data-dt2-cover-ask="on"]');
+    view.player.play();
+    view.player.skip();
+    vi.spyOn(classroom, 'answer').mockRejectedValueOnce(new Error('try again'));
+    click(view, '.dsh-grind-wb-skip');
+    await settleAsync();
+    expect(view.el.querySelector('.dt2-wb-closed .dsh-grind-wb-skip:enabled')).not.toBeNull();
+    click(view, '.dsh-grind-wb-skip');
+    await settleAsync();
+    expect(view.view?.segments[0]?.reply).toBeNull();
+    expect(view.el.querySelector('.dt2-wb-closed')).toBeNull();
+  });
+
+  it.each(['answer', 'skip'])('returns to the explanation after a hand and an inline %s', async mode => {
+    const { view, service, sessionKey } = await harness({ action: ask });
+    click(view, '[data-dt2-cover-ask="on"]');
+    view.player.play();
+    view.player.skip();
+    await settleAsync();
+    click(view, '.dsh-grind-wb-raise-hand');
+    expect(view.el.querySelector('.dt2-wb-closed[hidden]')).not.toBeNull();
+    view.el.querySelector<HTMLTextAreaElement>('[data-role="question-input"]')!.value = '提示？';
+    click(view, '.dsh-grind-wb-send-question');
+    await settleAsync();
+    await service.addSegment(sessionKey, { kind: 'answer', title: '提示', steps: [{ say: '想想光源。' }], last: false });
+    view.player.skip();
+    expect(view.player.getView().phase).toBe('answered');
+    expect(view.el.querySelectorAll('.dt2-wb-ask')).toHaveLength(1);
+    click(view, mode === 'answer' ? '.dsh-grind-wb-choice' : '.dsh-grind-wb-skip');
+    await settleAsync();
+    click(view, '[aria-label="回到刚才讲到的地方"]');
+    expect(view.player.getView()).toMatchObject({ phase: 'paused', answerNext: true });
+    click(view, '[data-dt2-wb-act="play"]');
+    expect(view.player.getView().phase).toBe('playing');
+    expect(view.el.querySelector('.dt2-wb-bubble')).not.toBeNull();
+  });
+
+  it.each(['answer first', 'step first'])('preserves the local cursor, reply and instant explanation with concurrent input, %s', async order => {
+    const { view, service, sessionKey, voice } = await harness({ action: ask });
+    await service.addSegment(sessionKey, { kind: 'lesson', title: '下一段', steps: [{ say: '继续。' }], last: true });
+    const original = service.requireView(sessionKey);
+    view.player.play();
+    const answer = () => click(view, '.dsh-grind-wb-choice');
+    const step = () => click(view, '.dsh-grind-wb-next');
+    for (const act of order === 'answer first' ? [answer, step] : [step, answer]) act();
+    await settleAsync();
+    expect(view.player.getView().caption).toBe('不对。');
+    voice.calls.at(-1)!.options.onEnd();
+    expect(view.player.getView().caption).toContain('月亮反射太阳光');
+    expect(view.el.querySelector('.dt2-wb-bubble')?.textContent).toContain('月亮反射太阳光');
+    for (const latest of [view.view, await service.load(sessionKey)]) {
+      expect(latest?.lecture.cursor).toMatchObject({ segmentId: 's3', step: 0 });
+      expect(latest?.segments[0]).toMatchObject({ reply: '会', repliedAfter: 2 });
+      expect(latest?.segments[2]).toMatchObject({ kind: 'answer', instant: true, anchor: 's1:0' });
+    }
+    expect(original.segments[0]?.reply).toBeUndefined();
+  });
+
+  it.each(['right', 'wrong', 'skipped'])('gates a targeted exercise and shows its %s explanation once', async result => {
+    const { view, classroom, service, sessionKey } = await harness({ action: ask });
+    const practice: BoardAsk = { ...ask, fixes: [{ for: '会', say: '月亮反射太阳光。', follow: {
+      question: '哪一个是光源？', options: ['太阳', '月亮'], answer: '太阳',
+      replies: ['太阳自己发光。', '月亮只能反射光。', '光源能自行发光。'],
+    } }] };
+    // Emulate the optional classroom port until the model is available here.
+    let attempt: AskFollowAttempt | undefined;
+    const peek = service.peek.bind(service);
+    vi.spyOn(service, 'peek').mockImplementation(key => {
+      const current = peek(key);
+      return current && { ...current, segments: current.segments.map(segment => segment.id === 's1'
+        ? { ...segment, steps: [{ say: '想一想。', do: practice }], followup: attempt } : segment) };
+    });
+    const followup = vi.fn(async (_key: string, _id: string, move: AskFollowMove) => {
+      attempt = { for: '会', openedAt: '2026-01-02', ...(move.act === 'open' ? {} :
+        { repliedAt: '2026-01-03', reply: move.act === 'skip' ? null : move.reply }) };
+    });
+    Object.assign(classroom, { followup });
+    view.player.play();
+    view.player.skip();
+    click(view, '.dsh-grind-wb-choice');
+    await settleAsync();
+    expect(view.el.querySelector('.dt2-wb-board')?.textContent?.match(/月亮反射太阳光/g)).toHaveLength(1);
+    const start = '[data-dt2-wb-act="try-followup"]';
+    followup.mockRejectedValueOnce(new Error('could not open'));
+    click(view, start);
+    await settleAsync();
+    expect(view.player.getView().phase).toBe('playing');
+    click(view, start);
+    expect(view.player.getView().phase).toBe('paused');
+    await settleAsync();
+    expect(followup).toHaveBeenLastCalledWith(sessionKey, 's1', { act: 'open' });
+    expect(view.el.querySelectorAll('[data-dt2-wb-followup="open"] .dt2-choice')).toHaveLength(2);
+    expect(view.el.querySelector('.dsh-grind-wb-play:disabled')).not.toBeNull();
+    view.player.nextStep();
+    view.player.play();
+    expect(view.player.getView().phase).toBe('paused');
+    const pick = result === 'skipped' ? '[data-dt2-wb-act="skip-followup"]'
+      : `.dt2-wb-followup [data-choice-index="${result === 'right' ? 0 : 1}"]`;
+    followup.mockRejectedValueOnce(new Error('could not save'));
+    click(view, pick);
+    await settleAsync();
+    expect(view.el.querySelector('.dsh-grind-wb-play:disabled')).not.toBeNull();
+    expect(view.el.querySelector(pick)?.matches(':enabled')).toBe(true);
+    click(view, pick);
+    await settleAsync();
+    expect(view.el.querySelector(`[data-dt2-wb-followup="${result}"]`)?.textContent)
+      .toContain(result === 'right' ? '太阳自己发光。' : result === 'wrong' ? '月亮只能反射光。' : '光源能自行发光。');
+    expect(view.player.getView().phase).toBe('playing');
+    expect(view.el.querySelector('.dsh-grind-wb-play:enabled')).not.toBeNull();
   });
 });
 

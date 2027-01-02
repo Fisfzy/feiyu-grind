@@ -23,10 +23,12 @@ import {
 import type { Group, Item } from '../../whiteboard/fold';
 import { createLine } from '../design/words';
 import type { TranslateFn } from '../shared/i18n';
+import { type AskFollow, type AskFollowAttempt, type AskFollowMove, fixFor } from './followup';
 import { mountGuarded } from './guard';
 import { mountBoardCard, mountChalkBoard } from './mount';
 import type { DocumentRenderPort, ExperimentRenderPort } from './ports';
 import { attachSymbolPad } from './symbols';
+import { renderAside } from './views/aside';
 import { twin } from './views/twins';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -49,6 +51,7 @@ export interface RenderContext {
   readonly elapsedMsOf: (beat: number) => number;
   readonly durationMsOf: (beat: number) => number;
   readonly onAnswer: (segmentId: string, reply: string | null) => void;
+  readonly onFollowUp?: (segmentId: string, move: AskFollowMove) => void;
   readonly onWonder: (text: string, segmentId: string, edit?: Revise) => void;
   readonly onReplayPart: (segmentId: string) => void;
   readonly onCorrect: (segmentId: string) => void;
@@ -224,12 +227,13 @@ function renderWrite(el: HTMLElement, item: Extract<Item, { kind: 'write' }>, pr
   el.setAttribute('data-label', plainUnits(allUnits).slice(0, 60));
   const limit = progress >= 1 ? allUnits.length : Math.ceil(allUnits.length * progress);
   const ranges: { from: number; to: number; className: string }[] = [];
+  const notes: { text: string; from: number | undefined }[] = [];
   for (const { action, beat } of item.marks) {
     if (action.type !== 'mark' && action.type !== 'cross') continue;
     const landed = beat < ctx.activeBeat || ctx.progressOf(beat) >= 0.08 || ctx.elapsedMsOf(beat) === Infinity;
     if (!landed) continue;
-    if (!action.snippet) continue;
-    const found = findSnippet(allUnits, action.snippet);
+    const found = action.snippet ? findSnippet(allUnits, action.snippet) : undefined;
+    if (action.type === 'mark' && action.note) notes.push({ text: action.note, from: found?.from });
     if (found) {
       ranges.push({
         from: found.from,
@@ -252,12 +256,9 @@ function renderWrite(el: HTMLElement, item: Extract<Item, { kind: 'write' }>, pr
       }
     }
   }
-  for (const mark of item.planned) {
-    if (item.marks.some(({ action, beat }) => action.type === 'mark' && action.note === mark.note && (beat < ctx.activeBeat || ctx.progressOf(beat) >= 0.08 || ctx.elapsedMsOf(beat) === Infinity))) {
-      const note = el.appendChild(doc.createElement('div'));
-      note.className = 'dsh-grind-wb-note';
-      note.textContent = mark.note ?? '';
-    }
+  for (const { text, from } of notes) {
+    const target = from === undefined ? undefined : el.querySelector<HTMLElement>(`[data-u="${from}"]`);
+    renderAside(ctx.owner, el, target ?? undefined, text);
   }
 }
 
@@ -292,7 +293,10 @@ function renderDerive(el: HTMLElement, item: Extract<Item, { kind: 'derive' }>, 
     const snippet = action.snippet;
     for (const row of el.querySelectorAll<HTMLElement>('[data-u]')) {
       if (row.textContent?.includes(plainMath(snippet)) || plainMath(row.textContent ?? '').includes(plainMath(snippet))) {
-        if (action.type === 'mark') row.classList.add(`dsh-grind-wb-mark-${action.style}`);
+        if (action.type === 'mark') {
+          row.classList.add(`dsh-grind-wb-mark-${action.style}`);
+          if (action.note) renderAside(ctx.owner, row, row.querySelector('span') ?? undefined, action.note);
+        }
       }
     }
   }
@@ -314,11 +318,7 @@ function renderCardMarks(el: HTMLElement, item: MarkedCard, ctx: RenderContext):
       if (beat >= ctx.activeBeat && ctx.progressOf(beat) < 0.08 && ctx.elapsedMsOf(beat) !== Infinity) continue;
       const target = action.snippet && parts.find((part) => part.textContent?.includes(action.snippet));
       (target || el).classList.add(`dsh-grind-wb-mark-${action.style}`);
-      if (note) {
-        const label = el.appendChild(el.ownerDocument.createElement('div'));
-        label.className = 'dsh-grind-wb-note';
-        label.textContent = note;
-      }
+      if (note) renderAside(ctx.owner, el, target || undefined, note);
       marks.splice(marks.indexOf(mark), 1);
     }
   };
@@ -631,6 +631,8 @@ function renderAsk(el: HTMLElement, item: Extract<Item, { kind: 'ask' }>, ctx: R
   el.classList.add('dsh-grind-wb-ask', 'dt2-wb-ask');
   el.setAttribute('data-dt2-wb-ask', item.reply === undefined ? 'open' : 'closed');
   const { action, reply, segmentId } = item;
+  const fix = item.fixBypassed ? undefined : fixFor(action, reply);
+  const attempt = fix && item.followup?.for === fix.for ? item.followup : undefined;
   const question = el.appendChild(doc.createElement('div'));
   question.className = 'dsh-grind-wb-card-title';
   question.setAttribute('data-ask-segment', segmentId);
@@ -672,7 +674,24 @@ function renderAsk(el: HTMLElement, item: Extract<Item, { kind: 'ask' }>, ctx: R
     button(el, ctx.owner, ctx.t('wb.skip'), () => ctx.onAnswer(segmentId, null), 'dsh-grind-wb-skip');
   }
 
-  if (reply !== undefined) {
+  if (fix) {
+    // The instant answer is already displayed (and spoken) as its own group.
+    // Keep the explanation visible on a restored question without that group.
+    if (!ctx.view?.beats.some(({ segment }) => segment.instant && segment.anchor === item.at)) {
+      const explanation = el.appendChild(doc.createElement('p'));
+      explanation.className = 'dsh-grind-wb-note';
+      explanation.dataset.role = 'answer-result';
+      renderInlineMath(explanation, shownOf(fix.say));
+    }
+    const followUp = ctx.onFollowUp;
+    if (!attempt && followUp) {
+      const start = button(el, ctx.owner, ctx.t('wb.tryFollowup'), () => followUp(segmentId, { act: 'open' }), 'dt2-btn-accent');
+      start.dataset.dt2WbAct = 'try-followup';
+      start.disabled = ctx.player?.followupId !== undefined;
+    } else if (attempt && (followUp || attempt.repliedAt !== undefined)) {
+      renderFollowup(el, fix.follow, attempt, segmentId, ctx);
+    }
+  } else if (reply !== undefined) {
     const result = el.appendChild(doc.createElement('div'));
     result.className = 'dsh-grind-wb-note';
     result.setAttribute('data-role', 'answer-result');
@@ -683,6 +702,42 @@ function renderAsk(el: HTMLElement, item: Extract<Item, { kind: 'ask' }>, ctx: R
         ? (action.options ? ctx.t('wb.noRight') : ctx.t('wb.youChoose', { choice: reply }))
         : `${ok ? ctx.t('wb.right') : ctx.t('wb.wrong')} · ${ctx.t('wb.youChoose', { choice: reply })}${ok === false && rightOf(action) ? ` (${rightOf(action)})` : ''}`;
     }
+  }
+}
+
+function renderFollowup(el: HTMLElement, follow: AskFollow, attempt: AskFollowAttempt, id: string, ctx: RenderContext): void {
+  const doc = el.ownerDocument;
+  const card = el.appendChild(doc.createElement('div'));
+  card.className = 'dt2-wb-followup';
+  const { reply } = attempt;
+  const done = attempt.repliedAt !== undefined;
+  const correct = reply === follow.answer;
+  card.dataset.dt2WbFollowup = !done ? 'open' : reply === null ? 'skipped' : correct ? 'right' : 'wrong';
+  const question = card.appendChild(doc.createElement('p'));
+  question.className = 'dt2-wb-followup-q';
+  question.appendChild(doc.createElement('b')).textContent = ctx.t('wb.followup') + '　';
+  renderInlineMath(question, shownOf(follow.question));
+  if (!done) {
+    follow.options.forEach((option, index) => {
+      const choice = button(card, ctx.owner, '', () => ctx.onFollowUp?.(id, { act: 'answer', reply: option }), 'dt2-choice');
+      choice.dataset.choiceIndex = String(index);
+      renderInlineMath(choice, shownOf(option));
+    });
+    const skip = button(card, ctx.owner, ctx.t('wb.skipFollowup'), () => ctx.onFollowUp?.(id, { act: 'skip' }), 'dt2-btn-quiet');
+    skip.dataset.dt2WbAct = 'skip-followup';
+    return;
+  }
+  const verdict = card.appendChild(doc.createElement('p'));
+  verdict.className = 'dt2-wb-verdict';
+  verdict.setAttribute('role', 'status');
+  if (reply !== null) verdict.dataset.right = String(correct);
+  verdict.textContent = ctx.t(reply === null ? 'wb.followupSkipped' : correct ? 'wb.followupRight' : 'wb.followupWrong');
+  const index = reply === null ? follow.options.length : reply === undefined ? -1 : follow.options.indexOf(reply);
+  const why = follow.replies?.[index];
+  if (why) {
+    const explanation = card.appendChild(doc.createElement('p'));
+    explanation.className = 'dsh-grind-wb-note';
+    renderInlineMath(explanation, shownOf(why));
   }
 }
 

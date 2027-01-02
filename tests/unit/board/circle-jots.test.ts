@@ -62,6 +62,38 @@ describe('board selection and note placement', () => {
     expect(canPan(svg)).toBe(false);
   });
 
+  it('reflows a letter-anchored text jot inside its card and restores it on widening', () => {
+    const sheet = document.createElement('div');
+    sheet.getBoundingClientRect = () => box(0, 0, 800, 600);
+    const item = sheet.appendChild(document.createElement('div'));
+    item.className = 'dsh-grind-wb-item';
+    item.dataset.at = 's1:0';
+    let width = 400;
+    item.getBoundingClientRect = () => box(10, 0, width, 120);
+    const letter = item.appendChild(document.createElement('span'));
+    letter.dataset.u = '4';
+    letter.getBoundingClientRect = () => box(120, 20, 16, 20);
+    const text = '这一句不能盖到右侧的图';
+    const saved = { ...note('n', text), on: 'u4', x: 5, y: 16 };
+    expect(sheetJot(sheet, saved)).toMatchObject({ x: 125, text });
+    width = 136;
+    expect(sheetJot(sheet, saved)).toMatchObject({ x: 14, text: '这一句不能盖到右\n侧的图' });
+    width = 400;
+    expect(sheetJot(sheet, saved)).toMatchObject({ x: 125, text });
+    expect(saved).toMatchObject({ x: 5, text });
+  });
+
+  it('accepts only a literal boolean for the persisted cover', () => {
+    const key = 'feiyu-grind:board-playback';
+    try {
+      localStorage.setItem(key, JSON.stringify({ closedBook: 'true', rate: 1.25 }));
+      expect(playbackPrefs().closedBook).toBe(false);
+      savePlaybackPrefs({ closedBook: true });
+      savePlaybackPrefs({ pace: 'step' });
+      expect(playbackPrefs()).toEqual({ pace: 'step', rate: 1.25, closedBook: true });
+    } finally { localStorage.removeItem(key); }
+  });
+
   it('shares a pending save with export and never drops replacements or undo', async () => {
     const batches: JotChange[] = [];
     let release!: () => void;
@@ -96,8 +128,8 @@ describe('board selection and note placement', () => {
   it('works with blocked browser storage', () => {
     vi.stubGlobal('localStorage', undefined);
     try {
-      savePlaybackPrefs({ pace: 'step', rate: 2 });
-      expect(playbackPrefs()).toEqual({ pace: 'flow', rate: 1 });
+      savePlaybackPrefs({ pace: 'step', rate: 2, closedBook: true });
+      expect(playbackPrefs()).toEqual({ pace: 'flow', rate: 1, closedBook: false });
     } finally { vi.unstubAllGlobals(); }
   });
 });

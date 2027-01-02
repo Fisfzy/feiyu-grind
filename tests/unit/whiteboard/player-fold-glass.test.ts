@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { orderBeats } from '@/core/model/lecture/order';
 import type { Segment, Step } from '@/core/model/lecture/types';
+import type { AskState, BoardAsk } from '@/views/board/followup';
 import {
   diagramValues, focusOf, foldBoard, idOf, isCopy, planeStateAt, sampleSketch41, sceneStateOf, tableState,
 } from '@/whiteboard';
@@ -14,6 +15,18 @@ import { type PlaybackCursor, resumeCursor } from '@/whiteboard/playing';
 import type { SpeakOptions, Voice } from '@/whiteboard/voice';
 
 describe('bundled classroom styles', () => {
+  it('scopes the pinned peek, spaced practice options and bounded aside to the board', () => {
+    const css = readFileSync('src/style/dsh-board.css', 'utf8');
+    const rule = (selector: string) => css.split('.dsh-grind-root ' + selector + ' {')[1]?.split('}')[0];
+    expect(rule('.dt2-wb-closed[data-peek]')).toContain('pointer-events: none');
+    expect(rule('.dt2-wb-closed[data-peek] > .dt2-wb-closed-card')).toContain('margin-bottom: 0');
+    expect(rule('.dt2-wb-followup')).toMatch(/display: grid;.*gap: 8px/);
+    expect(rule('.dt2-wb-followup > .dt2-choice')).toContain('justify-self: stretch');
+    expect(rule('.dt2-wb-aside')).toContain('box-sizing: border-box');
+    expect(rule('.dt2-wb-aside')).toContain('max-width: 100%');
+    expect(rule('.dt2-wb-aside > span')).toContain('overflow-wrap: anywhere');
+  });
+
   it('keeps the board palette shared, chalk controls scoped, and large cards full width', () => {
     const css = readFileSync('src/style/dsh-board.css', 'utf8');
     expect(css).not.toMatch(/\.dsh-grind-wb\s+(?:button|input|select|textarea)\b/);
@@ -51,6 +64,122 @@ class FakeVoice implements Voice {
 function seg(id: string, seq: number, steps: Step[], extra: Partial<Segment> = {}): Segment {
   return { v: 1, id, sessionId: 'board1', seq, kind: 'lesson', title: `Part ${seq}`, steps, createdAt: '2026-01-01T00:00:00.000Z', ...extra };
 }
+
+describe('interrupted questions and targeted practice', () => {
+  const ask: BoardAsk = {
+    type: 'ask', question: '2 + 2?', options: ['3', '4'], answer: '4',
+    fixes: [{ for: '3', say: 'Add two steps.', follow: {
+      question: '3 + 2?', options: ['4', '5'], answer: '5', replies: ['Count again.', 'Exactly.', 'Add two steps.'],
+    } }],
+  };
+  const question = seg('s1', 1, [{ say: 'Think.', do: ask }]);
+  const next = seg('s2', 2, [{ say: 'Next lesson.' }], { last: true });
+  const hint = seg('s3', 3, [{ say: 'A hint.' }], {
+    kind: 'answer', anchor: 's1:0', question: 'Help?', frame: { segmentId: 's1', step: 0 },
+  });
+  const instant = seg('s4', 4, [{ say: 'Exactly.' }], { kind: 'answer', anchor: 's1:0', instant: true });
+
+  it.each(['live', 'restored'])('returns from a %s hint to the new explanation and the next part', mode => {
+    const voice = new FakeVoice();
+    const player = new LecturePlayer({}, voice);
+    if (mode === 'restored') player.load([question, next, hint], { segmentId: 's3', step: 0 });
+    else {
+      player.load([question, next]);
+      player.play();
+      player.skip();
+      player.interrupt();
+      player.asked();
+      player.load([question, next, hint]);
+      player.skip();
+    }
+    expect(player.getView().phase).toBe('answered');
+    player.load([{ ...question, reply: '4' }, next, hint, instant]);
+    player.play();
+    expect(player.getView()).toMatchObject({ phase: 'paused', answerNext: true });
+    player.play();
+    expect(voice.latest.text).toBe('Exactly.');
+    player.skip();
+    player.play();
+    expect(voice.latest.text).toBe('Next lesson.');
+  });
+
+  it.each([false, true])('rechecks the reply when canceling a hand on an ask, last=%s', last => {
+    const player = new LecturePlayer({}, new FakeVoice());
+    const parts = last ? [] : [next];
+    player.load([{ ...question, last }, ...parts]);
+    player.play();
+    player.skip();
+    player.interrupt();
+    player.resume();
+    expect(player.getView().phase).toBe('asking');
+    player.interrupt();
+    player.load([{ ...question, last, reply: null }, ...parts]);
+    player.resume();
+    expect(player.getView().phase).toBe(last ? 'done' : 'part-end');
+  });
+
+  const wrong = { ...question, reply: '3' };
+  const open = { ...wrong, followup: { for: '3', openedAt: '2026-05-01' } };
+  const done = { ...wrong, followup: { ...open.followup, repliedAt: '2026-05-01', reply: null } };
+  it('holds an in-flight exercise across cursor updates and resumes only once after skip', () => {
+    const voice = new FakeVoice();
+    const player = new LecturePlayer({}, voice);
+    player.load([wrong, next]);
+    player.play();
+    player.holdFollowup('s1');
+    expect(voice.latest.stopped).toBe(true);
+    player.load([wrong, next]);
+    player.play();
+    expect(player.getView().phase).toBe('paused');
+    player.load([open, next]);
+    player.releaseFollowup('s1');
+    player.nextStep();
+    player.skip();
+    player.resume();
+    player.replayFrom('s1');
+    player.back();
+    player.restart();
+    player.setReading(true);
+    player.tick(9000);
+    expect(player.getView()).toMatchObject({ phase: 'paused', active: 0, onward: false, reading: false });
+    expect(voice.calls).toHaveLength(1);
+    player.load([done, next]);
+    expect(player.getView().phase).toBe('playing');
+    expect(voice.calls).toHaveLength(2);
+  });
+
+  it('restores an open question with no cursor, leaves it visible and waits for play after completion', () => {
+    const player = new LecturePlayer({}, new FakeVoice());
+    player.load([open, next]);
+    player.play();
+    player.tick(9000);
+    expect(player.getView()).toMatchObject({ phase: 'part-end', active: 0, onward: false });
+    expect(foldBoard(player.getView().beats)[0]?.items[0]).toMatchObject({ kind: 'ask', followup: open.followup });
+    player.load([done, next]);
+    expect(player.getView().phase).toBe('part-end');
+    player.play();
+    expect(player.getView().caption).toBe('Next lesson.');
+  });
+
+  it('ignores stale, bypassed, free-text, malformed and dropped practice', () => {
+    const broken: BoardAsk = { ...ask, fixes: [{ for: '3', say: 'Count again.', follow: {
+      question: '3 + 2?', options: ['4', '5'], answer: '5', replies: [],
+    } }] };
+    const invalid: (Segment & AskState)[] = [
+      { ...open, followup: { ...open.followup, for: '4' } },
+      { ...open, fixBypassed: true },
+      { ...open, reply: 'not sure' },
+      { ...open, dropped: true },
+      { ...open, steps: [{ say: 'Think.', do: broken }] },
+      { ...open, steps: [{ say: 'Think.', do: { type: 'ask', question: 'Explain.' } }] },
+    ];
+    for (const part of invalid) {
+      const player = new LecturePlayer({}, new FakeVoice());
+      player.load([part, next]);
+      expect(player.followupId).toBeUndefined();
+    }
+  });
+});
 
 describe('LecturePlayer native playback', () => {
   it('plays, pauses at character position, resumes, changes rate and finishes steps', () => {

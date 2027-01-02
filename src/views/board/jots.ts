@@ -82,7 +82,11 @@ export function dotsToPolyline(dots: readonly number[]): string {
 
 export function jotHits(jot: Jot, x: number, y: number, radius: number): boolean {
   if (jot.kind === 'lit') return false;
-  if (jot.kind === 'text') return x >= jot.x - radius && x <= jot.x + textWidth(jot) && y >= jot.y - radius && y <= jot.y + jot.unit;
+  if (jot.kind === 'text') return jot.text.split('\n').some((line, i) => {
+    const baseline = jot.y + i * JOT_LINE_HEIGHT;
+    return x >= jot.x - radius && x <= jot.x + textWidth(line) + radius
+      && y >= baseline - JOT_FONT_SIZE - radius && y <= baseline + radius;
+  });
   const width = jot.kind === 'mark' ? Math.max(radius, 10) : radius;
   for (let i = 0; i + 3 < jot.dots.length; i += 2) {
     if (segmentDistance(x, y, jot.dots[i]!, jot.dots[i + 1]!, jot.dots[i + 2]!, jot.dots[i + 3]!) <= width) return true;
@@ -93,7 +97,10 @@ export function jotHits(jot: Jot, x: number, y: number, radius: number): boolean
 export type StrokeDraft = Pick<StrokeJot, 'kind' | 'color'> & { dots: number[] };
 export type TextDraft = Pick<TextJot, 'kind' | 'color' | 'text'>;
 
-const textWidth = (jot: TextJot): number => Math.max(jot.unit, Array.from(jot.text).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 1 : 0.6), 0) * jot.unit * 0.62);
+export const JOT_FONT_SIZE = 16;
+export const JOT_LINE_HEIGHT = 20;
+const textWidth = (text: string): number =>
+  Array.from(text).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 1 : 0.65), 0) * JOT_FONT_SIZE;
 
 function segmentDistance(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
   const dx = x2 - x1, dy = y2 - y1;
@@ -212,7 +219,33 @@ export function sheetJot(sheet: HTMLElement, jot: Jot): Jot | undefined {
   const item = [...sheet.querySelectorAll<HTMLElement>('.dsh-grind-wb-item[data-at]')].find(el => el.dataset.at === jot.at);
   if (!item) return undefined;
   const offset = origin(sheet, item, jot.on, jot.side);
-  return moveJot(jot, offset.x, offset.y);
+  const placed = moveJot(jot, offset.x, offset.y);
+  if (placed.kind !== 'text' || !placed.on) return placed;
+
+  // Reflow a letter-anchored note inside its own card. Always start from the
+  // saved text and offset so widening the board restores the original layout.
+  const root = sheet.getBoundingClientRect();
+  const box = item.getBoundingClientRect();
+  const scale = placed.unit / (sheet.clientWidth || root.width || placed.unit);
+  const width = (box.width - 8) * scale;
+  if (width < JOT_FONT_SIZE) return placed;
+  const left = (box.left - root.left + 4) * scale;
+  const lines: string[] = [];
+  let line = '', used = 0;
+  for (const ch of placed.text) {
+    const size = textWidth(ch);
+    if (ch === '\n' || used + size > width) {
+      lines.push(line);
+      line = '';
+      used = 0;
+      if (ch === '\n') continue;
+    }
+    line += ch;
+    used += size;
+  }
+  lines.push(line);
+  const rightmost = left + width - Math.max(...lines.map(textWidth));
+  return { ...placed, x: Math.max(left, Math.min(placed.x, rightmost)), text: lines.join('\n') };
 }
 
 const CONTROLS = 'button, a, input, textarea, select, label, summary, video, [data-jot-edit], [contenteditable=true], [role=button], [role=slider]';

@@ -6,6 +6,7 @@ import { linesOf } from '../core/model/lecture/said';
 import { aloudOf } from '../core/model/lecture/said';
 import { drawingMs, speechMs } from '../core/model/lecture/timing';
 import type { Guess, Segment } from '../core/model/lecture/types';
+import { type AskState, openFollowup } from '../views/board/followup';
 import type { Breakpoint, Pace, Phase, PlaybackCursor, PlayerHooks, PlayerLine, PlayerView } from './playing';
 import { anchorsFor, beatLines, breakpoint, BREATH_MS, comingUp, cueOf, cursorOf, GAP_MS, GATE_MS, goesOn, isYours, repliedTo, restoreAt, restPhaseOf, saidIn, spokenOf, stoppedAt } from './playing';
 import type { Voice } from './voice';
@@ -28,6 +29,7 @@ export class LecturePlayer {
   private breaks: Breakpoint[] = [];
   private raised = false;
   private sent: ReadonlySet<string> | undefined;
+  private followup: { id: string; pending: boolean; resume: boolean } | undefined;
   private offer = false;
   private held: string | undefined;
   private guesses = new Map<string, Guess>();
@@ -109,7 +111,7 @@ export class LecturePlayer {
   }
 
   decide(guess: Guess): void {
-    if (this.disposed) return;
+    if (this.disposed || this.followup) return;
     const { key, segment, step } = this.order[this.active] ?? {};
     if (this.phase !== 'guessing' || !key || !segment || !step?.do || !('id' in step.do)) return;
     this.guesses.set(key, guess);
@@ -118,9 +120,18 @@ export class LecturePlayer {
     this.emit();
   }
 
-  load(segments: readonly Segment[], cursor?: PlaybackCursor, raised = false): void {
+  load(segments: readonly Segment[], cursor?: PlaybackCursor, raised = false, allowFollowup = true): void {
     if (this.disposed) return;
     this.raised = raised;
+    const held = this.followup;
+    const waiting = allowFollowup ? segments.find(openFollowup) : undefined;
+    // A cursor notification may arrive before the open request is saved.
+    if (waiting) {
+      this.followup = { id: waiting.id, pending: false, resume: held?.id === waiting.id && held.resume };
+    } else if (!held?.pending || !segments.some((s: Segment & AskState) =>
+      s.id === held.id && !s.dropped && !s.fixBypassed && !s.followup)) {
+      this.followup = undefined;
+    }
     const first = this.segments.length === 0;
     const before = new Set(this.segments.map(({ id }) => id));
     this.segments = segments;
@@ -151,9 +162,40 @@ export class LecturePlayer {
       this.phase = this.restPhase();
       this.breathe();
     } else if (this.phase === 'part-end' || this.phase === 'done') this.phase = this.restPhase();
-    if (/^(interrupted|paused|answered)$/.test(this.phase) && repliedTo(this.segments, this.sent, this.order[this.shown])) this.begin(this.shown);
+    if (!this.followup && /^(interrupted|paused|answered)$/.test(this.phase) && repliedTo(this.segments, this.sent, this.order[this.shown])) this.begin(this.shown);
+    if (waiting) {
+      // A restored exercise must be reachable even if its cursor write was interrupted.
+      const index = this.order.findIndex(beat => beat.segment.id === waiting.id && beat.step.do?.type === 'ask');
+      if (index >= this.shown) {
+        this.shown = index + 1;
+        this.settle(index);
+        this.phase = this.restPhase();
+      } else if (this.phase === 'playing') {
+        this.hush();
+        this.phase = 'paused';
+      }
+    }
     if (first && this.reading && this.phase === 'paused' && !this.yours()) this.next();
+    if (held?.resume && !this.followup && this.phase === 'paused' && !this.reading) return this.play();
     this.emit();
+  }
+
+  get followupId(): string | undefined { return this.followup?.id; }
+
+  holdFollowup(id: string): void {
+    if (this.disposed || this.followup) return;
+    this.followup = { id, pending: true, resume: this.phase === 'playing' };
+    if (this.phase === 'playing') { this.hush(); this.phase = 'paused'; }
+    this.emit();
+  }
+
+  /** Roll back a failed open. Saved attempts are released only by load. */
+  releaseFollowup(id: string): void {
+    if (this.followup?.id !== id || !this.followup.pending) return;
+    const { resume } = this.followup;
+    this.followup = undefined;
+    if (resume && this.phase === 'paused' && !this.reading) this.play();
+    else this.emit();
   }
 
   setVoice(voice: Voice): void {
@@ -175,7 +217,7 @@ export class LecturePlayer {
   }
 
   setReading(on: boolean): void {
-    if (this.reading === on) return;
+    if (this.followup || this.reading === on) return;
     this.reading = on;
     this.flowing = false;
     if (on && (this.phase === 'playing' || this.phase === 'paused') && !this.yours()) { this.hush(); this.finish(true); }
@@ -183,7 +225,7 @@ export class LecturePlayer {
   }
 
   play(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.followup) return;
     if (this.phase === 'answered' || this.phase === 'interrupted') return this.resume();
     if (this.phase === 'playing' || this.phase === 'asking' || this.phase === 'guessing' || this.phase === 'empty') return;
     if (this.finished) this.next();
@@ -201,10 +243,13 @@ export class LecturePlayer {
   }
 
   nextStep(): void {
-    if (this.disposed || this.phase === 'empty') return;
+    if (this.disposed || this.followup || this.phase === 'empty') return;
+    if (this.phase === 'interrupted' || this.phase === 'answered') return this.resume();
+    // A fast Next while the question is being read must finish that step
+    // before a concurrent reply can insert its explanation.
+    if (this.order[this.active]?.step.do?.type === 'ask' && !this.answered()) return this.skip();
     if (this.phase === 'playing') this.pause();
     this.flowing = false;
-    if (this.phase === 'asking' && this.order[this.active]?.segment.reply === undefined) return;
     this.hush();
     if (this.shown >= this.order.length) this.finish(true);
     else { this.reportEnd(); this.begin(this.shown); }
@@ -212,7 +257,7 @@ export class LecturePlayer {
   }
 
   interrupt(): void {
-    if (this.disposed || this.active < 0 || this.phase === 'interrupted') return;
+    if (this.disposed || this.followup || this.active < 0 || this.phase === 'interrupted') return;
     this.hush();
     if (this.phase !== 'answered') {
       this.breaks.push({ ...breakpoint(this.order[this.active], this.sentence, this.at(), this.finished, this.phase, this.elapsed, this.duration), ...(this.since !== undefined ? { since: this.since } : {}) });
@@ -229,7 +274,7 @@ export class LecturePlayer {
   }
 
   resume(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.followup) return;
     const straight = this.phase === 'interrupted' && this.sent === undefined;
     this.sent = undefined;
     const at = this.breaks.pop();
@@ -240,7 +285,7 @@ export class LecturePlayer {
     this.since = at.since;
     if (at.experiment) { this.elapsed = at.experiment.elapsed; this.duration = at.experiment.duration; }
     if (at.finished) {
-      this.phase = at.phase === 'asking' ? 'asking' : this.restPhase();
+      this.phase = this.restPhase();
       this.breathe();
     } else {
       this.finished = false;
@@ -251,7 +296,7 @@ export class LecturePlayer {
   }
 
   back(): void {
-    if (this.disposed || this.active < 0) return;
+    if (this.disposed || this.followup || this.active < 0) return;
     const fresh = this.phase !== 'playing' || (this.sentence === 0 && this.sentenceMs < 1500);
     this.breaks = [];
     this.begin(fresh ? Math.max(0, this.active - 1) : this.active);
@@ -259,14 +304,14 @@ export class LecturePlayer {
   }
 
   restart(): void {
-    if (this.disposed || this.order.length === 0) return;
+    if (this.disposed || this.followup || this.order.length === 0) return;
     this.breaks = [];
     this.begin(0);
     this.emit();
   }
 
   replayFrom(segmentId: string): void {
-    if (this.disposed) return;
+    if (this.disposed || this.followup) return;
     const index = this.order.findIndex(({ segment }) => segment.id === segmentId);
     if (index < 0 || index >= this.shown) return;
     this.breaks = [];
@@ -276,7 +321,7 @@ export class LecturePlayer {
   }
 
   skip(): void {
-    if (this.disposed || (this.phase !== 'playing' && this.phase !== 'paused')) return;
+    if (this.disposed || this.followup || (this.phase !== 'playing' && this.phase !== 'paused')) return;
     if (this.sentence === -1) { this.elapsed = this.duration; this.phase = 'playing'; this.say(0); this.emit(); return; }
     this.hush();
     this.finish(true);
@@ -284,7 +329,7 @@ export class LecturePlayer {
   }
 
   tick(dt: number): void {
-    if (this.disposed || dt <= 0) return;
+    if (this.disposed || this.followup || dt <= 0) return;
     if (this.onward() && (this.rest += dt) >= BREATH_MS) { this.next(); this.emit(); }
     if (this.phase !== 'playing') return;
     this.sentenceMs += dt;
@@ -438,10 +483,11 @@ export class LecturePlayer {
   private breathe(): void { this.flowing = this.only === undefined && !isYours(this.order[this.active]); this.rest = 0; }
 
   private onward(): boolean {
-    return this.flowing && !this.reading && this.phase === 'part-end' && this.pace === 'flow' && !this.awaits() && this.order[this.shown] !== undefined;
+    return !this.followup && this.flowing && !this.reading && this.phase === 'part-end' && this.pace === 'flow' && !this.awaits() && this.order[this.shown] !== undefined;
   }
 
   private next(): void {
+    if (this.followup) return;
     const held = this.held === undefined ? -1 : this.order.findIndex(({ key }) => key === this.held);
     if (held >= 0 && held < this.active && this.order[this.shown]?.segment.kind !== 'answer') this.begin(held, true);
     else if (this.shown < this.order.length) this.begin(this.shown);
