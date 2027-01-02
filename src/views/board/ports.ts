@@ -1,6 +1,8 @@
 import type { Component } from 'obsidian';
 
 import type { CourseId } from '../../contracts/ids';
+import type { ReasoningEffort } from '../../contracts/settings';
+import type { BookPage } from '../../core/model/book/types';
 import type {
   Circled,
   ClipAction,
@@ -80,7 +82,17 @@ export interface LessonExportResult {
 
 export type LessonExportPort = (request: LessonExportRequest) => Promise<LessonExportResult> | LessonExportResult;
 
+export interface WhiteboardQuestion {
+  readonly text: string;
+  readonly circled?: Circled;
+  readonly effort?: ReasoningEffort;
+}
+
 export interface WhiteboardIntegrationPorts {
+  /** Override the shell course kind when the host knows the current study mode. */
+  readonly reviewMode?: boolean;
+  /** Submit a raise-hand question instead of the default classroom.ask handler. */
+  readonly onAsk?: (sessionKey: string, question: WhiteboardQuestion) => void | Promise<unknown>;
   readonly onOpenQuiz?: (courseId: CourseId, lessonId: string) => void;
   readonly onOpenWork?: (courseId: CourseId, lessonId: string) => void;
   readonly onNextLesson?: (courseId: CourseId, lessonId: string) => void;
@@ -93,6 +105,8 @@ export interface WhiteboardIntegrationPorts {
   readonly openVoiceSettings?: () => void;
   readonly renderExperiment?: ExperimentRenderPort;
   readonly renderDocument?: DocumentRenderPort;
+  /** Optional page geometry for positioning quotations on bitmap previews. */
+  readonly getDocumentPage?: (bookId: string, page: number) => Promise<BookPage | undefined>;
   readonly renderRetell?: RetellRenderPort;
   readonly openShare?: ShareOpenPort;
   readonly exportLesson?: LessonExportPort;

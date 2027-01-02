@@ -263,6 +263,99 @@ describe('native board renderers', () => {
   });
 });
 
+describe('interactive document viewport', () => {
+  function preview(action: Extract<Action, { type: 'page' | 'exam' | 'clip' }>, overrides: Partial<RenderContext>) {
+    const host = document.createElement('div');
+    const owner = new MockComponent() as unknown as Component;
+    owner.load();
+    const segment = segmentWith([action]);
+    const item = foldBoard(orderBeats([segment], new Map(), new Set()))[0]!.items[0]!;
+    renderItem(host, item, makeContext(owner, overrides));
+    const view = host.querySelector<HTMLElement>('.dt2-wb-page-view')!;
+    const toggle = host.querySelector<HTMLButtonElement>('[data-dt2-wb-act="whole-page"]')!;
+    return { host, owner, view, toggle };
+  }
+
+  it('highlights a focused quotation, zooms out and reframes at the next click', () => {
+    const cleanup = vi.fn();
+    const { view, toggle, owner } = preview({ type: 'page', id: 'p', page: 3, book: 'b', focus: '目标' }, {
+      renderDocument: (paper) => {
+        paper.appendChild(document.createElement('pre')).textContent = '前文，目标，后文。';
+        return cleanup;
+      },
+    });
+    expect(view.querySelector('mark')?.textContent).toBe('目标');
+    expect(view.dataset.zoomed).toBe('true');
+    toggle.click();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const paper = view.querySelector<HTMLElement>('.dt2-wb-page-paper')!;
+    expect(paper.style.transform).toBe('scale(1)');
+    paper.getBoundingClientRect = () => new DOMRect(0, 0, 600, 900);
+    Object.defineProperties(paper, { offsetWidth: { value: 600 }, offsetHeight: { value: 900 } });
+    const scroll = vi.fn();
+    view.scrollTo = scroll;
+    view.dispatchEvent(new MouseEvent('click', { clientX: 180, clientY: 600, bubbles: true }));
+    expect(paper.style.transform).toBe('scale(2)');
+    expect(scroll).toHaveBeenCalledWith({ left: 360, top: 1200, behavior: 'smooth' });
+    owner.unload();
+    expect(cleanup).toHaveBeenCalledOnce();
+    toggle.click();
+    expect(view.dataset.zoomed).toBe('true');
+  });
+
+  it('frames normalized exam cuts on full pages and switches between cuts', () => {
+    const cuts = [{ page: 2, x: .1, y: .2, w: .5, h: .1 }, { page: 2, x: .4, y: .6, w: .4, h: .2 }];
+    const { host, view, owner } = preview({ type: 'exam', id: 'e', q: '12', book: 'b', cuts }, {
+      renderDocument: (paper) => {
+        const img = paper.appendChild(document.createElement('img'));
+        Object.defineProperties(img, { offsetWidth: { value: 500 }, offsetHeight: { value: 1000 } });
+      },
+    });
+    const frames = view.querySelectorAll<HTMLElement>('.dt2-wb-page-frame');
+    expect(frames).toHaveLength(2);
+    expect(frames[0]!.style.left).toBe('50px');
+    expect(frames[0]!.style.width).toBe('250px');
+    host.querySelectorAll<HTMLButtonElement>('.dt2-wb-page-pieces button')[1]!.click();
+    expect(frames[1]!.hasAttribute('data-active')).toBe(true);
+    expect(frames[1]!.style.top).toBe('600px');
+    owner.unload();
+  });
+
+  it('uses page geometry for bitmap text and keeps cropped snippets intact', async () => {
+    const image = (paper: HTMLElement) => {
+      const img = paper.appendChild(document.createElement('img'));
+      img.className = 'feiyu-grind-wb-doc-img';
+      Object.defineProperties(img, { offsetWidth: { value: 500 }, offsetHeight: { value: 1000 } });
+    };
+    const page = preview({ type: 'page', id: 'p', page: 3, book: 'b', focus: '目标' }, {
+      renderDocument: image,
+      getDocumentPage: async () => ({ w: 500, h: 1000, lines: [{ y: .6, h: .1, runs: [[.2, .4, '目标']] }] }),
+    });
+    await vi.waitFor(() => expect(page.view.querySelector<HTMLElement>('.dt2-wb-page-frame')?.style.top).toBe('600px'));
+    page.owner.unload();
+    const clip = preview({ type: 'clip', id: 'c', from: '起点', to: '终点', cuts: [{ page: 2, x: .4, y: .2, w: .3, h: .1 }] }, {
+      renderDocument: image,
+    });
+    expect(clip.view.querySelector<HTMLElement>('.dt2-wb-page-frame')?.style.width).toBe('500px');
+    expect(clip.host.querySelector('.dt2-wb-page-said')?.textContent).toContain('起点 … 终点');
+    clip.owner.unload();
+  });
+
+  it('highlights an asynchronous clip range and ignores stale completions on unload', async () => {
+    const clip = { type: 'clip', id: 'c', from: '起点', to: '终点' } as const;
+    const renderDocument = async (paper: HTMLElement) => {
+      await Promise.resolve();
+      paper.textContent = '前文 起点 到 终点 后文';
+    };
+    const stale = preview(clip, { renderDocument });
+    stale.owner.unload();
+    const current = preview(clip, { renderDocument });
+    await vi.waitFor(() => expect(current.view.querySelector('mark')?.textContent).toBe('起点 到 终点'));
+    expect(stale.view.querySelector('mark')).toBeNull();
+    current.owner.unload();
+  });
+});
+
 describe('native board component integration', () => {
   it('opens the editable schematic directly from the board in one click', () => {
     const owner = new MockComponent() as unknown as Component;

@@ -2,6 +2,7 @@ import katex from 'katex';
 import type { Component } from 'obsidian';
 
 import { codeLines } from '@/core/model/lecture/code-line';
+import type { Desk } from '@/whiteboard/desk';
 import type { LecturePlayer, PlayerView } from '@/whiteboard/player';
 
 import { mountBulbBoard, mountSchematicBoard } from '../../circuit/board';
@@ -28,9 +29,10 @@ import type { TranslateFn } from '../shared/i18n';
 import { type AskFollow, type AskFollowAttempt, type AskFollowMove, fixFor } from './followup';
 import { mountGuarded } from './guard';
 import { mountBoardCard, mountChalkBoard } from './mount';
-import type { DocumentRenderPort, ExperimentRenderPort } from './ports';
+import type { DocumentRenderPort, ExperimentRenderPort, WhiteboardIntegrationPorts } from './ports';
 import { attachSymbolPad } from './symbols';
 import { renderAside } from './views/aside';
+import { type DocumentFocus, renderPageView } from './views/page';
 import { FIGURES, isMain, pile, SHEETS } from './views/piles';
 import { alone, twin } from './views/twins';
 
@@ -88,6 +90,8 @@ export interface RenderContext {
   readonly requestPicture: (pick: string) => void;
   readonly renderExperiment?: ExperimentRenderPort;
   readonly renderDocument?: DocumentRenderPort;
+  readonly getDocumentPage?: WhiteboardIntegrationPorts['getDocumentPage'];
+  readonly documentFocus?: Map<string, DocumentFocus>;
   readonly labStore: Map<string, LabLocalState>;
   readonly onFrame?: (fn: () => void) => () => void;
 }
@@ -296,6 +300,42 @@ function writeUnit(parent: HTMLElement, unit: Unit, index: number, visible: bool
     if (unit.code && !parent.classList.contains('kind-code')) span.classList.add('dt2-wb-code', 'dsh-grind-wb-code');
   }
   return span;
+}
+
+export function renderDesk(host: HTMLElement, { pictures, facts }: Desk, ctx: RenderContext): void {
+  const doc = host.ownerDocument;
+  const desk = host.appendChild(doc.createElement('div'));
+  desk.className = 'dt2-wb-desk';
+  desk.dataset.dt2WbDesk = String(pictures.length);
+  if (facts.length) {
+    const data = desk.appendChild(doc.createElement('div'));
+    data.className = 'dt2-wb-facts';
+    data.setAttribute('role', 'group');
+    data.setAttribute('aria-label', ctx.t('wb.deskFacts'));
+    for (const fact of facts) {
+      const row = data.appendChild(doc.createElement('div'));
+      row.className = 'dt2-wb-item dt2-wb-fact';
+      row.dataset.at = fact.at;
+      row.dataset.beat = String(fact.beat);
+      row.dataset.text = plainUnits(fact.units);
+      const line = row.appendChild(doc.createElement('div'));
+      line.className = 'dt2-wb-line-body';
+      fact.units.forEach((unit, i) => writeUnit(line, unit, fact.from + i, true));
+    }
+  }
+  if (!pictures.length) return;
+  const cards = desk.appendChild(doc.createElement('div'));
+  cards.className = 'dt2-wb-cards';
+  const width = ctx.width ?? 560;
+  const cols = pictures.length === 1 || width < 480 ? 1 : pictures.length === 3 && width >= 960 ? 3 : 2;
+  cards.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 640px))`;
+  const room = Math.min(640, (width - 18 * (cols - 1)) / cols) - 28;
+  for (const item of pictures) {
+    const card = cards.appendChild(doc.createElement('div'));
+    card.className = 'dt2-wb-card';
+    card.dataset.kind = item.kind;
+    renderItem(card, item, { ...ctx, width: room, progressOf: () => 1 });
+  }
 }
 
 function renderSpoken(el: HTMLElement, text: string): void {
@@ -644,19 +684,8 @@ function renderDocumentItem(el: HTMLElement, item: Extract<Item, { kind: 'page' 
   if (action.type === 'page') detail.textContent = `${ctx.t('wb.sourceMeta')}: ${action.book} · p.${action.page}${action.focus ? ` · ${action.focus}` : ''}`;
   else if (action.type === 'exam') detail.textContent = `${ctx.t('wb.sourceMeta')}: ${action.q}${action.book ? ` · ${action.book}` : ''}`;
   else detail.textContent = `${ctx.t('wb.sourceMeta')}: ${action.book ?? ''} ${action.page ? `p.${action.page}` : ''} ${action.from ?? action.part ?? ''}`;
-  if (ctx.renderDocument) {
-    const view = fig.appendChild(doc.createElement('div'));
-    view.className = 'dt2-wb-page-view dsh-grind-wb-document-body';
-    const result = ctx.renderDocument(view, action, ctx.owner);
-    if (typeof result === 'function') ctx.owner.register(result);
-    else if (result && typeof result.then === 'function') {
-      let active = true;
-      ctx.owner.register(() => { active = false; });
-      void result.catch(() => {
-        if (active) detail.textContent += ' · (preview unavailable)';
-      });
-    }
-  }
+  if (action.type !== 'page') fig.classList.add('dt2-wb-' + action.type);
+  renderPageView(fig, cap, detail, item, ctx);
 }
 
 function renderCircuit(el: HTMLElement, item: Extract<Item, { kind: 'circuit' }>, ctx: RenderContext): void {

@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from '@/contracts/settings';
 import type { Pace } from '@/whiteboard/playing';
 
 export type BoardSize = 'small' | 'medium' | 'large';
@@ -66,6 +67,7 @@ export const RATES: readonly number[] = [0.5, 0.75, 0.8, 1, 1.25, 1.5, 2, 3];
 const KEY = 'feiyu-grind:board-playback';
 
 export interface PlaybackPrefs {
+  effort: ReasoningEffort;
   pace: Pace;
   rate: number;
   closedBook: boolean;
@@ -81,6 +83,7 @@ export function playbackPrefs(defaultRate = 1): PlaybackPrefs {
     const stored = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<PlaybackPrefs>;
     const cleanFont = typeof stored.font === 'string' ? cleanName(stored.font) : '';
     return {
+      effort: EFFORTS.find((level) => level === stored.effort) ?? 'default',
       pace: stored.pace === 'step' ? 'step' : 'flow',
       rate: RATES.find((rate) => rate === stored.rate) ?? defaultRate,
       closedBook: stored.closedBook === true,
@@ -92,6 +95,7 @@ export function playbackPrefs(defaultRate = 1): PlaybackPrefs {
     };
   } catch {
     return {
+      effort: 'default',
       pace: 'flow',
       rate: defaultRate,
       closedBook: false,
@@ -103,6 +107,8 @@ export function playbackPrefs(defaultRate = 1): PlaybackPrefs {
     };
   }
 }
+
+export const EFFORTS: readonly ReasoningEffort[] = ['default', 'low', 'medium', 'high'];
 
 export function savePlaybackPrefs(change: Partial<PlaybackPrefs>): void {
   try {
