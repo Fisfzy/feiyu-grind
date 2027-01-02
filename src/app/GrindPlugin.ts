@@ -18,6 +18,7 @@ import { GrindEventBus } from './GrindEvents';
 import type { GrindRuntime } from './GrindRuntime';
 import { createGrindRuntime } from './GrindRuntime';
 import { GrindSettingTab } from './GrindSettingTab';
+import { QuickGrindModal } from './HomeModals';
 import { createModalPermissionConfirm, registerPermissionLocale } from './PermissionConfirmModal';
 
 export type { GrindRuntime, GrindRuntimeOptions } from './GrindRuntime';
@@ -88,6 +89,24 @@ export class GrindPlugin extends Plugin {
       locale: this.settings.locale,
       data: this.delegatingShellData(),
       routes: this.delegatingShellRoutes(),
+    });
+    this.addCommand({
+      id: 'quick-start-topic',
+      name: this.settings.locale === 'zh' ? '快速填写想学主题 (/grind)' : 'Quick start topic (/grind)',
+      callback: () => {
+        new QuickGrindModal({
+          app: this.app,
+          locale: this.settings.locale,
+          onSubmit: (intake) => {
+            this.runtime?.prefillHome(intake);
+            void openGrindRoute(this.app, { kind: 'home' }).catch((error: unknown) => {
+              this.logger.warn('Quick start home route failed', {
+                error: error instanceof Error ? error.message : String(error),
+              });
+            });
+          },
+        }).open();
+      },
     });
     this.addCommand({
       id: 'learn-from-current-note',

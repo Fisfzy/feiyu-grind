@@ -60,6 +60,7 @@ const CourseExamInputSchema: z.ZodType<CourseExam> = z.object({
 
 export const CreateCourseInputSchema = z.object({
   goal: z.string().trim().min(1).max(500),
+  background: z.string().trim().max(500).optional(),
   kind: CourseKindSchema,
   source: CourseSourceSchema.optional(),
   locale: GrindLocaleSchema.optional(),

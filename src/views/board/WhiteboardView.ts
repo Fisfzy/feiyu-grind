@@ -26,6 +26,7 @@ import type { Voice } from '../../whiteboard';
 import {
   createLocalVoice,
   defaultGuessFor, FIGURES, focusOf, foldBoard, guessIsValid, LecturePlayer, pictureOf,
+  prefetchVoice, prewarmVoice,
 } from '../../whiteboard';
 import { type PlaybackCursor, resumeCursor } from '../../whiteboard/playing';
 import type { DesignIconName } from '../design/contracts';
@@ -66,7 +67,7 @@ export interface WhiteboardViewOptions {
   readonly app?: App | undefined;
   readonly courseId: CourseId;
   readonly lessonId: string;
-  readonly classroom: PracticeClassroom;
+  readonly classroom: LectureClassroom;
   readonly i18n: I18n;
   readonly events?: GrindEventBus | undefined;
   readonly controller?: GrindController | undefined;
@@ -79,10 +80,6 @@ export interface WhiteboardViewOptions {
   readonly points?: readonly string[] | undefined;
   readonly locale?: Locale | undefined;
 }
-
-type PracticeClassroom = LectureClassroom & {
-  followup?: (sessionKey: string, segmentId: string, move: AskFollowMove) => Promise<unknown>;
-};
 
 interface ActiveDrag {
   kind: 'circle' | 'stroke' | 'erase' | 'move';
@@ -196,6 +193,7 @@ export class WhiteboardClassroomView extends Component {
     this.sessionKey = courseLessonKey(options.courseId, options.lessonId);
     registerBoardMessages(options.i18n);
     const initialLocale: Locale = options.locale ?? (options.i18n.getLocale() === 'en' ? 'en' : 'zh');
+    this.voice = options.voice ?? createLocalVoice(initialLocale);
     this.player = new LecturePlayer({
       onCursor: (cursor, rate) => {
         void this.options.classroom.reportCursor(this.sessionKey, cursor, rate).catch(() => undefined);
@@ -214,9 +212,10 @@ export class WhiteboardClassroomView extends Component {
         }
       },
       onVoiceFail: () => this.setStatus(this.t('wb.offlineNotice')),
-    }, options.voice ?? createLocalVoice(initialLocale));
+    }, this.voice);
   }
 
+  private readonly voice: Voice;
   private readyPromise: Promise<void> = Promise.resolve();
 
   override onload(): void {
@@ -229,6 +228,7 @@ export class WhiteboardClassroomView extends Component {
 
   private async start(): Promise<void> {
     this.buildChrome();
+    void prewarmVoice(this.voice);
     this.lastRunning = this.isRunning();
     if (this.lastRunning) this.renderBoard();
     this.player.setOffer(this.options.offerGuesses ?? true);
@@ -1013,8 +1013,17 @@ export class WhiteboardClassroomView extends Component {
       this.player.setRate(prefs.rate);
     }
     const { cursor, furthest } = view.lecture as typeof view.lecture & { furthest?: PlaybackCursor };
-    this.player.load(view.segments, resumeCursor(view.segments, cursor, furthest), view.lecture.raised,
-      !!this.options.classroom.followup);
+    this.player.load(view.segments, resumeCursor(view.segments, cursor, furthest), view.lecture.raised, true);
+    if (hasSegments) {
+      const state = this.player.getView();
+      const lines = state.beats.map((beat) => aloudOf(beat.step.say)).filter(Boolean);
+      prefetchVoice(this.voice, lines, {
+        lessonOpen: !this.disposed,
+        muted: false,
+        selfReading: state.reading,
+        resumeAt: Math.max(0, state.active),
+      });
+    }
     if ((prepared && this.options.autoPlay !== false) || (initial && this.options.autoPlay && hasSegments)) {
       this.player.play();
     }
@@ -1059,9 +1068,7 @@ export class WhiteboardClassroomView extends Component {
       elapsedMsOf: (beat: number) => beat < 0 ? Infinity : this.player.elapsedOf(beat),
       durationMsOf: (beat: number) => beat < 0 ? 0 : (this.player.durationOf(beat) || drawingMs(state.beats[beat]?.step ?? {say: ''}, speechMs(aloudOf(state.beats[beat]?.step.say ?? ''), state.rate))),
       onAnswer: (segmentId: string, reply: string | null) => this.answerSegment(segmentId, reply),
-      ...(this.options.classroom.followup ? {
-        onFollowUp: (id: string, move: AskFollowMove) => void this.followUp(id, move),
-      } : {}),
+      onFollowUp: (id: string, move: AskFollowMove) => void this.followUp(id, move),
       onWonder: (text: string, _segmentId: string, edit?: Revise) => {
         this.player.interrupt();
         this.player.asked(true);
@@ -1397,7 +1404,7 @@ export class WhiteboardClassroomView extends Component {
 
   private async followUp(id: string, move: AskFollowMove): Promise<void> {
     const { classroom } = this.options;
-    if (!classroom.followup || this.following || (this.player.followupId && this.player.followupId !== id)) return;
+    if (this.following || (this.player.followupId && this.player.followupId !== id)) return;
     this.following = id;
     this.requestVersion++;
     if (move.act === 'open') this.player.holdFollowup(id);

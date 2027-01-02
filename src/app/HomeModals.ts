@@ -8,6 +8,7 @@ import { InMemoryLecturePersistence, LectureClassroom, LectureService } from '..
 import type { VoiceSuite } from '../core/voice/suite';
 import { WhiteboardClassroomView } from '../views/board';
 import type { DesignKit } from '../views/design/contracts';
+import { type GrindPrefill, parseGrind } from '../views/home/intake';
 import { createDiv, createEl, createSpan } from '../views/shared/dom';
 import { createI18n } from '../views/shared/i18n';
 import { VoiceSettingsComponent } from '../views/voice/VoiceSettingsComponent';
@@ -338,6 +339,69 @@ export class SampleLessonModal extends Modal {
     this.board = undefined;
     this.classroom?.dispose();
     this.classroom = undefined;
+    this.contentEl.replaceChildren();
+  }
+}
+
+export class QuickGrindModal extends Modal {
+  constructor(private readonly options: {
+    readonly app: App;
+    readonly locale: GrindLocale;
+    readonly onSubmit: (intake: GrindPrefill) => void;
+  }) {
+    super(options.app);
+  }
+
+  override onOpen(): void {
+    const { contentEl } = this;
+    const doc = contentEl.ownerDocument;
+    const zh = this.options.locale === 'zh';
+    this.modalEl.classList.add('dsh-grind-root', 'dsh-grind-modal');
+    this.setTitle(zh ? '快速填写想学主题 (/grind)' : 'Quick start topic (/grind)');
+    const note = contentEl.appendChild(createEl('p', {
+      className: 'dsh-grind-modal-note',
+      text: zh
+        ? '输入「/grind 科目，基础和目标」，只预填主页输入框，不会自动开课。'
+        : 'Enter "/grind topic, background, goal". This only prefills Home without starting.',
+    }, doc));
+    note.id = 'dsh-grind-quick-note';
+    const input = contentEl.appendChild(createEl('input', {
+      className: 'dt2-input',
+      attrs: {
+        type: 'text',
+        placeholder: zh ? '/grind 植物学，零基础，每天半小时' : '/grind Botany, beginner, 30 min a day',
+        'aria-describedby': note.id,
+      },
+    }, doc));
+    const error = contentEl.appendChild(createEl('p', {
+      className: 'dsh-grind-modal-note',
+      attrs: { role: 'alert' },
+    }, doc));
+    error.hidden = true;
+    const submit = () => {
+      const parsed = parseGrind(input.value);
+      if (!parsed.ok) {
+        error.hidden = false;
+        error.textContent = parsed.text;
+        input.focus();
+        return;
+      }
+      this.options.onSubmit({ topic: parsed.topic, background: parsed.background });
+      this.close();
+    };
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        submit();
+      }
+    });
+    const footer = contentEl.appendChild(createDiv({ className: 'dsh-grind-modal-actions' }, doc));
+    action(footer, zh ? '取消' : 'Cancel', () => this.close());
+    action(footer, zh ? '填入主页' : 'Prefill Home', submit, true);
+    input.focus();
+  }
+
+  override onClose(): void {
     this.contentEl.replaceChildren();
   }
 }

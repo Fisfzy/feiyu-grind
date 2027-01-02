@@ -41,6 +41,8 @@ export interface CreateHomeRouteOptions {
   readonly grantBookForCourse: (courseId: CourseId, book: LibraryBook, signal?: AbortSignal, spans?: readonly Span[]) => Promise<void>;
   readonly prepareCourse?: (input: CreateCourseInput, call: CourseCallContext) => Promise<CreateCourseInput>;
   readonly onCourseImported?: (courseId: CourseId) => Promise<void>;
+  readonly onHomeViewChange?: ((view: DshHomeView | null) => void) | undefined;
+  readonly vaultRoot?: string | undefined;
   readonly pluginVersion?: string | undefined;
   readonly now?: (() => Date) | undefined;
 }
@@ -111,28 +113,35 @@ function openObsidianPluginSettings(app: App): void {
   setting?.openTabById?.('feiyu-grind');
 }
 
-function collectVaultNoteOptions(app: App): readonly ComposerVaultNoteOption[] {
+const VAULT_DOC_EXTENSIONS = new Set(['pdf', 'docx', 'pptx', 'png', 'jpg', 'jpeg', 'webp']);
+
+function collectVaultNoteOptions(app: App, vaultRoot?: string): readonly ComposerVaultNoteOption[] {
   const activePath = app.workspace.getActiveFile()?.path;
   const options: ComposerVaultNoteOption[] = [];
-  const markdownFiles = app.vault.getMarkdownFiles();
-  for (const file of markdownFiles) {
-    options.push({
-      path: file.path,
-      title: file.basename || file.name,
-      kind: 'note',
-      ...(file.path === activePath ? { isActive: true } : {}),
-    });
-  }
+  const prefix = vaultRoot ? `${vaultRoot.replace(/^\/+|\/+$/g, '')}/` : '';
+  const allFiles = typeof app.vault.getFiles === 'function' ? app.vault.getFiles() : app.vault.getMarkdownFiles();
   const seenFolders = new Set<string>();
-  for (const file of markdownFiles) {
-    const parent = file.parent;
-    if (parent instanceof TFolder && parent.path && !seenFolders.has(parent.path)) {
-      seenFolders.add(parent.path);
+  for (const file of allFiles) {
+    if (prefix && file.path.startsWith(prefix)) continue;
+    const ext = file.extension?.toLowerCase() ?? '';
+    if (ext === 'md' || VAULT_DOC_EXTENSIONS.has(ext)) {
       options.push({
-        path: parent.path,
-        title: parent.name || parent.path,
-        kind: 'folder',
+        path: file.path,
+        title: ext === 'md' ? (file.basename || file.name) : file.name,
+        kind: 'note',
+        ...(file.path === activePath ? { isActive: true } : {}),
       });
+    }
+    if (ext === 'md') {
+      const parent = file.parent;
+      if (parent instanceof TFolder && parent.path && !(prefix && parent.path.startsWith(prefix)) && !seenFolders.has(parent.path)) {
+        seenFolders.add(parent.path);
+        options.push({
+          path: parent.path,
+          title: parent.name || parent.path,
+          kind: 'folder',
+        });
+      }
     }
   }
   options.sort((a, b) => {
@@ -275,30 +284,59 @@ export function createDshHomeRouteRenderer(options: CreateHomeRouteOptions): Rou
 
     const composerActions: ComposerActions = {
       getActiveNoteSource: (): CourseSource | null => ctx.data.getCurrentNoteSource?.() ?? null,
-      onStart: async ({ goal, kind, source, books }) => {
+      onStart: async ({ goal, background, kind, source, books }) => {
         const materials = await buildCourseMaterials(books, {
           getBook: (id) => options.shelf.getBook(id, ctx.signal),
           findArticle: (bookId) => options.documentBackend.articleForBook(bookId).then((r) => r?.found).catch(() => undefined),
           splitExam: (bookId) => options.documentBackend.splitExamForBook(bookId).catch(() => ({ likely: false, papers: [] })),
         });
         const call = { courseId: createCourseId(), runId: createRunId(), signal: ctx.signal };
-        const input: CreateCourseInput = { goal, kind, locale: ctx.i18n.getLocale(), ...materials, ...(source && { source }) };
+        const input: CreateCourseInput = {
+          goal,
+          ...(background?.trim() ? { background: background.trim() } : {}),
+          kind,
+          locale: ctx.i18n.getLocale(),
+          ...materials,
+          ...(source && { source }),
+        };
         const prepared = options.prepareCourse ? await options.prepareCourse(input, call) : input;
         const created = await options.module.course.createCourseAsync(prepared, call);
         if (ctx.signal.aborted) return;
         ctx.navigate({ kind: 'course', courseId: created.courseId });
       },
-      onPickVaultNotes: () => Promise.resolve(collectVaultNoteOptions(options.app)),
+      onPickVaultNotes: () => Promise.resolve(collectVaultNoteOptions(options.app, options.vaultRoot)),
       onAttachVaultNote: async (option) => {
         const abstract = options.app.vault.getAbstractFileByPath(option.path);
-        const imported =
-          option.kind === 'folder' && abstract instanceof TFolder
-            ? await options.shelf.importFolder(abstract, { signal: ctx.signal })
-            : abstract instanceof TFile
-              ? await options.shelf.importNote(abstract, { sourceKind: option.isActive ? 'current-note' : 'notes', signal: ctx.signal })
-              : null;
-        if (!imported) return null;
-        return composerBook(imported.book, option.path);
+        if (option.kind === 'folder' && abstract instanceof TFolder) {
+          const imported = await options.shelf.importFolder(abstract, { signal: ctx.signal });
+          return composerBook(imported.book, option.path);
+        }
+        if (abstract instanceof TFile) {
+          if (abstract.extension.toLowerCase() === 'md') {
+            const imported = await options.shelf.importNote(abstract, { sourceKind: option.isActive ? 'current-note' : 'notes', signal: ctx.signal });
+            return composerBook(imported.book, option.path);
+          }
+          const bytes = await options.app.vault.readBinary(abstract);
+          const [attached] = await attachCourseFiles([new File([bytes], abstract.name)], options.shelf, options.documentBackend, ctx.signal);
+          return attached ?? null;
+        }
+        return null;
+      },
+      materials: options.webCourses,
+      onAdoptMaterial: async (result) => {
+        const book = await options.shelf.getBook(result.book.id, ctx.signal).catch(() => null) ?? result.book;
+        const toc = chaptersToToc(book.chapters);
+        return {
+          id: book.id,
+          name: book.name,
+          kind: book.kind,
+          status: 'ready',
+          pages: book.pages,
+          ...(toc ? { toc } : {}),
+          ...(result.role ? { role: result.role } : {}),
+          source: result.url,
+          materialUrl: result.url,
+        };
       },
       onAttachFiles: (files) => attachCourseFiles(files, options.shelf, options.documentBackend, ctx.signal),
       onOpenWebCourses: (host, onAdopted) => {
@@ -423,6 +461,7 @@ export function createDshHomeRouteRenderer(options: CreateHomeRouteOptions): Rou
         currentComposer = composer;
         slotOptions.component.addChild(composer);
         return {
+          prefillTopic: (intake) => composer.prefillTopic(intake),
           setFirst: (first) => composer.setFirst(first),
           refresh: () => composer.setLocale(ctx.i18n.getLocale()),
           dispose: () => {
@@ -432,6 +471,11 @@ export function createDshHomeRouteRenderer(options: CreateHomeRouteOptions): Rou
       },
     });
     homeView = view;
+    options.onHomeViewChange?.(view);
+    ctx.component.register(() => {
+      if (homeView === view) homeView = null;
+      options.onHomeViewChange?.(null);
+    });
     ctx.component.addChild(view);
 
     ctx.component.register(ctx.events.subscribe('settings:changed', ({ settings }) => {

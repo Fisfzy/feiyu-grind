@@ -353,7 +353,12 @@ export class CourseService {
       },
       call.signal,
     );
-    return { detail, text: initialCoursePrompt(detail.view, mapped.extras) };
+    const promptText = initialCoursePrompt(detail.view, mapped.extras);
+    const background = parsed.background?.trim();
+    const text = background
+      ? `${promptText}\n\n${parsed.locale === 'en' ? 'Background and preferences' : '背景与要求'}：${background}`
+      : promptText;
+    return { detail, text };
   }
 
   async createCourseAsync(input: CreateCourseInput, call: CourseCallContext): Promise<CreateCourseResult> {

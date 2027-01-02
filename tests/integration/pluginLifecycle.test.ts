@@ -29,6 +29,7 @@ describe('GrindPlugin load / settings / unload lifecycle', () => {
       'open-home',
       'continue-study',
       'open-review',
+      'quick-start-topic',
       'learn-from-current-note',
       'open-share-modal',
       'migrate-dsh-history',

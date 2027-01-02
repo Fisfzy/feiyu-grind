@@ -291,6 +291,36 @@ export function createWhiteboardVoiceAdapter(
         if (cached?.voice === pending) voice.prepare?.(texts);
       }).catch(() => undefined);
     },
+    prefetch(texts) {
+      if (disposed) return;
+      const pending = resolve();
+      void pending.then((voice) => {
+        if (cached?.voice === pending) {
+          if (voice.prefetch) voice.prefetch(texts);
+          else voice.prepare?.(texts);
+        }
+      }).catch(() => undefined);
+    },
+    async prewarm() {
+      if (disposed) return;
+      try {
+        const pending = resolve();
+        const voice = await pending;
+        if (cached?.voice === pending) await (voice.prewarm ?? voice.warmUp)?.();
+      } catch {
+        // Best-effort background startup; real playback surfaces failures.
+      }
+    },
+    async warmUp() {
+      if (disposed) return;
+      try {
+        const pending = resolve();
+        const voice = await pending;
+        if (cached?.voice === pending) await (voice.warmUp ?? voice.prewarm)?.();
+      } catch {
+        // Best-effort background startup; real playback surfaces failures.
+      }
+    },
     markWarmed() {
       if (disposed) return;
       const pending = resolve();

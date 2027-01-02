@@ -65,6 +65,7 @@ import { createWhiteboardRouteRenderer } from '../views/board';
 import type { LessonExportPort, ShareOpenContext } from '../views/board/ports';
 import { createCourseLearningRouteRenderers, createCourseShellDataSource } from '../views/course';
 import { createDesignKit } from '../views/design';
+import type { DshHomeView, GrindPrefill } from '../views/home';
 import { createExperimentRenderPort } from '../views/labs';
 import { LibraryShelfModal } from '../views/library/LibraryShelfComponent';
 import { openShareModal as openNativeShareModal, type ShareModal } from '../views/share';
@@ -140,6 +141,7 @@ export interface GrindRuntime {
   readonly shellRoutes: PartialShellRouteRenderers;
   readonly ready: Promise<void>;
   openShareModal(context?: Partial<ShareOpenContext>): ShareModal;
+  prefillHome(intake: GrindPrefill): void;
   migrateDsh(sourceDir?: string): Promise<DshMigrationReport>;
   getSessionService(courseId?: CourseId): CourseAgentSessionService;
   reconnectCourse(courseId: CourseId, signal?: AbortSignal): Promise<ACPSession>;
@@ -958,6 +960,9 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
       ...(context?.courseTitle ? { courseTitle: context.courseTitle } : {}),
     });
 
+  let activeHomeView: DshHomeView | null = null;
+  let pendingHomeIntake: GrindPrefill | undefined;
+
   const shellRoutes: PartialShellRouteRenderers = {
     home: createDshHomeRouteRenderer({
       app,
@@ -973,6 +978,15 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
       grantBookForCourse,
       prepareCourse,
       onCourseImported,
+      vaultRoot: root,
+      onHomeViewChange: (view) => {
+        activeHomeView = view;
+        if (view && pendingHomeIntake) {
+          const intake = pendingHomeIntake;
+          pendingHomeIntake = undefined;
+          view.prefillTopic(intake);
+        }
+      },
       pluginVersion: options.pluginVersion,
       now,
     }),
@@ -1065,6 +1079,13 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
     shellRoutes,
     ready,
     openShareModal,
+    prefillHome(intake: GrindPrefill) {
+      if (activeHomeView) {
+        activeHomeView.prefillTopic(intake);
+      } else {
+        pendingHomeIntake = intake;
+      }
+    },
     migrateDsh,
     getSessionService(courseId?: CourseId) {
       return courseId !== undefined ? serviceForCourse(courseId) : getService();

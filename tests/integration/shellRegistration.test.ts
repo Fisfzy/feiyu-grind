@@ -31,7 +31,7 @@ describe('registerGrindShell composition-root integration', () => {
     expect(handle.viewType).toBe(GRIND_VIEW_TYPE);
     expect(mp.registeredViews.get(GRIND_VIEW_TYPE)).toBeTypeOf('function');
     expect(mp.ribbonIcons).toHaveLength(1);
-    expect(mp.commands).toHaveLength(7);
+    expect(mp.commands).toHaveLength(8);
     expect(mp.commands.map((command) => command.id)).toContain('learn-from-selection');
     expect(mp.commands.map((command) => command.id)).toContain('learn-from-current-note');
     expect(mp.commands.map((command) => command.id)).toContain('open-share-modal');
