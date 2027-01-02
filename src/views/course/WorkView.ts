@@ -4,6 +4,7 @@ import { keepWork, workDraft, workKey } from '@/views/composer/draft';
 import { createLine } from '@/views/design/words';
 import { createDiv, createEl, createSpan } from '@/views/shared/dom';
 import { SymbolPad } from '@/views/shared/symbolPad';
+import { HandDeskComponent, insertSteps, registerPhotoInput, type Stroke, writeText } from '@/views/write';
 
 import { type CourseViewContext, makeAlert, makeStatus, runUiAction } from './context';
 import { design, richLine } from './design';
@@ -63,11 +64,15 @@ export function renderWorkSection({ parent, ctx, model, work, drafts, onChanged 
   renderQuestionFigure(root, work, review?.verdict === 'right', component, ctx.i18n, locale);
   const statusEl = makeStatus(root, doc);
   const errorEl = makeAlert(root, doc);
+  let desk: HandDeskComponent | undefined;
 
   const actionButton = (host: HTMLElement, id: string, text: string, action: () => Promise<unknown>, accent = false) => {
     const button = ctx.controls.button(host, component, {
       text, className: accent ? 'dt2-btn dt2-btn-lg dt2-btn-accent' : 'dt2-btn',
-      onClick: () => runUiAction({ button, action, statusEl, errorEl, signal, onDone: onChanged }),
+      onClick: () => {
+        if ((id === 'work-submit' || id === 'work-stuck') && desk?.nudge()) return;
+        runUiAction({ button, action, statusEl, errorEl, signal, onDone: onChanged });
+      },
     });
     button.el.setAttribute('data-action', id);
     return button;
@@ -133,17 +138,64 @@ export function renderWorkSection({ parent, ctx, model, work, drafts, onChanged 
   input.value = saved ?? turn?.lines.join('\n') ?? '';
   const tools = root.appendChild(createDiv({ className: 'dt2-work-tools' }, doc));
   component.addChild(new SymbolPad(tools, input, { locale, topic: model.topic }));
+  const copy = writeText(locale);
+  const toggle = ctx.controls.button(tools, component, {
+    className: 'dt2-btn dt2-btn-quiet', text: copy.open,
+    onClick: () => { if (desk) closeDesk(); else openDesk(); },
+  });
+  toggle.el.setAttribute('data-action', 'work-hand');
+  toggle.el.setAttribute('aria-expanded', 'false');
+  const host = root.appendChild(createDiv({ className: 'dt2-write' }, doc));
+  component.register(() => {
+    toggle.el.remove();
+    host.remove();
+  });
+  let kept: readonly Stroke[] = [];
+  let unread = false;
+  const closeDesk = (): void => {
+    if (desk) component.removeChild(desk);
+    desk = undefined;
+    toggle.el.setAttribute('aria-expanded', 'false');
+    toggle.setText(copy.open);
+  };
+  const openDesk = (file?: File): void => {
+    if (input.readOnly || signal.aborted) return;
+    if (!desk) {
+      desk = component.addChild(new HandDeskComponent(host, {
+        locale, signal, start: kept,
+        recognizeHandwriting: ctx.recognizeHandwriting,
+        convertHeic: ctx.convertHeic,
+        handDeskAvailable: ctx.handDeskAvailable,
+        onKeep: strokes => { kept = strokes; },
+        onLeft: left => { unread = left; validate(); },
+        onClose: closeDesk,
+        onText: added => {
+          insertSteps(input, added);
+          save(input.value);
+          validate();
+        },
+      }));
+      toggle.el.setAttribute('aria-expanded', 'true');
+      toggle.setText(copy.close);
+    }
+    if (file) void desk.take(file);
+  };
+  registerPhotoInput(component, root, openDesk);
   const actions = root.appendChild(createDiv({ className: 'dt2-work-send' }, doc));
   const lines = (): string[] => input.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const submit = async (stuck: boolean): Promise<void> => {
     const buttons = actions.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
     input.readOnly = true;
+    toggle.setDisabled(true);
+    desk?.setDisabled(true);
     for (const button of buttons) button.disabled = true;
     try {
       await service.submitWork(courseId, lessonId, lines(), stuck, signal);
       save();
     } finally {
       input.readOnly = false;
+      toggle.setDisabled(false);
+      desk?.setDisabled(false);
       for (const button of buttons) button.disabled = false;
     }
   };
@@ -157,7 +209,7 @@ export function renderWorkSection({ parent, ctx, model, work, drafts, onChanged 
     const steps = lines();
     const invalid = steps.length > LINES_MAX || steps.some(line => line.length > LINE_MAX);
     errorEl.textContent = invalid ? (zh ? `最多 ${LINES_MAX} 步，每步最多 ${LINE_MAX} 字。` : `Up to ${LINES_MAX} steps of ${LINE_MAX} characters each.`) : '';
-    send.setDisabled(invalid || !steps.length);
+    send.setDisabled(invalid || (!steps.length && !unread));
     stuck.setDisabled(invalid);
   };
   component.registerDomEvent(input, 'input', () => {

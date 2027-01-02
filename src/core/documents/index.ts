@@ -1,6 +1,7 @@
 export * from './artifacts';
 export * from './crop';
 export * from './errors';
+export * from './handwriting';
 export * from './inkBoxes';
 export * from './ocrService';
 export * from './ocrText';
