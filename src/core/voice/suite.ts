@@ -73,6 +73,8 @@ export class VoiceSuite {
   #prefsPath: string;
   #disposed = false;
   #locale: Locale;
+  #version = 0;
+  #listeners = new Set<() => void>();
 
   constructor(options: VoiceSuiteOptions) {
     this.#locale = options.locale ?? 'zh';
@@ -135,6 +137,24 @@ export class VoiceSuite {
     return { ...this.#prefs };
   }
 
+  get version(): number {
+    return this.#version;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  notifyChanged(): void {
+    if (this.#disposed) return;
+    this.#version += 1;
+    this.speaker.invalidate();
+    for (const listener of [...this.#listeners]) listener();
+  }
+
   async load(): Promise<this> {
     await this.store.open();
     try {
@@ -164,6 +184,7 @@ export class VoiceSuite {
   async clearAudioCache(): Promise<void> {
     await this.speech.clearCache();
     this.memoryCache.clear();
+    this.notifyChanged();
   }
 
   setLocale(locale: Locale): void {
@@ -180,6 +201,7 @@ export class VoiceSuite {
     await rename(`${this.#prefsPath}.part`, this.#prefsPath);
     if (patch.diskCache !== undefined) this.#applyDiskCache(candidate.diskCache);
     this.#prefs = candidate;
+    this.notifyChanged();
     return this.prefs;
   }
 
@@ -206,8 +228,8 @@ export class VoiceSuite {
     return new FeynmanRetellSession({
       tell: input.lectureServiceTell,
       getEars: () => this.getEars(),
-      speak: (text, onEnd) => {
-        void this.speaker.speak(text, { onEnd, onFail: () => onEnd(), rate: this.#prefs.rate });
+      speak: (text, onEnd, ahead) => {
+        void this.speaker.speak(text, { onEnd, onFail: () => onEnd(), rate: this.#prefs.rate, ...(ahead ? { ahead } : {}) });
         return () => this.speaker.stop();
       },
       ...(input.initialView ? { initialView: input.initialView } : {}),
@@ -218,6 +240,7 @@ export class VoiceSuite {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#listeners.clear();
     this.speaker.dispose();
     this.community.dispose();
     this.runtime.dispose();

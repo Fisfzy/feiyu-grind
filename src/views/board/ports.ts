@@ -13,6 +13,7 @@ import type {
   SharedLesson,
   ToldLine,
 } from '../../core/model/lecture/types';
+import type { VoiceSuite } from '../../core/voice/suite';
 import type { Item } from '../../whiteboard/fold';
 import type { Turn } from './views/guess';
 
@@ -88,6 +89,8 @@ export interface WhiteboardIntegrationPorts {
   readonly isRunning?: (sessionKey: string) => boolean;
   readonly onOpenSample?: () => void;
   readonly onTitleLoaded?: (title: string) => void;
+  readonly voiceSuite?: VoiceSuite;
+  readonly openVoiceSettings?: () => void;
   readonly renderExperiment?: ExperimentRenderPort;
   readonly renderDocument?: DocumentRenderPort;
   readonly renderRetell?: RetellRenderPort;

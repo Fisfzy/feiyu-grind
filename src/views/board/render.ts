@@ -14,13 +14,15 @@ import { modelOf, settings, stopTime } from '../../core/model/lecture/physics/re
 import { LOST_SAY } from '../../core/model/lecture/pointing';
 import { shownOf } from '../../core/model/lecture/said';
 import type {
-  CircuitAction, Locale, PhysicsAction, PointAction, Revise,
+  CircuitAction, Locale, NoteStyle, PhysicsAction, PointAction, Revise,
 } from '../../core/model/lecture/types';
 import type { Segment } from '../../core/model/lecture/types';
 import {
   liveActionOf, physicsActionOf,
 } from '../../whiteboard/boardModel';
 import type { Group, Item } from '../../whiteboard/fold';
+import type { DesignIconName } from '../design/contracts';
+import { createIcon } from '../design/icons';
 import { createLine } from '../design/words';
 import type { TranslateFn } from '../shared/i18n';
 import { type AskFollow, type AskFollowAttempt, type AskFollowMove, fixFor } from './followup';
@@ -29,9 +31,25 @@ import { mountBoardCard, mountChalkBoard } from './mount';
 import type { DocumentRenderPort, ExperimentRenderPort } from './ports';
 import { attachSymbolPad } from './symbols';
 import { renderAside } from './views/aside';
-import { twin } from './views/twins';
+import { FIGURES, isMain, pile, SHEETS } from './views/piles';
+import { alone, twin } from './views/twins';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const MAIN_SHARE = 0.56;
+const PALETTE = [
+  'var(--dt2-accent)',
+  'var(--dt2-coral)',
+  'var(--dt2-teal)',
+  'var(--dt2-amber)',
+  'var(--dt2-plum)',
+  'var(--dt2-moss)',
+] as const;
+
+const STICKERS: Record<NoteStyle, { readonly icon: DesignIconName; readonly label: string }> = {
+  key: { icon: 'pin', label: 'wb.stickerKey' },
+  example: { icon: 'spark', label: 'wb.stickerExample' },
+  careful: { icon: 'alert', label: 'wb.stickerCareful' },
+};
 
 export interface LabLocalState {
   params: Record<string, number>;
@@ -44,6 +62,14 @@ export interface RenderContext {
   readonly player?: LecturePlayer;
   readonly view?: Pick<PlayerView, 'beats' | 'active'>;
   readonly width?: number;
+  readonly lessonNumber?: number;
+  readonly activeAt?: string;
+  readonly haltedAt?: string;
+  readonly splitTwo?: boolean;
+  readonly figureScale?: number;
+  readonly kinds?: ReadonlySet<string>;
+  readonly earlier?: readonly { readonly at: string; readonly text: string }[];
+  readonly onLocate?: (at: string) => void;
   readonly t: TranslateFn;
   readonly locale: Locale;
   readonly activeBeat: number;
@@ -66,34 +92,64 @@ export interface RenderContext {
   readonly onFrame?: (fn: () => void) => () => void;
 }
 
+function appendItemsWithTwins(target: HTMLElement, items: readonly Item[], room: number, ctx: RenderContext): void {
+  const doc = target.ownerDocument;
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index]!, next = items[index + 1];
+    if (next && twin(item, next, room)) {
+      const pair = target.appendChild(doc.createElement('div'));
+      pair.className = 'dt2-wb-twins';
+      const half = { ...ctx, width: Math.floor((room - 12) / 2) };
+      renderItem(pair, item, half);
+      renderItem(pair, next, half);
+      index++;
+    } else {
+      renderItem(target, item, ctx);
+    }
+  }
+}
+
 export function renderGroup(container: HTMLElement, group: Group, segment: Segment | undefined, ctx: RenderContext): void {
   const doc = container.ownerDocument;
   const section = doc.createElement('section');
-  section.className = 'dsh-grind-wb-group';
+  const main = group.items.some(isMain);
+  section.className = group.kind === 'answer' || group.correction
+    ? 'dsh-grind-wb-group dt2-wb-group dt2-wb-group-answer'
+    : 'dsh-grind-wb-group dt2-wb-group';
   section.setAttribute('data-kind', group.kind);
   section.setAttribute('data-group-key', group.key);
   section.setAttribute('data-correction', String(group.correction));
+  if (group.correction) section.dataset.fix = '';
+  if (main) section.dataset.scene = '';
   section.id = `dsh-grind-${group.key.replace(/[^A-Za-z0-9_-]/g, '-')}`;
 
   const head = section.appendChild(doc.createElement('div'));
-  head.className = 'dsh-grind-wb-group-head';
-  const title = head.appendChild(doc.createElement('span'));
-  title.textContent = group.title.replace(/^#{1,6}\s+/, '');
-  title.dataset.titleAt = group.key;
-  const headButtons = head.appendChild(doc.createElement('div'));
-  button(headButtons, ctx.owner, ctx.t('wb.replayPart'), () => ctx.onReplayPart(group.segmentId), 'dsh-grind-wb-replay');
-  button(headButtons, ctx.owner, ctx.t('wb.correct'), () => ctx.onCorrect(group.segmentId), 'dsh-grind-wb-correct');
-
-  if (group.correction) {
-    const badge = section.appendChild(doc.createElement('div'));
-    badge.className = 'dsh-grind-wb-note';
-    badge.setAttribute('data-role', 'correction-badge');
-    badge.textContent = ctx.locale === 'zh' ? '这里包含导师的更正' : 'This part corrects an earlier mistake';
+  head.className = 'dt2-wb-group-head dsh-grind-wb-group-head';
+  if (group.kind === 'answer' || group.correction) {
+    const tag = head.appendChild(doc.createElement('span'));
+    tag.className = 'dt2-wb-tag';
+    tag.textContent = ctx.t(group.correction ? 'wb.fixTag' : 'wb.answerTag');
+  } else {
+    const no = head.appendChild(doc.createElement('span'));
+    no.className = 'dt2-wb-group-no';
+    no.textContent = String(ctx.lessonNumber ?? 1).padStart(2, '0');
   }
+  const title = head.appendChild(doc.createElement('h3'));
+  title.className = 'dt2-wb-title';
+  const titleSpan = title.appendChild(doc.createElement('span'));
+  titleSpan.textContent = group.title.replace(/^#{1,6}\s+/, '');
+  titleSpan.dataset.titleAt = group.key;
+
+  const headButtons = head.appendChild(doc.createElement('div'));
+  headButtons.className = 'dt2-wb-group-head-tools';
+  const replayBtn = button(headButtons, ctx.owner, ctx.t('wb.replayPart'), () => ctx.onReplayPart(group.segmentId), 'dsh-grind-wb-replay dt2-wb-hear dt2-btn-quiet');
+  replayBtn.title = ctx.t('wb.replayPart');
+  const correctBtn = button(headButtons, ctx.owner, ctx.t('wb.correct'), () => ctx.onCorrect(group.segmentId), 'dsh-grind-wb-correct dt2-wb-hear dt2-btn-quiet');
+  correctBtn.title = ctx.t('wb.correct');
 
   if (group.instant) {
     const line = section.appendChild(doc.createElement('div'));
-    line.className = 'dsh-grind-wb-item dt2-wb-bubble';
+    line.className = 'dsh-grind-wb-item dt2-wb-item dt2-wb-bubble';
     line.dataset.at = group.key + '/said';
     line.dataset.kind = 'said';
     const reply = splitVerdict(group.instant).why;
@@ -103,34 +159,51 @@ export function renderGroup(container: HTMLElement, group: Group, segment: Segme
   if (segment?.lost?.length) {
     for (const lostIndex of segment.lost) {
       const notice = section.appendChild(doc.createElement('div'));
-      notice.className = 'dsh-grind-wb-note';
+      notice.className = 'dt2-wb-lost';
       notice.setAttribute('data-lost-step', String(lostIndex));
-      notice.textContent = LOST_SAY[ctx.locale];
-      button(notice, ctx.owner, ctx.t('wb.redraw'), () => ctx.onRedraw(group.segmentId, `lost-${lostIndex}`));
+      notice.appendChild(doc.createElement('span')).textContent = LOST_SAY[ctx.locale];
+      button(notice, ctx.owner, ctx.t('wb.redraw'), () => ctx.onRedraw(group.segmentId, `lost-${lostIndex}`), 'dt2-chip');
     }
   }
 
-  const grid = section.appendChild(doc.createElement('div'));
-  grid.className = 'dsh-grind-wb-group-items';
   const room = ctx.width || container.clientWidth || 560;
-  for (let index = 0; index < group.items.length; index++) {
-    const item = group.items[index]!, next = group.items[index + 1];
-    if (next && twin(item, next, room)) {
-      const pair = grid.appendChild(doc.createElement('div'));
-      pair.className = 'dt2-wb-twins';
-      const half = { ...ctx, width: Math.floor((room - 12) / 2) };
-      renderItem(pair, item, half);
-      renderItem(pair, next, half);
-      index++;
-    } else renderItem(grid, item, ctx);
+  const body = section.appendChild(doc.createElement('div'));
+  body.className = 'dsh-grind-wb-group-items';
+  if (ctx.splitTwo && group.items.length > 0) {
+    const drawn = group.items.some((item) => !SHEETS.has(item.kind) && FIGURES.has(item.kind));
+    const drawRoom = Math.max(240, Math.floor((room - 44) * (main ? MAIN_SHARE : 0.5)));
+    const textRoom = Math.max(240, Math.floor((room - 44) * (main ? 1 - MAIN_SHARE : 0.5)));
+    const rows = pile(group.items, drawn, main, drawRoom);
+    for (const row of rows) {
+      if (row.notes.length > 0 && row.pictures.length > 0) {
+        const two = body.appendChild(doc.createElement('div'));
+        two.className = 'dt2-wb-two';
+        if (main) {
+          two.style.gridTemplateColumns = `minmax(0, ${1 - MAIN_SHARE}fr) minmax(0, ${MAIN_SHARE}fr)`;
+        }
+        const notesCol = two.appendChild(doc.createElement('div'));
+        notesCol.className = 'dt2-wb-col dt2-wb-col-text';
+        const drawCol = two.appendChild(doc.createElement('div'));
+        drawCol.className = 'dt2-wb-col dt2-wb-col-draw';
+        if (alone(row.pictures, drawRoom)) drawCol.dataset.one = '';
+        appendItemsWithTwins(notesCol, row.notes, textRoom, { ...ctx, width: textRoom });
+        appendItemsWithTwins(drawCol, row.pictures, drawRoom, { ...ctx, width: drawRoom });
+      } else if (row.pictures.length > 0) {
+        appendItemsWithTwins(body, row.pictures, room, { ...ctx, width: room });
+      } else {
+        appendItemsWithTwins(body, row.notes, room, { ...ctx, width: room });
+      }
+    }
+  } else {
+    appendItemsWithTwins(body, group.items, room, ctx);
   }
 
   if (segment?.wonder?.length) {
     const wonderBox = section.appendChild(doc.createElement('div'));
-    wonderBox.className = 'dsh-grind-wb-wonder';
+    wonderBox.className = 'dt2-wb-wonder dsh-grind-wb-wonder';
     wonderBox.setAttribute('data-role', 'wonder');
     for (const question of segment.wonder) {
-      const btn = button(wonderBox, ctx.owner, question, () => ctx.onWonder(question, group.segmentId), 'dsh-grind-wb-wonder-btn');
+      const btn = button(wonderBox, ctx.owner, question, () => ctx.onWonder(question, group.segmentId), 'dt2-chip dsh-grind-wb-wonder-btn');
       btn.title = ctx.t('wb.wonderLabel');
     }
   }
@@ -140,14 +213,21 @@ export function renderGroup(container: HTMLElement, group: Group, segment: Segme
 export function renderItem(parent: HTMLElement, item: Item, ctx: RenderContext): HTMLElement {
   const doc = parent.ownerDocument;
   const el = parent.appendChild(doc.createElement('div'));
-  el.className = 'dsh-grind-wb-item';
+  el.className = 'dsh-grind-wb-item dt2-wb-item';
   el.setAttribute('data-at', item.at);
   el.setAttribute('data-kind', item.kind);
   el.setAttribute('data-beat', String(item.beat));
+  if (isMain(item)) el.dataset.main = '';
+  if (ctx.activeAt && item.at === ctx.activeAt) el.dataset.line = 'now';
+  else if (ctx.haltedAt && item.at === ctx.haltedAt) el.dataset.line = 'halted';
+
   mountGuarded(el, () => {
-    if ('style' in item.action && typeof item.action.style === 'string' && item.kind === 'write') el.classList.add(`style-${item.action.style}`);
     if ('id' in item.action) el.setAttribute('data-id', item.action.id);
-    if (item.crossed !== undefined && (item.crossed < 0 || ctx.progressOf(item.crossed) > 0)) el.classList.add('is-crossed');
+    const isCrossed = item.crossed !== undefined && (item.crossed < 0 || ctx.progressOf(item.crossed) > 0);
+    if (isCrossed) {
+      el.classList.add('is-crossed');
+      el.dataset.crossed = '';
+    }
     const progress = item.beat < 0 ? 1 : ctx.progressOf(item.beat);
 
     switch (item.kind) {
@@ -176,6 +256,11 @@ export function renderItem(parent: HTMLElement, item: Item, ctx: RenderContext):
       case 'said': renderSpoken(el, item.action.text); break;
       case 'ask': renderAsk(el, item, ctx); break;
     }
+    if (isCrossed) {
+      const badge = el.appendChild(doc.createElement('span'));
+      badge.className = 'dt2-wb-crossed';
+      badge.textContent = ctx.t('wb.crossedNote');
+    }
     if (item.kind === 'term' || item.kind === 'brace' || item.kind === 'versus' || item.kind === 'picture'
       || item.kind === 'page' || item.kind === 'exam' || item.kind === 'clip') {
       renderCardMarks(el, item, ctx);
@@ -195,32 +280,67 @@ function lostCard(host: HTMLElement, ctx: RenderContext): void {
   notice.textContent = LOST_SAY[ctx.locale];
 }
 
-function writeUnit(parent: HTMLElement, unit: Unit, index: number): HTMLElement {
+function writeUnit(parent: HTMLElement, unit: Unit, index: number, visible: boolean): HTMLElement {
   const span = parent.appendChild(parent.ownerDocument.createElement('span'));
   span.dataset.u = String(index);
+  if (visible) span.classList.add('dt2-wb-on');
+  else span.classList.add('dsh-grind-wb-unit-hidden');
   if (unit.kind === 'math') {
+    span.classList.add('dt2-wb-math');
     span.dataset.math = unit.tex;
     renderMathInto(span, unit.tex, unit.display);
   } else {
-    span.textContent = unit.ch;
-    if (unit.bold) span.classList.add('dsh-grind-wb-bold');
-    if (unit.code && !parent.classList.contains('kind-code')) span.classList.add('dsh-grind-wb-code');
+    if (unit.ch === '\n') span.appendChild(parent.ownerDocument.createElement('br'));
+    else span.textContent = unit.ch;
+    if (unit.bold) span.classList.add('dt2-wb-bold', 'dsh-grind-wb-bold');
+    if (unit.code && !parent.classList.contains('kind-code')) span.classList.add('dt2-wb-code', 'dsh-grind-wb-code');
   }
   return span;
 }
 
 function renderSpoken(el: HTMLElement, text: string): void {
-  const line = el.appendChild(el.ownerDocument.createElement('div'));
-  line.className = 'dsh-grind-wb-line dt2-wb-spoken';
+  const doc = el.ownerDocument;
+  const line = el.appendChild(doc.createElement('div'));
+  line.className = 'dt2-wb-spoken dt2-wb-line dsh-grind-wb-line';
+  const body = line.appendChild(doc.createElement('div'));
+  body.className = 'dt2-wb-line-body';
   const units = unitsOf(parseInk(uncoded(shownOf(text)).replace(/\s*\n\s*/g, ' ').replace(/\$\$/g, '$')));
   el.dataset.text = plainUnits(units);
-  units.forEach((unit, index) => writeUnit(line, unit, index));
+  units.forEach((unit, index) => writeUnit(body, unit, index, true));
 }
 
 const segmentOfAt = (at: string): string => at.split(':')[0] ?? '';
 
+function createPenCursor(doc: Document): SVGSVGElement {
+  const pen = svg(doc, 'svg', {
+    class: 'dt2-wb-pen',
+    width: 26,
+    height: 26,
+    viewBox: '0 0 26 26',
+    'aria-hidden': 'true',
+  });
+  const g = createSvg(pen, 'g', { transform: 'rotate(38 2 24)' });
+  createSvg(g, 'path', { class: 'dt2-wb-pen-tip', d: 'M2 24 0 18h4z' });
+  createSvg(g, 'path', { class: 'dt2-wb-pen-body', d: 'M0 18V5a2 2 0 0 1 4 0v13z' });
+  createSvg(g, 'path', { class: 'dt2-wb-pen-cap', d: 'M0 5V2a2 2 0 0 1 4 0v3z' });
+  return pen;
+}
+
 function renderWrite(el: HTMLElement, item: Extract<Item, { kind: 'write' }>, progress: number, ctx: RenderContext): void {
   const doc = el.ownerDocument;
+  const note = el.appendChild(doc.createElement('div'));
+  note.className = 'dt2-wb-note';
+  if (item.action.style) {
+    note.dataset.style = item.action.style;
+    el.classList.add(`style-${item.action.style}`);
+    const stickerDef = STICKERS[item.action.style];
+    if (stickerDef) {
+      const sticker = note.appendChild(doc.createElement('div'));
+      sticker.className = 'dt2-wb-sticker';
+      sticker.appendChild(createIcon(doc, stickerDef.icon, 14));
+      sticker.appendChild(doc.createElement('span')).textContent = ctx.t(stickerDef.label);
+    }
+  }
   const blocks = parseInk(item.action.text);
   const allUnits = unitsOf(blocks);
   el.setAttribute('data-text', plainUnits(allUnits));
@@ -244,38 +364,49 @@ function renderWrite(el: HTMLElement, item: Extract<Item, { kind: 'write' }>, pr
   }
   let unitIndex = 0;
   for (const block of blocks) {
-    const line = el.appendChild(doc.createElement('div'));
-    line.className = `dsh-grind-wb-line kind-${block.kind}`;
-    if (block.marker) line.appendChild(doc.createElement('span')).textContent = block.marker + ' ';
+    const line = note.appendChild(doc.createElement('div'));
+    line.className = `dt2-wb-line dt2-wb-line-${block.kind} dsh-grind-wb-line kind-${block.kind}`;
+    if (block.marker !== undefined) {
+      const marker = line.appendChild(doc.createElement('span'));
+      marker.className = 'dt2-wb-marker';
+      marker.textContent = block.marker;
+    }
+    const body = line.appendChild(doc.createElement('div'));
+    body.className = block.kind === 'code' ? 'dt2-wb-line-body kind-code' : 'dt2-wb-line-body';
     for (const unit of block.units) {
       const index = unitIndex++;
-      const span = writeUnit(line, unit, index);
-      if (index >= limit) span.classList.add('dsh-grind-wb-unit-hidden');
+      const span = writeUnit(body, unit, index, index < limit);
       for (const range of ranges) {
         if (index >= range.from && index <= range.to) span.classList.add(...range.className.split(' '));
       }
     }
   }
+  note.appendChild(createPenCursor(doc));
   for (const { text, from } of notes) {
-    const target = from === undefined ? undefined : el.querySelector<HTMLElement>(`[data-u="${from}"]`);
-    renderAside(ctx.owner, el, target ?? undefined, text);
+    const target = from === undefined ? undefined : note.querySelector<HTMLElement>(`[data-u="${from}"]`);
+    renderAside(ctx.owner, note, target ?? undefined, text);
   }
 }
 
 function renderDerive(el: HTMLElement, item: Extract<Item, { kind: 'derive' }>, progress: number, ctx: RenderContext): void {
   const doc = el.ownerDocument;
   const lines = item.action.lines;
-  const program = codeLines(lines.map(line => line.tex));
+  const program = codeLines(lines.map((line) => line.tex));
   const visible = progress >= 1 ? lines.length : Math.ceil(lines.length * progress);
   el.setAttribute('data-text', lines.map((line) => `${line.tex} ${line.why ?? ''}`).join('\n'));
+  const list = el.appendChild(doc.createElement('ol'));
+  list.className = 'dt2-wb-derive';
   lines.forEach((line, index) => {
-    const row = el.appendChild(doc.createElement('div'));
+    const row = list.appendChild(doc.createElement('li'));
     row.className = 'dsh-grind-wb-derive-line';
     row.setAttribute('data-u', String(index));
-    row.style.display = index < visible ? '' : 'none';
+    const shown = index < visible;
+    if (shown) row.dataset.on = '';
+    row.style.display = shown ? '' : 'none';
     const math = row.appendChild(doc.createElement('span'));
     const code = program[index];
     if (code === undefined) {
+      math.className = 'dt2-wb-math';
       math.dataset.math = bareTex(line.tex);
       renderMathInto(math, math.dataset.math, true);
     } else {
@@ -284,14 +415,14 @@ function renderDerive(el: HTMLElement, item: Extract<Item, { kind: 'derive' }>, 
     }
     if (line.why) {
       const why = row.appendChild(doc.createElement('span'));
-      why.className = 'dsh-grind-wb-why';
+      why.className = 'dt2-wb-why dsh-grind-wb-why';
       renderInlineMath(why, line.why);
     }
   });
   for (const { action, beat } of item.marks) {
     if (beat >= ctx.activeBeat && ctx.progressOf(beat) < 0.08 && ctx.elapsedMsOf(beat) !== Infinity) continue;
     const snippet = action.snippet;
-    for (const row of el.querySelectorAll<HTMLElement>('[data-u]')) {
+    for (const row of list.querySelectorAll<HTMLElement>('[data-u]')) {
       if (row.textContent?.includes(plainMath(snippet)) || plainMath(row.textContent ?? '').includes(plainMath(snippet))) {
         if (action.type === 'mark') {
           row.classList.add(`dsh-grind-wb-mark-${action.style}`);
@@ -311,7 +442,9 @@ function renderCardMarks(el: HTMLElement, item: MarkedCard, ctx: RenderContext):
     return { action, beat, note: action.note ?? note };
   });
   if (!marks.length) return;
-  const parts = Array.from(el.querySelectorAll<HTMLElement>('[data-spot], .dsh-grind-wb-card-title, .dsh-grind-wb-caption-meta'));
+  const parts = Array.from(el.querySelectorAll<HTMLElement>(
+    '[data-spot], .dsh-grind-wb-card-title, .dsh-grind-wb-caption-meta, figcaption, .dt2-wb-term > p, .dt2-wb-versus td, .dt2-wb-brace li',
+  ));
   const show = (): void => {
     for (const mark of [...marks]) {
       const { action, beat, note } = mark;
@@ -326,85 +459,106 @@ function renderCardMarks(el: HTMLElement, item: MarkedCard, ctx: RenderContext):
   if (marks.length && ctx.onFrame) ctx.owner.register(ctx.onFrame(show));
 }
 
-function renderTerm(el: HTMLElement, item: Extract<Item, { kind: 'term' }>, ctx: RenderContext): void {
+function renderTerm(el: HTMLElement, item: Extract<Item, { kind: 'term' }>, _ctx: RenderContext): void {
   const doc = el.ownerDocument;
   const { word, en, def, tex } = item.action;
   el.setAttribute('data-text', `${word} ${def}`);
-  const head = el.appendChild(doc.createElement('div'));
+  const fig = el.appendChild(doc.createElement('figure'));
+  fig.className = 'dt2-wb-term';
+  const head = fig.appendChild(doc.createElement('figcaption'));
   head.className = 'dsh-grind-wb-card-title';
-  const wordSpan = head.appendChild(doc.createElement('span'));
-  wordSpan.setAttribute('data-spot', 'u0-9999');
-  wordSpan.textContent = word;
+  const wordB = head.appendChild(doc.createElement('b'));
+  wordB.setAttribute('data-spot', 'u0-9999');
+  wordB.textContent = word;
   if (en) {
-    const enSpan = head.appendChild(doc.createElement('span'));
-    enSpan.className = 'dsh-grind-wb-term-en';
-    enSpan.textContent = en;
+    const enI = head.appendChild(doc.createElement('i'));
+    enI.className = 'dsh-grind-wb-term-en';
+    enI.textContent = en;
   }
-  const body = el.appendChild(doc.createElement('div'));
+  const body = fig.appendChild(doc.createElement('p'));
   body.setAttribute('data-spot', 'u0-9999');
   renderInlineMath(body, def);
   if (tex) {
-    const mathBox = el.appendChild(doc.createElement('div'));
-    mathBox.className = 'dt2-wb-sheet-tex';
+    const mathBox = fig.appendChild(doc.createElement('div'));
+    mathBox.className = 'dt2-math dt2-wb-sheet-tex';
     renderMathInto(mathBox, bareTex(tex), true);
   }
-  void ctx;
 }
 
-function renderBrace(el: HTMLElement, item: Extract<Item, { kind: 'brace' }>, ctx: RenderContext): void {
+function renderBrace(el: HTMLElement, item: Extract<Item, { kind: 'brace' }>, _ctx: RenderContext): void {
   const doc = el.ownerDocument;
-  const title = el.appendChild(doc.createElement('div'));
+  const fig = el.appendChild(doc.createElement('figure'));
+  fig.className = 'dt2-wb-brace';
+  const title = fig.appendChild(doc.createElement('figcaption'));
   title.className = 'dsh-grind-wb-card-title';
   title.textContent = item.action.title;
-  const wrap = el.appendChild(doc.createElement('div'));
-  wrap.className = 'dsh-grind-wb-brace-wrap';
-  const svg = createSvg(wrap, 'svg', { viewBox: '0 0 24 120', width: 24, height: 120, class: 'dsh-grind-wb-brace-svg' });
-
-  createSvg(svg, 'path', { d: 'M20 4 C10 4 10 30 10 52 C10 58 3 60 3 60 C3 60 10 62 10 68 C10 90 10 116 20 116', fill: 'none', stroke: 'currentColor', 'stroke-width': 2 });
-  const list = wrap.appendChild(doc.createElement('div'));
+  const svgEl = createSvg(fig, 'svg', {
+    viewBox: '0 0 22 120',
+    preserveAspectRatio: 'none',
+    width: 22,
+    height: 120,
+    class: 'dsh-grind-wb-brace-svg',
+    'aria-hidden': 'true',
+  });
+  createSvg(svgEl, 'path', {
+    d: 'M20 4 C10 4 10 30 10 52 C10 58 2 60 2 60 C2 60 10 62 10 68 C10 90 10 116 20 116',
+  });
+  const list = fig.appendChild(doc.createElement('ol'));
   list.className = 'dsh-grind-wb-brace-list';
   item.action.items.forEach(({ label, note }, index) => {
-    const row = list.appendChild(doc.createElement('div'));
-    row.className = 'dsh-grind-wb-line';
-    row.setAttribute('data-spot', `sv${index}`);
-    const strong = row.appendChild(doc.createElement('strong'));
-    strong.textContent = label;
-    if (note) row.appendChild(doc.createTextNode(` — ${note}`));
+    const li = list.appendChild(doc.createElement('li'));
+    li.setAttribute('data-spot', `sv${index}`);
+    li.style.setProperty('--n', PALETTE[index % PALETTE.length]!);
+    const b = li.appendChild(doc.createElement('b'));
+    b.textContent = label;
+    if (note) {
+      const span = li.appendChild(doc.createElement('span'));
+      renderInlineMath(span, note);
+    }
   });
-  void ctx;
 }
 
 function renderVersus(el: HTMLElement, item: Extract<Item, { kind: 'versus' }>, _ctx: RenderContext): void {
   const doc = el.ownerDocument;
-  const wrap = el.appendChild(doc.createElement('div'));
-  wrap.className = 'dsh-grind-wb-versus';
-  for (const [sideIndex, side] of [item.action.left, item.action.right].entries()) {
-    const col = wrap.appendChild(doc.createElement('div'));
-    const title = col.appendChild(doc.createElement('div'));
-    title.className = 'dsh-grind-wb-card-title';
-    title.textContent = side.title;
-    side.points.forEach((point, index) => {
-      const row = col.appendChild(doc.createElement('div'));
-      row.className = 'dsh-grind-wb-line';
-      row.setAttribute('data-spot', `sv${sideIndex}-${index}`);
-      row.setAttribute('data-label', point);
-      renderInlineMath(row, point);
-    });
+  const fig = el.appendChild(doc.createElement('figure'));
+  fig.className = 'dt2-wb-versus';
+  const table = fig.appendChild(doc.createElement('table'));
+  const thead = table.appendChild(doc.createElement('thead'));
+  const headerRow = thead.appendChild(doc.createElement('tr'));
+  for (const side of [item.action.left, item.action.right]) {
+    const th = headerRow.appendChild(doc.createElement('th'));
+    const span = th.appendChild(doc.createElement('span'));
+    span.textContent = side.title;
+  }
+  const tbody = table.appendChild(doc.createElement('tbody'));
+  const count = Math.max(item.action.left.points.length, item.action.right.points.length);
+  for (let rowIndex = 0; rowIndex < count; rowIndex++) {
+    const tr = tbody.appendChild(doc.createElement('tr'));
+    for (const [sideIndex, side] of [item.action.left, item.action.right].entries()) {
+      const td = tr.appendChild(doc.createElement('td'));
+      const point = side.points[rowIndex];
+      if (point !== undefined) {
+        td.setAttribute('data-spot', `sv${sideIndex}-${rowIndex}`);
+        td.setAttribute('data-label', point);
+        renderInlineMath(td, point);
+      }
+    }
   }
 }
 
 function renderTimeline(el: HTMLElement, item: Extract<Item, { kind: 'timeline' }>, _ctx: RenderContext): void {
   const doc = el.ownerDocument;
-  const list = el.appendChild(doc.createElement('div'));
-  list.className = 'dsh-grind-wb-timeline-list';
+  const list = el.appendChild(doc.createElement('ol'));
+  list.className = 'dt2-wb-timeline dsh-grind-wb-timeline-list';
   item.action.events.forEach(({ when, what }, index) => {
-    const row = list.appendChild(doc.createElement('div'));
-    row.className = 'dsh-grind-wb-line';
-    row.setAttribute('data-spot', `sv${index}`);
-    row.setAttribute('data-label', `${when} ${what}`);
-    const badge = row.appendChild(doc.createElement('strong'));
-    badge.textContent = `${when} · `;
-    renderInlineMath(row, what);
+    const li = list.appendChild(doc.createElement('li'));
+    li.setAttribute('data-spot', `sv${index}`);
+    li.setAttribute('data-label', `${when} ${what}`);
+    li.style.setProperty('--n', PALETTE[index % PALETTE.length]!);
+    const b = li.appendChild(doc.createElement('b'));
+    b.textContent = when;
+    const span = li.appendChild(doc.createElement('span'));
+    renderInlineMath(span, what);
   });
 }
 
@@ -419,19 +573,25 @@ function renderPicture(el: HTMLElement, item: Extract<Item, { kind: 'picture' }>
     loading.textContent = ctx.t('wb.pictureLoading');
     return;
   }
-  const img = el.appendChild(doc.createElement('img'));
+  const fig = el.appendChild(doc.createElement('figure'));
+  fig.className = 'dt2-wb-photo';
+  const print = fig.appendChild(doc.createElement('div'));
+  print.className = 'dt2-wb-photo-print';
+  const frame = print.appendChild(doc.createElement('div'));
+  frame.className = 'dt2-wb-photo-frame';
+  const img = frame.appendChild(doc.createElement('img'));
   img.className = 'dsh-grind-wb-pic';
   img.src = picture.src;
   img.alt = picture.title;
   el.setAttribute('data-label', item.action.label ?? picture.title);
   if (item.action.label) {
-    const caption = el.appendChild(doc.createElement('div'));
+    const caption = print.appendChild(doc.createElement('figcaption'));
     caption.className = 'dsh-grind-wb-card-title';
     caption.textContent = item.action.label;
   }
-  const meta = el.appendChild(doc.createElement('div'));
+  const meta = print.appendChild(doc.createElement('small'));
   meta.className = 'dsh-grind-wb-caption-meta';
-  meta.textContent = `${picture.title} · ${picture.by} · ${picture.license} · `;
+  meta.appendChild(doc.createTextNode(`${picture.title} · ${picture.by} · ${picture.license} · `));
   if (/^https:\/\//.test(picture.page)) {
     const link = meta.appendChild(doc.createElement('a'));
     link.href = picture.page;
@@ -439,25 +599,55 @@ function renderPicture(el: HTMLElement, item: Extract<Item, { kind: 'picture' }>
     link.rel = 'noopener noreferrer';
     link.textContent = ctx.t('wb.sourceMeta');
   }
+  const dialog = fig.appendChild(doc.createElement('dialog'));
+  dialog.className = 'dt2-wb-photo-large';
+  const large = dialog.appendChild(doc.createElement('img'));
+  large.src = picture.src;
+  large.alt = picture.title;
+  const closeDialog = (): void => {
+    if (typeof dialog.close === 'function' && dialog.open) dialog.close();
+    else dialog.removeAttribute('open');
+  };
+  const closeBtn = button(dialog, ctx.owner, ctx.t('wb.zoomClose'), closeDialog, 'dt2-btn');
+  closeBtn.setAttribute('aria-label', ctx.t('wb.zoomClose'));
+  ctx.owner.registerDomEvent(img, 'click', () => {
+    if (typeof dialog.showModal === 'function') {
+      try {
+        dialog.showModal();
+        return;
+      } catch {
+        // Fallback if already open or detached in test DOM.
+      }
+    }
+    dialog.setAttribute('open', '');
+  });
+  ctx.owner.registerDomEvent(large, 'click', closeDialog);
+  ctx.owner.registerDomEvent(dialog, 'click', (event) => {
+    if (event.target === dialog) closeDialog();
+  });
 }
 
 function renderDocumentItem(el: HTMLElement, item: Extract<Item, { kind: 'page' | 'exam' | 'clip' }>, ctx: RenderContext): void {
   const doc = el.ownerDocument;
   const label = 'label' in item.action && item.action.label ? item.action.label : item.action.type;
   el.setAttribute('data-label', label);
-  const title = el.appendChild(doc.createElement('div'));
+  const fig = el.appendChild(doc.createElement('figure'));
+  fig.className = 'dt2-wb-page';
+  const cap = fig.appendChild(doc.createElement('figcaption'));
+  cap.appendChild(createIcon(doc, 'file', 14));
+  const title = cap.appendChild(doc.createElement('span'));
   title.className = 'dsh-grind-wb-card-title';
   title.textContent = label;
-  const detail = el.appendChild(doc.createElement('div'));
+  const detail = fig.appendChild(doc.createElement('div'));
   detail.className = 'dsh-grind-wb-caption-meta';
   const action = item.action;
   if (action.type === 'page') detail.textContent = `${ctx.t('wb.sourceMeta')}: ${action.book} · p.${action.page}${action.focus ? ` · ${action.focus}` : ''}`;
   else if (action.type === 'exam') detail.textContent = `${ctx.t('wb.sourceMeta')}: ${action.q}${action.book ? ` · ${action.book}` : ''}`;
   else detail.textContent = `${ctx.t('wb.sourceMeta')}: ${action.book ?? ''} ${action.page ? `p.${action.page}` : ''} ${action.from ?? action.part ?? ''}`;
   if (ctx.renderDocument) {
-    const body = el.appendChild(doc.createElement('div'));
-    body.className = 'dsh-grind-wb-document-body';
-    const result = ctx.renderDocument(body, action, ctx.owner);
+    const view = fig.appendChild(doc.createElement('div'));
+    view.className = 'dt2-wb-page-view dsh-grind-wb-document-body';
+    const result = ctx.renderDocument(view, action, ctx.owner);
     if (typeof result === 'function') ctx.owner.register(result);
     else if (result && typeof result.then === 'function') {
       let active = true;
@@ -633,53 +823,63 @@ function renderAsk(el: HTMLElement, item: Extract<Item, { kind: 'ask' }>, ctx: R
   const { action, reply, segmentId } = item;
   const fix = item.fixBypassed ? undefined : fixFor(action, reply);
   const attempt = fix && item.followup?.for === fix.for ? item.followup : undefined;
-  const question = el.appendChild(doc.createElement('div'));
-  question.className = 'dsh-grind-wb-card-title';
+  const question = el.appendChild(doc.createElement('p'));
+  question.className = 'dt2-wb-question dsh-grind-wb-card-title';
   question.setAttribute('data-ask-segment', segmentId);
   renderInlineMath(question, action.question);
 
   if (action.options?.length) {
     const choices = el.appendChild(doc.createElement('div'));
-    choices.className = 'dsh-grind-wb-choices';
+    choices.className = 'dt2-wb-options dsh-grind-wb-choices';
+    if (action.options.length === 2 || action.options.length === 4) choices.dataset.pair = '';
     const right = rightOf(action);
     action.options.forEach((option, index) => {
-      const btn = button(choices, ctx.owner, option, () => {
+      const btn = button(choices, ctx.owner, '', () => {
         if (reply === undefined) ctx.onAnswer(segmentId, option);
-      }, 'dsh-grind-wb-choice');
+      }, 'dt2-choice dsh-grind-wb-choice');
       btn.setAttribute('data-choice-index', String(index));
+      const key = btn.appendChild(doc.createElement('span'));
+      key.className = 'dt2-choice-key';
+      key.textContent = String.fromCharCode(65 + index);
+      const body = btn.appendChild(doc.createElement('span'));
+      body.className = 'dt2-wb-choice-body';
+      renderInlineMath(body, shownOf(option));
       if (reply !== undefined) {
         btn.setAttribute('disabled', 'true');
-        if (right === option) btn.classList.add('is-correct');
-        else if (option === reply && right !== undefined) btn.classList.add('is-wrong');
+        if (right === option) {
+          btn.classList.add('is-correct');
+          btn.dataset.mark = 'right';
+        } else if (option === reply && right !== undefined) {
+          btn.classList.add('is-wrong');
+          btn.dataset.mark = 'wrong';
+        }
       }
     });
-    if (reply === undefined) button(el, ctx.owner, ctx.t('wb.skip'), () => ctx.onAnswer(segmentId, null), 'dsh-grind-wb-skip');
+    if (reply === undefined) button(el, ctx.owner, ctx.t('wb.skip'), () => ctx.onAnswer(segmentId, null), 'dsh-grind-wb-skip dt2-btn-quiet');
   } else if (reply === undefined) {
     const row = el.appendChild(doc.createElement('div'));
-    row.className = 'dsh-grind-wb-answer-input-row';
+    row.className = 'dt2-answer-row dsh-grind-wb-answer-input-row';
     const input = doc.createElement('textarea');
     input.setAttribute('aria-label', ctx.t('wb.answerLabel'));
     input.placeholder = ctx.t('wb.answerLabel');
-    input.className = 'dsh-grind-wb-flex-fill';
+    input.className = 'dsh-grind-wb-flex-fill dt2-answer-text';
     row.appendChild(input);
     attachSymbolPad(ctx.owner, row, input, ctx.locale, action.question);
     const submit = (): void => {
       const text = input.value.trim();
       if (text) ctx.onAnswer(segmentId, text);
     };
-    button(row, ctx.owner, ctx.t('wb.answerSubmit'), submit, 'dsh-grind-wb-answer-submit');
+    button(row, ctx.owner, ctx.t('wb.answerSubmit'), submit, 'dsh-grind-wb-answer-submit dt2-btn-accent');
     ctx.owner.registerDomEvent(input, 'keydown', (event) => {
       if (event.key === 'Enter' && !event.isComposing && !event.shiftKey && !event.defaultPrevented) { event.preventDefault(); submit(); }
     });
-    button(el, ctx.owner, ctx.t('wb.skip'), () => ctx.onAnswer(segmentId, null), 'dsh-grind-wb-skip');
+    button(el, ctx.owner, ctx.t('wb.skip'), () => ctx.onAnswer(segmentId, null), 'dsh-grind-wb-skip dt2-btn-quiet');
   }
 
   if (fix) {
-    // The instant answer is already displayed (and spoken) as its own group.
-    // Keep the explanation visible on a restored question without that group.
     if (!ctx.view?.beats.some(({ segment }) => segment.instant && segment.anchor === item.at)) {
       const explanation = el.appendChild(doc.createElement('p'));
-      explanation.className = 'dsh-grind-wb-note';
+      explanation.className = 'dt2-wb-verdict dsh-grind-wb-note';
       explanation.dataset.role = 'answer-result';
       renderInlineMath(explanation, shownOf(fix.say));
     }
@@ -692,15 +892,22 @@ function renderAsk(el: HTMLElement, item: Extract<Item, { kind: 'ask' }>, ctx: R
       renderFollowup(el, fix.follow, attempt, segmentId, ctx);
     }
   } else if (reply !== undefined) {
-    const result = el.appendChild(doc.createElement('div'));
-    result.className = 'dsh-grind-wb-note';
+    const result = el.appendChild(doc.createElement('p'));
+    result.className = 'dt2-wb-verdict dsh-grind-wb-note';
     result.setAttribute('data-role', 'answer-result');
     if (reply === null) result.textContent = ctx.t('wb.skip');
     else {
       const ok = judged(action, reply);
-      result.textContent = ok === undefined
-        ? (action.options ? ctx.t('wb.noRight') : ctx.t('wb.youChoose', { choice: reply }))
-        : `${ok ? ctx.t('wb.right') : ctx.t('wb.wrong')} · ${ctx.t('wb.youChoose', { choice: reply })}${ok === false && rightOf(action) ? ` (${rightOf(action)})` : ''}`;
+      if (ok !== undefined) result.dataset.right = String(ok);
+      if (ok === undefined) {
+        result.textContent = action.options ? ctx.t('wb.noRight') : ctx.t('wb.youChoose', { choice: reply });
+      } else {
+        const lead = result.appendChild(doc.createElement('b'));
+        lead.textContent = ok ? ctx.t('wb.right') : ctx.t('wb.wrong');
+        result.appendChild(doc.createTextNode(
+          ` · ${ctx.t('wb.youChoose', { choice: reply })}${ok === false && rightOf(action) ? ` (${rightOf(action)})` : ''}`,
+        ));
+      }
     }
   }
 }
@@ -721,7 +928,12 @@ function renderFollowup(el: HTMLElement, follow: AskFollow, attempt: AskFollowAt
     follow.options.forEach((option, index) => {
       const choice = button(card, ctx.owner, '', () => ctx.onFollowUp?.(id, { act: 'answer', reply: option }), 'dt2-choice');
       choice.dataset.choiceIndex = String(index);
-      renderInlineMath(choice, shownOf(option));
+      const key = choice.appendChild(doc.createElement('span'));
+      key.className = 'dt2-choice-key';
+      key.textContent = String.fromCharCode(65 + index);
+      const body = choice.appendChild(doc.createElement('span'));
+      body.className = 'dt2-wb-choice-body';
+      renderInlineMath(body, shownOf(option));
     });
     const skip = button(card, ctx.owner, ctx.t('wb.skipFollowup'), () => ctx.onFollowUp?.(id, { act: 'skip' }), 'dt2-btn-quiet');
     skip.dataset.dt2WbAct = 'skip-followup';
@@ -785,5 +997,5 @@ function createSvg<K extends keyof SVGElementTagNameMap>(
 }
 
 function plainUnits(units: readonly Unit[]): string {
-  return units.map((unit) => unit.kind === 'char' ? unit.ch : plainMath(unit.tex)).join('');
+  return units.map((unit) => (unit.kind === 'char' ? unit.ch : plainMath(unit.tex))).join('');
 }

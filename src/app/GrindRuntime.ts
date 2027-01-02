@@ -72,7 +72,7 @@ import { openShareModal as openNativeShareModal, type ShareModal } from '../view
 import type { PartialShellRouteRenderers, ShellDataSource } from '../views/shell/types';
 import { lectureMaterials, missedExamResolver } from './courseMaterials';
 import { createDshHomeRouteRenderer } from './createHomeRoute';
-import { SampleLessonModal } from './HomeModals';
+import { HomeVoiceModal, SampleLessonModal } from './HomeModals';
 import {
   createDocumentRenderPort,
   createRuntimeDocumentBackend,
@@ -1032,6 +1032,10 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
             await createdModule.course.setPace(courseId, lessonId, pace, ctx.signal);
           },
           getDefaultRate: () => voiceSuite.prefs.rate,
+          voiceSuite,
+          openVoiceSettings: () => new HomeVoiceModal({
+            app, suite: voiceSuite, locale: ctx.i18n.getLocale(),
+          }).open(),
           isRunning,
           onOpenSample: () => new SampleLessonModal({
             app, kit: createDesignKit(), locale: getSettings().locale, suite: voiceSuite,

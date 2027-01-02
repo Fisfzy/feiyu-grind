@@ -35,13 +35,21 @@ export function headerValue(headers: Readonly<Record<string, string>>, name: str
  */
 export const requestUrlTransport: VoiceTransport = async (req) => {
   if (req.signal?.aborted) throw new SpeechError('cancelled');
+  const headers: Record<string, string> = {};
+  let contentType: string | undefined;
+  if (req.headers) {
+    for (const [key, value] of Object.entries(req.headers)) {
+      if (key.toLowerCase() === 'content-type') contentType = value;
+      else headers[key] = value;
+    }
+  }
   const init: Parameters<typeof requestUrl>[0] = {
     url: req.url,
     method: req.method ?? 'GET',
     throw: false,
-    ...(req.headers ? { headers: { ...req.headers } } : {}),
+    ...(Object.keys(headers).length > 0 ? { headers } : {}),
     ...(req.body !== undefined ? { body: req.body } : {}),
-    ...(req.headers?.['content-type'] ? { contentType: req.headers['content-type'] } : {}),
+    ...(contentType ? { contentType } : {}),
   };
 
   let timer: number | undefined;
@@ -60,7 +68,13 @@ export const requestUrlTransport: VoiceTransport = async (req) => {
       headers: res.headers ?? {},
       arrayBuffer: res.arrayBuffer,
       get text(): string {
-        return res.text ?? new TextDecoder().decode(res.arrayBuffer);
+        try {
+          const text = res.text;
+          if (typeof text === 'string') return text;
+        } catch {
+          // Obsidian throws when reading `text` on non-text binary responses.
+        }
+        return res.arrayBuffer.byteLength > 0 ? new TextDecoder().decode(res.arrayBuffer) : '';
       },
       // Obsidian parses JSON in a throwing getter, including for audio and ZIP downloads.
       get json(): unknown {

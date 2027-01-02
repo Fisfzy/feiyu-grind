@@ -1,4 +1,4 @@
-import { asRead } from '../model/lecture/readings';
+import { asRead, asTingtingReads } from '../model/lecture/readings';
 import { speechMs } from '../model/lecture/timing';
 import type { Locale } from '../model/lecture/types';
 import { parseVoiceChoice } from '../model/tts';
@@ -129,6 +129,7 @@ const START_MS = 2500;
 const WAKE_MS = 20_000;
 const AWAKE_MS = 8_000;
 const inMouth = new Set<SpeechSynthesisUtterance>();
+let waking: SpeechSynthesisUtterance | undefined;
 
 export async function systemVoice(locale: Locale, name?: string): Promise<Voice | undefined> {
   const synth = defaultSynth();
@@ -137,17 +138,19 @@ export async function systemVoice(locale: Locale, name?: string): Promise<Voice 
   const voices = await localVoices(synth);
   const chosen = voices.find((voice) => voice.name === name && langOf(voice.lang).startsWith(locale)) ?? pickVoice(voices, locale);
   if (!chosen) return undefined;
+  const isTingting = /ting-?ting|婷婷/i.test(chosen.name);
   let tells: boolean | undefined;
   return {
     silent: false,
     speak(whole, { rate, from = 0, onStart, onProgress, onEnd, onFail }) {
-      const text = whole.slice(from);
+      const sliced = whole.slice(from);
+      const text = isTingting ? asTingtingReads(sliced) : sliced;
       let stop = (): void => {};
       const attempt = (again: boolean): void => {
         const utterance = new UtteranceCtor(text);
         utterance.voice = chosen;
         utterance.lang = chosen.lang;
-        utterance.rate = rate;
+        utterance.rate = Math.max(0.5, Math.min(2, rate));
         inMouth.add(utterance);
         let live = true;
         let opened = false;
@@ -241,7 +244,7 @@ export async function systemVoice(locale: Locale, name?: string): Promise<Voice 
         });
         utterance.onerror = settle(onFail);
         stop = settle(() => synth.cancel());
-        if (!again || (synth.speaking !== false || synth.pending)) synth.cancel();
+        if (!again || (!waking && (synth.speaking !== false || synth.pending))) synth.cancel();
         if (synth.paused) synth.resume?.();
         synth.speak(utterance);
       };
@@ -257,6 +260,7 @@ export async function systemVoice(locale: Locale, name?: string): Promise<Voice 
         u.onerror = null;
       }
       inMouth.clear();
+      waking = undefined;
     },
   };
 }
@@ -272,8 +276,14 @@ export async function wakeVoice(locale: Locale, choice: string): Promise<void> {
   word.voice = voice;
   word.lang = voice.lang;
   word.volume = 0;
-  word.onend = () => undefined;
-  word.onerror = () => undefined;
+  const release = (): void => {
+    inMouth.delete(word);
+    if (waking === word) waking = undefined;
+  };
+  word.onend = release;
+  word.onerror = release;
+  inMouth.add(word);
+  waking = word;
   synth.speak(word);
 }
 
@@ -401,6 +411,7 @@ export interface RemoteVoiceOptions {
 }
 
 const WAIT_MS = 12_000;
+const WAIT_OWN_MS = 25_000;
 const WAIT_AGAIN_MS = 4_000;
 const GPTSOVITS_COLD_MS = 95_000;
 const GPTSOVITS_WARM_MS = 25_000;
@@ -410,19 +421,19 @@ const KEEP = 64;
 const STALL_MS = 4_000;
 
 const defaultPlayClip = (createAudio?: (url: string) => HTMLAudioElement): PlayClipFn => (clip, text, options, callbacks) => {
-  const blob = new Blob([clip.audio as unknown as BlobPart], { type: clip.contentType });
+  const bytes = new Uint8Array(clip.audio.buffer, clip.audio.byteOffset, clip.audio.byteLength);
+  const blob = new Blob([bytes as unknown as BlobPart], { type: clip.contentType });
   const url = URL.createObjectURL(blob);
   const audio = createAudio ? createAudio(url) : new Audio(url);
   let live = true;
   let frame: number | undefined;
   audio.playbackRate = options.rate;
-  if ((options.from ?? 0) > 0) {
-    audio.onloadedmetadata = () => {
-      if (Number.isFinite(audio.duration) && audio.duration > 0) {
-        audio.currentTime = ((options.from ?? 0) / Math.max(1, text.length)) * audio.duration;
-      }
-    };
-  }
+  audio.onloadedmetadata = () => {
+    audio.playbackRate = options.rate;
+    if ((options.from ?? 0) > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
+      audio.currentTime = ((options.from ?? 0) / Math.max(1, text.length)) * audio.duration;
+    }
+  };
   const cleanup = (): void => {
     live = false;
     if (frame !== undefined) window.clearInterval(frame);
@@ -440,6 +451,7 @@ const defaultPlayClip = (createAudio?: (url: string) => HTMLAudioElement): PlayC
     if (!live) return;
     // `playing` fires again after a pause/resume. One sentence owns one progress loop.
     audio.onplaying = null;
+    audio.playbackRate = options.rate;
     callbacks.onStart();
     options.onStart();
     frame = window.setInterval(() => {
@@ -449,6 +461,9 @@ const defaultPlayClip = (createAudio?: (url: string) => HTMLAudioElement): PlayC
       }
       still = audio.currentTime === seen ? still + 250 : 0;
       seen = audio.currentTime;
+      if (still > 0 && still < STALL_MS && audio.paused && !audio.ended) {
+        void Promise.resolve(audio.play()).catch(() => undefined);
+      }
       if (still >= STALL_MS && !audio.ended) {
         cleanup();
         callbacks.onFail();
@@ -646,7 +661,7 @@ export function remoteVoice(choice: string, options: RemoteVoiceOptions): Voice 
       };
       const patience = isGptSovits
         ? missed > 0 ? GPTSOVITS_AGAIN_MS : cold ? GPTSOVITS_COLD_MS : GPTSOVITS_WARM_MS
-        : missed > 0 ? WAIT_AGAIN_MS : WAIT_MS;
+        : missed > 0 ? WAIT_AGAIN_MS : choice.startsWith('openai:') ? WAIT_OWN_MS : WAIT_MS;
       const late = window.setTimeout(() => giveUp('busy'), patience);
       const needsTrack = serialPrefetch && !clips.has(text);
       if (needsTrack) pendingPlays += 1;
@@ -771,6 +786,7 @@ export class VoiceSpeaker {
   private currentStop: (() => void) | undefined;
   private generation = 0;
   private voice: Voice | undefined;
+  private voiceKey: string | undefined;
   private disposed = false;
 
   constructor(
@@ -778,7 +794,7 @@ export class VoiceSpeaker {
       readonly locale: () => Locale;
       readonly choice: () => string;
       readonly speech: SpeechLike;
-      readonly onTrouble?: ((problem: CloudProblem, detail?: string  , source?: FaultSource) => void) | undefined;
+      readonly onTrouble?: ((problem: CloudProblem, detail?: string, source?: FaultSource) => void) | undefined;
       readonly onStatus?: ((status: RemoteStatus) => void) | undefined;
       readonly playClip?: PlayClipFn | undefined;
       readonly createAudio?: ((url: string) => HTMLAudioElement) | undefined;
@@ -794,11 +810,20 @@ export class VoiceSpeaker {
     this.prepare(texts);
   }
 
-  /** Warm the selected GPT-SoVITS service without producing a clip. */
-  async prewarm(): Promise<boolean> {
-    if (this.disposed) return false;
-    const choice = this.options.choice();
-    const voice = await chosenVoice(this.options.locale(), choice, (problem, detail) => {
+  /** Drop cached voice instance so the next call re-resolves updated config or credentials. */
+  invalidate(): void {
+    const prev = this.voice;
+    this.voice = undefined;
+    this.voiceKey = undefined;
+    prev?.dispose?.();
+  }
+
+  private async ensureVoice(locale: Locale, choice: string): Promise<Voice | undefined> {
+    const key = `${locale}\0${choice}`;
+    if (this.voice && this.voiceKey === key) return this.voice;
+    this.invalidate();
+    const generation = this.generation;
+    const voice = await chosenVoice(locale, choice, (problem, detail) => {
       this.options.onTrouble?.(problem, detail);
     }, {
       speech: this.options.speech,
@@ -806,15 +831,25 @@ export class VoiceSpeaker {
       ...(this.options.playClip ? { playClip: this.options.playClip } : {}),
       ...(this.options.createAudio ? { createAudio: this.options.createAudio } : {}),
     });
-    if (!voice?.prewarm) {
+    if (generation !== this.generation || this.disposed) {
       voice?.dispose?.();
-      return false;
+      return undefined;
     }
+    if (!voice) return undefined;
+    this.voice = voice;
+    this.voiceKey = key;
+    return voice;
+  }
+
+  /** Warm the selected GPT-SoVITS service without producing a clip. */
+  async prewarm(): Promise<boolean> {
+    if (this.disposed) return false;
+    const voice = await this.ensureVoice(this.options.locale(), this.options.choice());
+    if (!voice?.prewarm) return false;
     try {
       await voice.prewarm();
       return true;
     } catch {
-      voice.dispose?.();
       return false;
     }
   }
@@ -823,33 +858,30 @@ export class VoiceSpeaker {
     return this.prewarm();
   }
 
-  async speak(text: string, callbacks: { readonly onStart?: () => void; readonly onEnd?: () => void; readonly onFail?: (problem?: string) => void; readonly rate?: number } = {}): Promise<boolean> {
+  async speak(
+    text: string,
+    callbacks: {
+      readonly onStart?: () => void;
+      readonly onEnd?: () => void;
+      readonly onFail?: (problem?: string) => void;
+      readonly rate?: number;
+      readonly ahead?: string | undefined;
+    } = {},
+  ): Promise<boolean> {
     this.stop();
     if (this.disposed) return false;
-    const generation = this.generation;
-    const choice = this.options.choice();
-    const voice = await chosenVoice(this.options.locale(), choice, (problem, detail) => {
-      this.options.onTrouble?.(problem, detail);
-    }, {
-      speech: this.options.speech,
-      ...(this.options.onStatus ? { onStatus: this.options.onStatus } : {}),
-      ...(this.options.playClip ? { playClip: this.options.playClip } : {}),
-      ...(this.options.createAudio ? { createAudio: this.options.createAudio } : {}),
-    });
-    if (generation !== this.generation) {
-      voice?.dispose?.();
-      return false;
-    }
+    const voice = await this.ensureVoice(this.options.locale(), this.options.choice());
     if (this.disposed || !voice) {
-      voice?.dispose?.();
       callbacks.onFail?.('not-configured');
       return false;
     }
-    this.voice = voice;
     let ended = false;
     this.currentStop = voice.speak(text, {
       rate: callbacks.rate ?? 1,
-      onStart: () => callbacks.onStart?.(),
+      onStart: () => {
+        if (callbacks.ahead) voice.prepare?.([callbacks.ahead]);
+        callbacks.onStart?.();
+      },
       onProgress: () => undefined,
       onEnd: () => {
         if (ended || this.disposed) return;
@@ -872,13 +904,12 @@ export class VoiceSpeaker {
     const stop = this.currentStop;
     this.currentStop = undefined;
     stop?.();
-    this.voice?.dispose?.();
-    this.voice = undefined;
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.stop();
+    this.invalidate();
   }
 }

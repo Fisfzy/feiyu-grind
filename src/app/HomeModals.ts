@@ -13,6 +13,7 @@ import { createDiv, createEl, createSpan } from '../views/shared/dom';
 import { createI18n } from '../views/shared/i18n';
 import { VoiceSettingsComponent } from '../views/voice/VoiceSettingsComponent';
 import { createLocalVoice } from '../whiteboard/voice';
+import { createWhiteboardVoiceAdapter } from './runtimeIntegrations';
 
 const BACKEND_LABELS: Record<AgentBackendKind, Record<GrindLocale, string>> = {
   dsh: { zh: 'DSH (DeepSeek Harness)', en: 'DSH (DeepSeek Harness)' },
@@ -219,6 +220,7 @@ export class HomeVoiceModal extends Modal {
 export class SampleLessonModal extends Modal {
   private board?: WhiteboardClassroomView | undefined;
   private classroom?: LectureClassroom | undefined;
+  private sampleVoice?: { dispose(): void } | undefined;
   private ready = Promise.resolve();
 
   constructor(private readonly options: {
@@ -319,15 +321,27 @@ export class SampleLessonModal extends Modal {
       ],
     });
     if (this.classroom !== classroom) return;
+    const voice = this.options.suite
+      ? createWhiteboardVoiceAdapter(this.options.suite, () => locale)
+      : createLocalVoice(locale);
+    this.sampleVoice = voice;
     const board = new WhiteboardClassroomView({
       app: this.app, parentEl: this.contentEl, courseId, lessonId, classroom,
-      locale, i18n: createI18n(locale), voice: createLocalVoice(locale),
+      locale, i18n: createI18n(locale), voice,
       offerGuesses: true, autoPlay: true,
       onBack: () => {
         this.options.onFinishSample?.();
         this.close();
       },
-      integrations: { getDefaultRate: () => this.options.suite?.prefs.rate ?? 1 },
+      integrations: {
+        getDefaultRate: () => this.options.suite?.prefs.rate ?? 1,
+        ...(this.options.suite ? {
+          voiceSuite: this.options.suite,
+          openVoiceSettings: () => new HomeVoiceModal({
+            app: this.app, suite: this.options.suite!, locale,
+          }).open(),
+        } : {}),
+      },
     });
     this.board = board;
     board.load();
@@ -337,6 +351,8 @@ export class SampleLessonModal extends Modal {
   override onClose(): void {
     this.board?.unload();
     this.board = undefined;
+    this.sampleVoice?.dispose();
+    this.sampleVoice = undefined;
     this.classroom?.dispose();
     this.classroom = undefined;
     this.contentEl.replaceChildren();

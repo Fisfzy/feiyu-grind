@@ -399,4 +399,42 @@ describe('远端 TTS 单句失败回退与恢复原声', () => {
     expect(maxActiveSeen).toEqual([1, 1]);
     expect(active).toBe(0);
   });
+
+  it('VoiceSpeaker reuses cached voice across sentences until invalidate and forwards ahead prefetch', async () => {
+    vi.useFakeTimers();
+    const speakChoice = vi.fn(async () => ({ audio: encodePcm16Wav(new Float32Array(400)), contentType: 'audio/wav' }));
+    const speaker = new VoiceSpeaker({
+      locale: () => 'zh',
+      choice: () => 'deepseek:stella',
+      speech: { speakChoice },
+      playClip: (_clip, _text, opts) => {
+        opts.onStart();
+        opts.onEnd();
+        return () => undefined;
+      },
+    });
+    await speaker.speak('第一句', { rate: 1, ahead: '第二句' });
+    await vi.advanceTimersByTimeAsync(5);
+    expect(speakChoice).toHaveBeenCalledWith('第二句', 'deepseek:stella', expect.objectContaining({ priority: 'prefetch' }));
+    const callsBefore = speakChoice.mock.calls.length;
+    await speaker.speak('第一句', { rate: 1 });
+    await vi.advanceTimersByTimeAsync(5);
+    // Clip cache is preserved across stop()/speak() until invalidate()
+    expect(speakChoice).toHaveBeenCalledTimes(callsBefore);
+    speaker.invalidate();
+    await speaker.speak('第一句', { rate: 1 });
+    await vi.advanceTimersByTimeAsync(5);
+    expect(speakChoice.mock.calls.length).toBeGreaterThan(callsBefore);
+    speaker.dispose();
+  });
+
+  it('clamps system rate to [0.5, 2] and applies Tingting readings', async () => {
+    const { spoken } = installSpeechSynthesis([local]);
+    const voice = (await systemVoice('zh', 'Tingting'))!;
+    const { options } = listener();
+    voice.speak('卷积 a', { ...options, rate: 3 });
+    expect(spoken[0]!.rate).toBe(2);
+    expect(spoken[0]!.text).toBe('锩积 诶');
+    voice.dispose?.();
+  });
 });

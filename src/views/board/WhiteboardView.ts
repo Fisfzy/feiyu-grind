@@ -17,24 +17,29 @@ import { JOT_COLORS } from '../../core/model/lecture/jots-limits';
 import { scaleOf } from '../../core/model/lecture/physics/prediction';
 import { modelOf, settings } from '../../core/model/lecture/physics/registry';
 import { aloudOf } from '../../core/model/lecture/said';
+import { englishOf, sheetOf } from '../../core/model/lecture/sheet';
 import { drawingMs, speechMs } from '../../core/model/lecture/timing';
 import type {
-  Circled, LectureView, Locale, Picture, Revise, SavedNotes, SharedLesson, ToldLine,
+  Circled, LectureView, LessonSheet, Locale, Picture, Revise, SavedNotes, SharedLesson, ToldLine,
 } from '../../core/model/lecture/types';
 import { boardKey, stepKey } from '../../core/model/lecture/types';
+import { chosenVoice, listVoices, type RemoteStatus } from '../../core/voice/playback';
 import type { Voice } from '../../whiteboard';
 import {
   createLocalVoice,
   defaultGuessFor, FIGURES, focusOf, foldBoard, guessIsValid, LecturePlayer, pictureOf,
-  prefetchVoice, prewarmVoice,
+  prefetchVoice, prewarmVoice, silentVoice,
 } from '../../whiteboard';
 import { type PlaybackCursor, resumeCursor } from '../../whiteboard/playing';
+import { wakeVoice, warmVoices } from '../../whiteboard/voice';
 import type { DesignIconName } from '../design/contracts';
-import { applyBackdrop, isGlass, setGlass, subscribeGlass } from '../design/glass';
+import { applyBackdrop, createGlassSwitch, setGlass } from '../design/glass';
 import { createIcon } from '../design/icons';
-import { createTutorFace } from '../design/tutor';
+import { createPlainSwitch, subscribePlain } from '../design/plain';
+import { createTutorFace, createTutorReaction } from '../design/tutor';
 import type { I18n } from '../shared/i18n';
 import type { RouteRenderer, ShellRouteContext } from '../shell/types';
+import { troubleMessageForKey } from '../voice/copy';
 import { alongside, answerDrawing } from './chalk/answered';
 import { circledFromRegion, circledFromSelection, highlightCircled } from './circle';
 import type { AskFollowMove, AskState } from './followup';
@@ -43,13 +48,17 @@ import type { JotTool } from './jots';
 import { anchorJot, canPan, dotsToPolyline, JOT_FONT_SIZE, JOT_LINE_HEIGHT, JotHistory, jotHits, jotId, JotSaver, moveJot, REF_JOT_WIDTH, sheetJot } from './jots';
 import { renderNotesPanel, renderRetellPanel } from './panels';
 import type { LessonExportRequest, WhiteboardIntegrationPorts } from './ports';
-import { playbackPrefs, RATES, savePlaybackPrefs } from './prefs';
+import {
+  type BoardSize, CMU, familyOf, localFonts, playbackPrefs, savePlaybackPrefs,
+  SIZE_PX, SIZES, SYSTEM, TRYING, type Trying, UI_RATES,
+} from './prefs';
 import type { LabLocalState } from './render';
 import { renderGroup, renderInlineMath } from './render';
 import { attachSymbolPad } from './symbols';
 import { AskCover } from './views/ask-cover';
 import { earlierOf } from './views/earlier';
 import { attachKeepClear } from './views/keep-clear';
+import { kindsIn, splitting } from './views/piles';
 
 const WAIT_TIMEOUT_MS = 30_000;
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -111,7 +120,23 @@ export class WhiteboardClassroomView extends Component {
   private penBarEl!: HTMLDivElement;
   private askBarEl!: HTMLDivElement;
   private askCover!: AskCover;
-  private closedBook = playbackPrefs().closedBook;
+  private initialPrefs = playbackPrefs();
+  private closedBook = this.initialPrefs.closedBook;
+  private font = this.initialPrefs.font;
+  private boardSize: BoardSize = this.initialPrefs.size;
+  private soundOn = this.initialPrefs.sound;
+  private selfRead = this.initialPrefs.read;
+  private trying: Trying = this.initialPrefs.trying;
+  private voiceFailed = false;
+  private splitWide = false;
+  private previewStop: (() => void) | undefined;
+  private voiceSelectEl: HTMLSelectElement | null = null;
+  private syncListenSeg: (() => void) | undefined;
+  private syncPaceSeg: (() => void) | undefined;
+  private syncTryingSeg: (() => void) | undefined;
+  private syncSizeSeg: (() => void) | undefined;
+  private syncRates: (() => void) | undefined;
+  private wbRootEl!: HTMLDivElement;
   private circleBarEl!: HTMLDivElement;
   private correctBarEl!: HTMLDivElement;
   private guessHostEl!: HTMLDivElement;
@@ -125,8 +150,6 @@ export class WhiteboardClassroomView extends Component {
   private exportOutputEl: HTMLDivElement | null = null;
 
   private playButton!: HTMLButtonElement;
-  private paceButton!: HTMLButtonElement;
-  private readingButton!: HTMLButtonElement;
   private titleEl!: HTMLDivElement;
   private stepsEl!: HTMLDivElement;
   private countEl!: HTMLDivElement;
@@ -228,7 +251,26 @@ export class WhiteboardClassroomView extends Component {
 
   private async start(): Promise<void> {
     this.buildChrome();
-    void prewarmVoice(this.voice);
+    this.wireVoiceObserver();
+    this.unsubscribers.push(subscribePlain(() => {
+      if (this.disposed) return;
+      delete this.sayEl.dataset.mood;
+      this.updateTransport();
+      this.renderBoard();
+    }));
+    this.unsubscribers.push(warmVoices(() => {
+      void this.refreshVoiceOptions();
+    }));
+    const suite = this.options.integrations?.voiceSuite;
+    if (suite) {
+      this.unsubscribers.push(suite.subscribe(() => {
+        if (this.disposed) return;
+        this.voiceFailed = false;
+        this.player.setVoice(this.soundOn ? this.voice : silentVoice);
+        void this.refreshVoiceOptions();
+      }));
+    }
+    if (this.soundOn && !this.selfRead) void prewarmVoice(this.voice);
     this.lastRunning = this.isRunning();
     if (this.lastRunning) this.renderBoard();
     this.player.setOffer(this.options.offerGuesses ?? true);
@@ -318,6 +360,9 @@ export class WhiteboardClassroomView extends Component {
     }
     if (this.statusTimer !== undefined) window.clearTimeout(this.statusTimer);
     this.runningListeners.clear();
+    this.previewStop?.();
+    this.previewStop = undefined;
+    this.clearVoiceObserver();
     this.player.dispose();
     for (const child of [this.boardScope, this.panelScope, this.guessScope]) {
       if (child) this.removeChild(child);
@@ -460,12 +505,20 @@ export class WhiteboardClassroomView extends Component {
     this.options.parentEl.appendChild(this.el);
     this.buildHeader();
 
-    const wrap = this.row(this.el, 'dt2-wb-board-wrap');
+    const cols = this.row(this.el, 'dt2-cols');
+    const boardCol = cols.appendChild(doc.createElement('section'));
+    boardCol.className = 'dt2-board-col';
+    boardCol.setAttribute('data-dt2-board-col', '');
+    this.wbRootEl = this.row(boardCol, 'dt2-wb-root');
+    this.wbRootEl.setAttribute('data-dt2-wb-root', '');
+
+    const wrap = this.row(this.wbRootEl, 'dt2-wb-board-wrap');
     this.askCover = this.addChild(new AskCover(wrap, this.closedBook));
     this.sheetWrapEl = this.row(wrap, 'dsh-grind-wb-sheet-wrap dt2-wb-board');
     this.sheetWrapEl.setAttribute('data-dt2-wb-board', '');
     this.sheetEl = this.row(this.sheetWrapEl, 'dsh-grind-wb-sheet dt2-wb-sheet');
     this.sheetEl.setAttribute('data-role', 'board-sheet');
+    this.applyTypography();
 
     this.jotsSvg = doc.createElementNS(SVG_NS, 'svg');
     this.jotsSvg.setAttribute('class', 'dsh-grind-wb-jot-svg');
@@ -475,13 +528,20 @@ export class WhiteboardClassroomView extends Component {
     this.penCanvas.className = 'dsh-grind-wb-jot-canvas';
     this.penCanvas.setAttribute('aria-hidden', 'true');
     this.groupsHostEl = this.row(this.sheetEl, 'dsh-grind-wb-groups');
+    this.splitWide = (this.wbRootEl.clientWidth || wrap.clientWidth || 0) >= 820;
     if (typeof ResizeObserver !== 'undefined') {
       const observer = new ResizeObserver(() => {
         if (this.disposed) return;
+        const wide = (this.wbRootEl.clientWidth || wrap.clientWidth || 0) >= 820;
+        if (wide !== this.splitWide) {
+          this.splitWide = wide;
+          this.renderBoard();
+        }
         this.renderJots();
         if (this.drag?.kind === 'stroke') this.drawStrokePreview(this.drag.points, this.drag.strokeKind ?? 'pen');
       });
       observer.observe(this.sheetEl);
+      observer.observe(this.wbRootEl);
       this.register(() => observer.disconnect());
     }
 
@@ -495,7 +555,7 @@ export class WhiteboardClassroomView extends Component {
     this.penBarEl = this.row(floating, 'dsh-grind-wb-penbar dt2-wb-jotbar');
     this.penBarEl.hidden = true;
 
-    this.dockEl = this.row(this.el, 'dsh-grind-wb-dock dt2-wb-dock');
+    this.dockEl = this.row(this.wbRootEl, 'dsh-grind-wb-dock dt2-wb-dock');
     this.stepsEl = this.row(this.dockEl, 'dt2-wb-steps');
     this.stepsEl.setAttribute('aria-hidden', 'true');
     this.sayEl = this.row(this.dockEl, 'dt2-wb-say');
@@ -611,9 +671,125 @@ export class WhiteboardClassroomView extends Component {
     this.updateTransport();
   }
 
+  private applyTypography(): void {
+    if (!this.sheetEl) return;
+    this.sheetEl.style.setProperty('--dsh-wb-font', familyOf(this.font));
+    this.sheetEl.style.setProperty('--dsh-wb-size', `${SIZE_PX[this.boardSize].text}px`);
+    this.sheetEl.dataset.dt2WbSize = this.boardSize;
+  }
+
+  private wireVoiceObserver(): void {
+    const observable = this.voice as Voice & {
+      setObserver?: (observer?: {
+        onTrouble?: (message: string, problem: string) => void;
+        onStatus?: (status: RemoteStatus) => void;
+      }) => void;
+    };
+    observable.setObserver?.({
+      onTrouble: (message) => {
+        if (this.disposed) return;
+        this.voiceFailed = true;
+        this.setStatus(message);
+      },
+      onStatus: (status) => {
+        if (this.disposed) return;
+        if (status === 'starting') this.setStatus(this.t('wb.voiceStarting'));
+      },
+    });
+  }
+
+  private clearVoiceObserver(): void {
+    const observable = this.voice as Voice & { setObserver?: (observer?: undefined) => void };
+    observable.setObserver?.(undefined);
+  }
+
+  private async refreshVoiceOptions(): Promise<void> {
+    const select = this.voiceSelectEl;
+    if (!select || this.disposed) return;
+    const doc = select.ownerDocument;
+    const suite = this.options.integrations?.voiceSuite;
+    const current = suite?.prefs.voice ?? 'system';
+    const options: { value: string; label: string }[] = [
+      { value: 'system', label: this.t('wb.voiceAuto') },
+    ];
+    try {
+      const local = await listVoices(this.locale);
+      for (const item of local) {
+        options.push({ value: `system:${item.name}`, label: item.good ? `${item.name} ★` : item.name });
+      }
+    } catch {
+      // System voices may be unavailable in headless environments.
+    }
+    if (suite) {
+      for (const ep of suite.store.toOpenAiViews()) {
+        for (const v of ep.voices) {
+          options.push({ value: `openai:${ep.id}:${v.id}`, label: `${ep.name} · ${v.name}` });
+        }
+      }
+      for (const v of suite.store.config.gptsovits.voices) {
+        options.push({ value: `gptsovits:${v.id}`, label: `GPT-SoVITS · ${v.name}` });
+      }
+    }
+    if (this.disposed || this.voiceSelectEl !== select) return;
+    select.replaceChildren();
+    for (const item of options) {
+      const opt = select.appendChild(doc.createElement('option'));
+      opt.value = item.value;
+      opt.textContent = item.label;
+    }
+    select.value = options.some((item) => item.value === current) ? current : 'system';
+  }
+
+  private async previewSelectedVoice(): Promise<void> {
+    this.previewStop?.();
+    this.previewStop = undefined;
+    const suite = this.options.integrations?.voiceSuite;
+    const choice = this.voiceSelectEl?.value ?? suite?.prefs.voice ?? 'system';
+    const sample = this.locale === 'zh' ? '你好，这是选中的朗读声音。' : 'Hello, this is the selected voice.';
+    let detailMsg: string | undefined;
+    const voice = await chosenVoice(
+      this.locale,
+      choice,
+      (problem, detail) => {
+        detailMsg = troubleMessageForKey(this.locale, problem, detail);
+      },
+      {
+        ...(suite ? { speech: suite.speech } : {}),
+        alone: true,
+      },
+    );
+    if (this.disposed) {
+      voice?.dispose?.();
+      return;
+    }
+    if (!voice) {
+      this.setStatus(detailMsg ?? this.t('wb.offlineNotice'));
+      return;
+    }
+    const stop = voice.speak(sample, {
+      rate: this.player.getView().rate,
+      onStart: () => undefined,
+      onProgress: () => undefined,
+      onEnd: () => {
+        if (this.previewStop === cleanup) this.previewStop = undefined;
+        voice.dispose?.();
+      },
+      onFail: () => {
+        if (this.previewStop === cleanup) this.previewStop = undefined;
+        this.setStatus(detailMsg ?? this.t('wb.offlineNotice'));
+        voice.dispose?.();
+      },
+    });
+    const cleanup = () => {
+      stop();
+      voice.dispose?.();
+    };
+    this.previewStop = cleanup;
+  }
+
   private buildTune(tune: HTMLElement): void {
     const doc = tune.ownerDocument;
-    const toggle = this.iconButton(tune, 'tune', this.t('wb.tune'), () => {
+    const toggle = this.iconButton(tune, this.soundOn ? 'tune' : 'mute', this.t('wb.tune'), () => {
       this.setTuneOpen(!!this.popEl.hidden);
     }, 'dsh-grind-wb-toggle-tune');
     this.tuneButton = toggle;
@@ -627,45 +803,166 @@ export class WhiteboardClassroomView extends Component {
     this.registerDomEvent(tune, 'focusout', (event) => {
       if (event.relatedTarget && !tune.contains(event.relatedTarget as Node)) this.setTuneOpen(false);
     });
-    this.paceButton = this.button(pop, this.t('wb.paceFlow'), () => {
-      const pace = this.player.getView().pace === 'flow' ? 'step' : 'flow';
-      savePlaybackPrefs({ pace });
-      this.player.setPace(pace);
-    }, 'dsh-grind-wb-pace');
-    const setPace = this.options.integrations?.onSetPace;
-    if (setPace) {
-      for (const pace of ['faster', 'slower'] as const) {
-        this.button(pop, this.t(`wb.${pace}`), () => {
-          this.setTuneOpen(false);
-          void setPace(this.options.courseId, this.options.lessonId, pace)
-            .catch((error: unknown) => this.setStatus(toGrindError(error).message));
-        }, `dsh-grind-wb-${pace}`);
-      }
-    }
-    const rateLabel = pop.appendChild(doc.createElement('label'));
-    rateLabel.className = 'dt2-wb-pop-row';
-    rateLabel.textContent = this.t('wb.rate');
-    const rateSelect = rateLabel.appendChild(doc.createElement('select'));
-    rateSelect.setAttribute('aria-label', this.t('wb.rate'));
-    rateSelect.setAttribute('data-role', 'rate-select');
-    for (const rate of RATES) {
-      const option = rateSelect.appendChild(doc.createElement('option'));
-      option.value = String(rate);
-      option.textContent = `${rate}×`;
-    }
-    this.registerDomEvent(rateSelect, 'change', () => {
-      const rate = Number(rateSelect.value);
-      if (!RATES.includes(rate)) return;
-      savePlaybackPrefs({ rate });
-      this.player.setRate(rate);
-      void this.options.classroom.setRate(this.sessionKey, rate).catch(() => undefined);
-    });
-    this.readingButton = this.button(pop, this.t('wb.reading'), () => {
-      this.player.setReading(!this.player.getView().reading);
-    }, 'dsh-grind-wb-reading');
 
+    // Listen mode: Sound / Mute / Read myself
+    const listenRow = this.row(pop, 'dt2-wb-pop-row');
+    listenRow.appendChild(doc.createTextNode(this.t('wb.listenLabel')));
+    const listenSeg = this.row(listenRow, 'dt2-seg');
+    listenSeg.setAttribute('role', 'group');
+    listenSeg.setAttribute('aria-label', this.t('wb.listenLabel'));
+    listenSeg.dataset.of = '3';
+    const listenButtons: { id: 'sound' | 'mute' | 'read'; el: HTMLButtonElement }[] = [];
+    const syncListen = (): void => {
+      const mode = this.selfRead ? 'read' : this.soundOn ? 'sound' : 'mute';
+      listenSeg.dataset.at = mode === 'sound' ? '0' : mode === 'mute' ? '1' : '2';
+      for (const item of listenButtons) {
+        item.el.setAttribute('aria-pressed', String(item.id === mode));
+      }
+      this.tuneButton.replaceChildren(createIcon(doc, this.soundOn || this.selfRead ? 'tune' : 'mute'));
+    };
+    for (const [id, labelKey, cls] of [
+      ['sound', 'wb.listenSound', 'dsh-grind-wb-listen-sound'],
+      ['mute', 'wb.listenMute', 'dsh-grind-wb-listen-mute'],
+      ['read', 'wb.listenRead', 'dsh-grind-wb-reading'],
+    ] as const) {
+      const el = this.button(listenSeg, this.t(labelKey), () => {
+        if (id === 'sound') {
+          this.soundOn = true;
+          this.selfRead = false;
+          this.voiceFailed = false;
+          this.player.setVoice(this.voice);
+          this.player.setReading(false);
+        } else if (id === 'mute') {
+          this.soundOn = false;
+          this.selfRead = false;
+          this.player.setVoice(silentVoice);
+          this.player.setReading(false);
+        } else {
+          this.selfRead = true;
+          this.player.setReading(true);
+        }
+        savePlaybackPrefs({ sound: this.soundOn, read: this.selfRead });
+        syncListen();
+      }, `dt2-seg-item ${cls}`);
+      listenButtons.push({ id, el });
+    }
+    this.syncListenSeg = syncListen;
+    syncListen();
+
+    // Voice selector + preview + manage
+    const suite = this.options.integrations?.voiceSuite;
+    const openVoiceSettings = this.options.integrations?.openVoiceSettings;
+    const voiceRow = this.row(pop, 'dt2-wb-pop-row');
+    voiceRow.appendChild(doc.createTextNode(this.t('wb.voiceLabel')));
+    const voiceWrap = this.row(voiceRow, 'dt2-wb-voice');
+    const voiceSelect = voiceWrap.appendChild(doc.createElement('select'));
+    voiceSelect.setAttribute('aria-label', this.t('wb.voiceLabel'));
+    voiceSelect.setAttribute('data-role', 'voice-select');
+    this.voiceSelectEl = voiceSelect;
+    this.registerDomEvent(voiceSelect, 'change', () => {
+      if (!suite) return;
+      void suite.updatePrefs({ voice: voiceSelect.value }).then(() => {
+        if (this.disposed) return;
+        this.voiceFailed = false;
+        this.player.setVoice(this.soundOn ? this.voice : silentVoice);
+      }).catch((error: unknown) => this.setStatus(toGrindError(error).message));
+    });
+    this.button(voiceWrap, this.t('wb.voicePreview'), () => {
+      void this.previewSelectedVoice();
+    }, 'dt2-btn-quiet');
+    if (openVoiceSettings) {
+      this.button(voiceWrap, this.t('wb.voiceManage'), () => {
+        this.setTuneOpen(false);
+        openVoiceSettings();
+      }, 'dt2-btn-quiet');
+    }
+    void this.refreshVoiceOptions();
+
+    // Pace 2-way segmented control
+    const paceRow = this.row(pop, 'dt2-wb-pop-row');
+    paceRow.appendChild(doc.createTextNode(this.t('wb.paceLabel')));
+    const paceSeg = this.row(paceRow, 'dt2-seg');
+    paceSeg.setAttribute('role', 'group');
+    paceSeg.setAttribute('aria-label', this.t('wb.paceLabel'));
+    paceSeg.dataset.of = '2';
+    const paceFlowBtn = this.button(paceSeg, this.t('wb.paceFlow'), () => {
+      savePlaybackPrefs({ pace: 'flow' });
+      this.player.setPace('flow');
+      syncPace();
+    }, 'dt2-seg-item');
+    const paceStepBtn = this.button(paceSeg, this.t('wb.paceStep'), () => {
+      savePlaybackPrefs({ pace: 'step' });
+      this.player.setPace('step');
+      syncPace();
+    }, 'dt2-seg-item dsh-grind-wb-pace');
+    const syncPace = (): void => {
+      const pace = this.player.getView().pace;
+      paceSeg.dataset.at = pace === 'flow' ? '0' : '1';
+      paceFlowBtn.setAttribute('aria-pressed', String(pace === 'flow'));
+      paceStepBtn.setAttribute('aria-pressed', String(pace === 'step'));
+    };
+    this.syncPaceSeg = syncPace;
+    syncPace();
+
+    // Speed 5-button row
+    const rateRow = this.row(pop, 'dt2-wb-pop-row');
+    rateRow.appendChild(doc.createTextNode(this.t('wb.rate')));
+    const rateWrap = this.row(rateRow, 'dt2-wb-rates');
+    rateWrap.setAttribute('role', 'group');
+    rateWrap.setAttribute('aria-label', this.t('wb.rate'));
+    const rateButtons: HTMLButtonElement[] = [];
+    const syncRates = (): void => {
+      const currentRate = this.player.getView().rate;
+      for (const btn of rateButtons) {
+        btn.setAttribute('aria-pressed', String(Number(btn.dataset.rate) === currentRate));
+      }
+    };
+    for (const rate of UI_RATES) {
+      const btn = this.button(rateWrap, `${rate}×`, () => {
+        savePlaybackPrefs({ rate });
+        this.player.setRate(rate);
+        void this.options.classroom.setRate(this.sessionKey, rate).catch(() => undefined);
+        syncRates();
+      }, 'dt2-btn-quiet');
+      btn.dataset.rate = String(rate);
+      rateButtons.push(btn);
+    }
+    this.syncRates = syncRates;
+    syncRates();
+
+    // Trying (guess prompts) 3-way segmented control
+    const tryingRow = this.row(pop, 'dt2-wb-pop-row');
+    tryingRow.appendChild(doc.createTextNode(this.t('wb.tryingLabel')));
+    const tryingSeg = this.row(tryingRow, 'dt2-seg');
+    tryingSeg.setAttribute('role', 'group');
+    tryingSeg.setAttribute('aria-label', this.t('wb.tryingLabel'));
+    tryingSeg.dataset.of = '3';
+    const tryingBtns: { id: Trying; el: HTMLButtonElement }[] = [];
+    const syncTrying = (): void => {
+      tryingSeg.dataset.at = String(TRYING.indexOf(this.trying));
+      for (const item of tryingBtns) {
+        item.el.setAttribute('aria-pressed', String(item.id === this.trying));
+      }
+    };
+    for (const [id, key] of [
+      ['ask', 'wb.tryingAsk'],
+      ['try', 'wb.tryingTry'],
+      ['listen', 'wb.tryingListen'],
+    ] as const) {
+      const el = this.button(tryingSeg, this.t(key), () => {
+        this.trying = id;
+        savePlaybackPrefs({ trying: id });
+        this.player.setOffer((this.options.offerGuesses ?? true) && id !== 'listen');
+        syncTrying();
+      }, 'dt2-seg-item');
+      tryingBtns.push({ id, el });
+    }
+    this.syncTryingSeg = syncTrying;
+    syncTrying();
+
+    // Closed-book cover 2-way segmented control
     const cover = this.row(pop, 'dt2-wb-pop-row');
-    cover.textContent = this.t('wb.coverAsk');
+    cover.appendChild(doc.createTextNode(this.t('wb.coverAsk')));
     const choices = this.row(cover, 'dt2-seg');
     choices.setAttribute('role', 'group');
     choices.setAttribute('aria-label', this.t('wb.coverAsk'));
@@ -688,6 +985,85 @@ export class WhiteboardClassroomView extends Component {
     syncCover();
     cover.appendChild(doc.createElement('small')).textContent = this.t('wb.coverAskHint');
 
+    // Text size 3-way segmented control
+    const sizeRow = this.row(pop, 'dt2-wb-pop-row');
+    sizeRow.appendChild(doc.createTextNode(this.t('wb.sizeLabel')));
+    const sizeSeg = this.row(sizeRow, 'dt2-seg');
+    sizeSeg.setAttribute('role', 'group');
+    sizeSeg.setAttribute('aria-label', this.t('wb.sizeLabel'));
+    sizeSeg.dataset.of = '3';
+    const sizeBtns: { id: BoardSize; el: HTMLButtonElement }[] = [];
+    const syncSize = (): void => {
+      sizeSeg.dataset.at = String(SIZES.indexOf(this.boardSize));
+      for (const item of sizeBtns) {
+        item.el.setAttribute('aria-pressed', String(item.id === this.boardSize));
+      }
+    };
+    for (const [id, key] of [
+      ['small', 'wb.sizeSmall'],
+      ['medium', 'wb.sizeMedium'],
+      ['large', 'wb.sizeLarge'],
+    ] as const) {
+      const el = this.button(sizeSeg, this.t(key), () => {
+        this.boardSize = id;
+        savePlaybackPrefs({ size: id });
+        this.applyTypography();
+        syncSize();
+      }, 'dt2-seg-item');
+      sizeBtns.push({ id, el });
+    }
+    this.syncSizeSeg = syncSize;
+    syncSize();
+
+    // Font selector
+    const fontRow = this.row(pop, 'dt2-wb-pop-row');
+    fontRow.appendChild(doc.createTextNode(this.t('wb.fontLabel')));
+    const fontSelect = fontRow.appendChild(doc.createElement('select'));
+    fontSelect.className = 'dt2-wb-font';
+    fontSelect.setAttribute('aria-label', this.t('wb.fontLabel'));
+    const addFont = (value: string, label: string): void => {
+      const opt = fontSelect.appendChild(doc.createElement('option'));
+      opt.value = value;
+      opt.textContent = label;
+    };
+    addFont(CMU, this.t('wb.fontCmu'));
+    addFont(SYSTEM, this.t('wb.fontSystem'));
+    for (const one of localFonts()) addFont(one.value, one.label);
+    if (![...fontSelect.options].some((o) => o.value === this.font)) addFont(this.font, this.font);
+    fontSelect.value = this.font;
+    this.registerDomEvent(fontSelect, 'change', () => {
+      this.font = fontSelect.value;
+      savePlaybackPrefs({ font: this.font });
+      this.applyTypography();
+    });
+
+    // Plain / whale girl & Glass / solid switches
+    const plainSwitch = createPlainSwitch(doc, this.locale);
+    const plainRow = this.row(pop, 'dt2-wb-pop-row');
+    plainRow.appendChild(plainSwitch.el);
+    this.register(() => plainSwitch.destroy());
+
+    if (this.options.glass !== undefined) setGlass(this.options.glass);
+    const glassSwitch = createGlassSwitch(doc, this.locale);
+    const glassRow = this.row(pop, 'dt2-wb-pop-row');
+    glassRow.appendChild(glassSwitch.el);
+    this.register(() => glassSwitch.destroy());
+
+    // Course pace (faster / slower)
+    const setPace = this.options.integrations?.onSetPace;
+    if (setPace) {
+      const coursePaceRow = this.row(pop, 'dt2-wb-pop-row');
+      coursePaceRow.appendChild(doc.createTextNode(this.t('wb.coursePace')));
+      const paceBtns = this.row(coursePaceRow, 'dsh-grind-wb-actions');
+      for (const pace of ['faster', 'slower'] as const) {
+        this.button(paceBtns, this.t(`wb.${pace}`), () => {
+          this.setTuneOpen(false);
+          void setPace(this.options.courseId, this.options.lessonId, pace)
+            .catch((error: unknown) => this.setStatus(toGrindError(error).message));
+        }, `dsh-grind-wb-${pace}`);
+      }
+    }
+
     const reteachNote = pop.appendChild(doc.createElement('input'));
     reteachNote.type = 'text';
     reteachNote.placeholder = this.t('wb.reteachNote');
@@ -702,11 +1078,6 @@ export class WhiteboardClassroomView extends Component {
       }).catch((error: unknown) => this.setStatus(toGrindError(error).message));
     }, 'dsh-grind-wb-reteach');
 
-    if (this.options.glass !== undefined) setGlass(this.options.glass);
-    const glass = this.button(pop, this.t('wb.glass'), () => setGlass(!isGlass()), 'dsh-grind-wb-toggle-glass');
-    const syncGlass = (): void => glass.setAttribute('aria-pressed', String(isGlass()));
-    this.register(subscribeGlass(syncGlass));
-    syncGlass();
     this.button(pop, this.t('wb.cancelRun'), () => void this.cancelRun(), 'dsh-grind-wb-cancel-run dt2-btn-danger');
   }
 
@@ -741,7 +1112,16 @@ export class WhiteboardClassroomView extends Component {
     const { phase } = this.player.getView();
     if (!this.askBarEl.hidden && phase === 'interrupted') this.setAskOpen(false);
     else if (phase === 'playing') this.player.pause();
-    else this.player.play();
+    else {
+      if (this.soundOn && !this.player.getView().reading) {
+        void wakeVoice(this.locale, this.options.integrations?.voiceSuite?.prefs.voice ?? 'system');
+        if (this.voiceFailed) {
+          this.voiceFailed = false;
+          this.player.setVoice(this.voice);
+        }
+      }
+      this.player.play();
+    }
   }
 
   private updateTransport(): void {
@@ -765,7 +1145,10 @@ export class WhiteboardClassroomView extends Component {
     for (const button of this.dockEl.querySelectorAll<HTMLButtonElement>('.dt2-wb-main button, .dsh-grind-wb-tool-circle')) {
       button.disabled = gated;
     }
-    this.handButton.disabled = this.readingButton.disabled = gated;
+    this.handButton.disabled = gated;
+    for (const btn of this.popEl.querySelectorAll<HTMLButtonElement>('.dsh-grind-wb-reading')) {
+      btn.disabled = gated;
+    }
     if (this.playButton.dataset.dt2WbAct !== action) {
       this.playButton.dataset.dt2WbAct = action;
       this.playButton.title = this.t('wb.' + action);
@@ -779,9 +1162,11 @@ export class WhiteboardClassroomView extends Component {
       const face = createTutorFace(doc, { size: 36, mood });
       this.sayEl.replaceChildren(...(face ? [face] : []), this.captionEl);
     }
-    this.paceButton.textContent = this.t(state.pace === 'flow' ? 'wb.paceFlow' : 'wb.paceStep');
-    this.paceButton.setAttribute('aria-pressed', String(state.pace === 'flow'));
-    this.readingButton.setAttribute('aria-pressed', String(state.reading));
+    this.syncPaceSeg?.();
+    this.syncListenSeg?.();
+    this.syncTryingSeg?.();
+    this.syncSizeSeg?.();
+    this.syncRates?.();
     const waiting = state.phase === 'part-end' && !state.hasNext && this.isRunning();
     const reviewing = state.awaiting && typeof beat?.segment.reply === 'string';
     const caption = waiting ? this.t(reviewing ? 'wb.reviewing' : 'wb.preparingNext')
@@ -792,8 +1177,6 @@ export class WhiteboardClassroomView extends Component {
       renderInlineMath(this.captionEl, caption);
     }
     this.captionEl.setAttribute('data-phase', state.phase);
-    const rateSelect = this.popEl.querySelector<HTMLSelectElement>('[data-role="rate-select"]');
-    if (rateSelect && rateSelect.value !== String(state.rate)) rateSelect.value = String(state.rate);
   }
 
   private buildPenBar(): void {
@@ -1009,8 +1392,17 @@ export class WhiteboardClassroomView extends Component {
     }
     if (firstLoad || initial) {
       const prefs = playbackPrefs(view.lecture.rate ?? this.options.integrations?.getDefaultRate?.() ?? 1);
+      this.soundOn = prefs.sound;
+      this.selfRead = prefs.read;
+      this.trying = prefs.trying;
+      this.font = prefs.font;
+      this.boardSize = prefs.size;
+      this.applyTypography();
       this.player.setPace(prefs.pace);
       this.player.setRate(prefs.rate);
+      this.player.setVoice(this.soundOn ? this.voice : silentVoice);
+      this.player.setReading(this.selfRead);
+      this.player.setOffer((this.options.offerGuesses ?? true) && this.trying !== 'listen');
     }
     const { cursor, furthest } = view.lecture as typeof view.lecture & { furthest?: PlaybackCursor };
     this.player.load(view.segments, resumeCursor(view.segments, cursor, furthest), view.lecture.raised, true);
@@ -1019,7 +1411,7 @@ export class WhiteboardClassroomView extends Component {
       const lines = state.beats.map((beat) => aloudOf(beat.step.say)).filter(Boolean);
       prefetchVoice(this.voice, lines, {
         lessonOpen: !this.disposed,
-        muted: false,
+        muted: !this.soundOn,
         selfReading: state.reading,
         resumeAt: Math.max(0, state.active),
       });
@@ -1106,8 +1498,15 @@ export class WhiteboardClassroomView extends Component {
       onFrame: (fn: () => void) => this.player.onFrame(fn),
     };
     const covered = this.askCover.sync(groups, state, ctx);
+    const kindMap = kindsIn(state.beats, state.reading);
+    const splitSet = splitting(kindMap);
+    const activeBeatObj = state.beats[state.active];
+    const activeAt = state.phase === 'playing' && activeBeatObj ? `${activeBeatObj.segment.id}:${activeBeatObj.index}` : undefined;
+    const haltedAt = (state.phase === 'paused' || state.phase === 'interrupted') && activeBeatObj ? `${activeBeatObj.segment.id}:${activeBeatObj.index}` : undefined;
     if (!groups.length) this.renderWaiting(scope);
+    let lessonNo = 0;
     groups.forEach((group, index) => {
+      if (group.kind === 'lesson' && !group.correction) lessonNo += 1;
       const previous = width > 610 && !state.reading && group.items.some(item => FIGURES.has(item.kind))
         ? earlierOf(groups, index) : [];
       if (previous.length) {
@@ -1123,7 +1522,15 @@ export class WhiteboardClassroomView extends Component {
       }
       const answered = group.instant === undefined ? undefined : answerDrawing(groups, index, state.beats);
       const items = answered ? [answered, ...group.items] : alongside(group.items, state.active, state.beats[state.active]);
-      renderGroup(this.groupsHostEl, { ...group, items: items.filter(item => item !== covered) }, bySegment.get(group.segmentId), ctx);
+      renderGroup(this.groupsHostEl, { ...group, items: items.filter(item => item !== covered) }, bySegment.get(group.segmentId), {
+        ...ctx,
+        lessonNumber: lessonNo,
+        ...(activeAt ? { activeAt } : {}),
+        ...(haltedAt ? { haltedAt } : {}),
+        splitTwo: this.splitWide && splitSet.has(group.segmentId),
+        figureScale: SIZE_PX[this.boardSize].figure,
+        ...(kindMap.get(group.segmentId) ? { kinds: kindMap.get(group.segmentId)! } : {}),
+      });
     });
     for (const input of this.el.querySelectorAll<HTMLTextAreaElement>('.dt2-wb-ask textarea')) {
       const value = drafts.get(input.closest<HTMLElement>('[data-at]')?.dataset.at);
@@ -1153,18 +1560,45 @@ export class WhiteboardClassroomView extends Component {
 
   private updateProgressiveUnits(): void {
     const state = this.player.getView();
-    if (state.phase !== 'playing') return;
+    if (state.phase !== 'playing') {
+      for (const pen of this.groupsHostEl.querySelectorAll<SVGElement>('.dt2-wb-pen')) {
+        pen.removeAttribute('data-on');
+      }
+      return;
+    }
     const activeItem = this.groupsHostEl.querySelector<HTMLElement>(`.dsh-grind-wb-item:is([data-kind="write"],[data-kind="derive"])[data-beat="${state.active}"]`);
     if (!activeItem) return;
     const progress = this.player.progressOfBeat(state.active);
     if (activeItem.getAttribute('data-kind') === 'write') {
       const units = activeItem.querySelectorAll<HTMLElement>('[data-u]');
       const limit = Math.ceil(units.length * progress);
-      units.forEach((unit, index) => unit.classList.toggle('dsh-grind-wb-unit-hidden', index >= limit));
+      let lastVisible: HTMLElement | undefined;
+      units.forEach((unit, index) => {
+        const show = index < limit;
+        unit.classList.toggle('dsh-grind-wb-unit-hidden', !show);
+        unit.classList.toggle('dt2-wb-on', show);
+        if (show) lastVisible = unit;
+      });
+      const pen = activeItem.querySelector<SVGElement>('.dt2-wb-pen');
+      const note = activeItem.querySelector<HTMLElement>('.dt2-wb-note');
+      if (pen && note && progress < 1 && lastVisible && typeof lastVisible.getBoundingClientRect === 'function') {
+        const origin = note.getBoundingClientRect();
+        const rect = lastVisible.getBoundingClientRect();
+        if (rect.width > 0 || rect.height > 0) {
+          pen.toggleAttribute('data-on', true);
+          pen.style.transform = `translate(${Math.round(rect.right - origin.left)}px, ${Math.round(rect.bottom - origin.top - 24)}px)`;
+        }
+      } else if (pen) {
+        pen.removeAttribute('data-on');
+      }
     } else if (activeItem.getAttribute('data-kind') === 'derive') {
       const rows = activeItem.querySelectorAll<HTMLElement>('[data-u]');
       const limit = Math.ceil(rows.length * progress);
-      rows.forEach((row, index) => { row.style.display = index < limit ? '' : 'none'; });
+      rows.forEach((row, index) => {
+        const show = index < limit;
+        row.style.display = show ? '' : 'none';
+        row.toggleAttribute('data-on', show);
+      });
     }
   }
 
@@ -1983,12 +2417,39 @@ export class WhiteboardClassroomView extends Component {
       guessButton(this.groupsHostEl, owner, this.t('wb.continue'), () => void this.requestLesson(), 'dsh-grind-wb-continue dt2-btn-accent');
     }
     if (phase !== 'done') return;
+    const doc = this.groupsHostEl.ownerDocument;
     const { courseId, lessonId, integrations, onBack } = this.options;
-    const card = this.row(this.groupsHostEl, 'dt2-wb-endcard dsh-grind-wb-actions');
-    const add = (key: string, fn?: (course: CourseId, lesson: string) => void): void => {
-      if (fn) guessButton(card, owner, this.t(key), () => fn(courseId, lessonId));
+    const end = this.row(this.groupsHostEl, 'dt2-wb-end');
+    const burstColors = ['var(--dt2-accent)', 'var(--dt2-coral)', 'var(--dt2-amber)', 'var(--dt2-teal)', 'var(--dt2-plum)', 'var(--dt2-green)'];
+    const burst = doc.createElementNS(SVG_NS, 'svg');
+    burst.setAttribute('class', 'dt2-wb-burst');
+    burst.setAttribute('viewBox', '-100 -100 200 200');
+    burst.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < 12; i++) {
+      const angle = (i / 12) * Math.PI * 2;
+      const r1 = 56;
+      const r2 = i % 2 === 0 ? 94 : 80;
+      const ray = doc.createElementNS(SVG_NS, 'path');
+      ray.setAttribute('d', `M${(Math.cos(angle) * r1).toFixed(1)} ${(Math.sin(angle) * r1).toFixed(1)}L${(Math.cos(angle) * r2).toFixed(1)} ${(Math.sin(angle) * r2).toFixed(1)}`);
+      ray.setAttribute('stroke', burstColors[i % burstColors.length]!);
+      ray.setAttribute('pathLength', '1');
+      burst.appendChild(ray);
+    }
+    end.appendChild(burst);
+    const bye = createTutorReaction(doc, 'bye');
+    if (bye) end.appendChild(bye);
+    const heading = end.appendChild(doc.createElement('h3'));
+    heading.textContent = this.t('wb.endTitle');
+    const aliveCount = (this.view?.segments ?? []).filter((s) => !s.dropped).length;
+    const facts = end.appendChild(doc.createElement('p'));
+    facts.className = 'dt2-wb-end-facts';
+    facts.textContent = this.t('wb.endFacts', { segments: aliveCount });
+
+    const card = this.row(end, 'dt2-row dt2-wb-endcard dsh-grind-wb-actions');
+    const add = (key: string, fn?: (course: CourseId, lesson: string) => void, primary = false): void => {
+      if (fn) guessButton(card, owner, this.t(key), () => fn(courseId, lessonId), primary ? 'dt2-btn-accent' : undefined);
     };
-    add('wb.quiz', integrations?.onOpenQuiz);
+    add('wb.quiz', integrations?.onOpenQuiz, true);
     add('wb.work', integrations?.onOpenWork);
     guessButton(card, owner, this.t('wb.retell'), () => {
       this.retellOpen = true;
@@ -1997,6 +2458,52 @@ export class WhiteboardClassroomView extends Component {
     });
     add('wb.nextLesson', integrations?.onNextLesson);
     if (onBack) guessButton(card, owner, this.t('wb.backRoute'), onBack);
+
+    const sheet: LessonSheet | undefined = this.view
+      ? sheetOf(this.view.segments, this.options.points ?? this.options.classroom.pointsOf(this.sessionKey))
+      : undefined;
+    if (sheet) {
+      const sheetCard = end.appendChild(doc.createElement('section'));
+      sheetCard.className = 'dt2-wb-sheetcard';
+      const sh = sheetCard.appendChild(doc.createElement('h4'));
+      sh.appendChild(createIcon(doc, 'note', 16));
+      sh.appendChild(doc.createElement('span')).textContent = this.t('wb.notes');
+      const noteBody = sheetCard.appendChild(doc.createElement('div'));
+      noteBody.className = 'dt2-wb-sheetnote';
+      if (sheet.words.length > 0) {
+        const dl = noteBody.appendChild(doc.createElement('dl'));
+        for (const word of sheet.words) {
+          const item = dl.appendChild(doc.createElement('div'));
+          const dt = item.appendChild(doc.createElement('dt'));
+          dt.appendChild(doc.createElement('b')).textContent = word.word;
+          const en = englishOf(word);
+          if (en) dt.appendChild(doc.createElement('i')).textContent = en;
+          const dd = item.appendChild(doc.createElement('dd'));
+          renderInlineMath(dd, word.def);
+          if (word.tex) {
+            const texSpan = dd.appendChild(doc.createElement('span'));
+            texSpan.className = 'dt2-wb-sheet-tex';
+            renderInlineMath(texSpan, `$${word.tex}$`);
+          }
+        }
+      }
+      for (const [kind, key, lines] of [
+        ['learned', 'wb.learned', sheet.learned],
+        ['careful', 'wb.careful', sheet.careful ?? []],
+      ] as const) {
+        if (!lines.length) continue;
+        const sec = noteBody.appendChild(doc.createElement('section'));
+        sec.dataset.kind = kind;
+        const h5 = sec.appendChild(doc.createElement('h5'));
+        h5.appendChild(createIcon(doc, kind === 'learned' ? 'check' : 'alert', 14));
+        h5.appendChild(doc.createElement('span')).textContent = this.t(key);
+        const ul = sec.appendChild(doc.createElement('ul'));
+        for (const line of lines) {
+          const li = ul.appendChild(doc.createElement('li'));
+          renderInlineMath(li, line);
+        }
+      }
+    }
   }
 
   private setStatus(text: string): void {

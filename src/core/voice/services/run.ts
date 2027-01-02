@@ -129,13 +129,20 @@ async function bodyBytes(body: NetRequestInit['body'], headers: Record<string, s
 }
 
 function replyOf(res: VoiceHttpResponse): NetReply {
-  const text = res.text || (res.arrayBuffer.byteLength > 0 ? new TextDecoder().decode(res.arrayBuffer) : '');
+  let cachedText: string | undefined;
+  const readText = (): string => {
+    if (cachedText === undefined) {
+      cachedText = res.text || (res.arrayBuffer.byteLength > 0 ? new TextDecoder().decode(res.arrayBuffer) : '');
+    }
+    return cachedText;
+  };
   return {
     status: res.status,
     ok: res.status >= 200 && res.status < 300,
     headers: { get: (name) => headerValue(res.headers, name) ?? null },
-    text: async () => text,
+    text: async () => readText(),
     json: async () => {
+      const text = readText();
       if (text.trim()) {
         try {
           return JSON.parse(text) as unknown;

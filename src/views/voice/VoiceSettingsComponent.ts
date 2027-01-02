@@ -409,6 +409,7 @@ export class VoiceSettingsComponent extends Component {
           const value = this.field('deepseek-key');
           this.options.suite.secrets.setDeepSeekKey(value);
           this.fieldValues.set('deepseek-key', '');
+          this.options.suite.notifyChanged();
           this.notice = this.copy.saved;
           this.error = '';
           break;
@@ -417,6 +418,7 @@ export class VoiceSettingsComponent extends Component {
           await this.options.suite.store.deleteOpenAiEndpoint(id);
           if (this.editingServiceId === id) this.chooseServiceKind(this.serviceKindId, this.serviceGroup);
           this.exportedJson = '';
+          this.options.suite.notifyChanged();
           this.notice = this.locale === 'zh' ? '服务已删除' : 'Service deleted';
           break;
         case 'test-openai':
@@ -444,6 +446,7 @@ export class VoiceSettingsComponent extends Component {
           if (prefs.voice === choice) await this.options.suite.updatePrefs({ voice: 'system' });
           await TtsCommunity.tidy(store);
           this.exportedJson = '';
+          this.options.suite.notifyChanged();
           this.notice = this.locale === 'zh' ? '音色已删除' : 'Voice deleted';
           break;
         }
@@ -691,6 +694,7 @@ export class VoiceSettingsComponent extends Component {
     });
     if (key) this.options.suite.secrets.setOpenAiKey(key, saved.id);
     this.exportedJson = '';
+    this.options.suite.notifyChanged();
     if (!this.isLoaded || draft !== this.serviceDraft) return;
     const view = this.options.suite.store.toOpenAiViews().find((one) => one.id === saved.id) ?? { ...saved, hasKey: Boolean(key) };
     this.loadEndpointIntoForm(view, false);
@@ -777,6 +781,7 @@ export class VoiceSettingsComponent extends Component {
     this.fieldValues.delete('gs-key');
     this.gptStatus = '';
     this.exportedJson = '';
+    this.options.suite.notifyChanged();
     this.notice = this.locale === 'zh' ? 'GPT-SoVITS 设置已保存' : 'GPT-SoVITS settings saved';
     this.error = '';
   }
@@ -829,6 +834,7 @@ export class VoiceSettingsComponent extends Component {
       sovitsWeights: this.field('gs-sovits') || undefined,
     });
     this.exportedJson = '';
+    this.options.suite.notifyChanged();
     this.notice = this.locale === 'zh' ? '音色已添加' : 'Voice added';
     this.error = '';
   }
@@ -869,6 +875,7 @@ export class VoiceSettingsComponent extends Component {
         },
       });
       this.exportedJson = '';
+      this.options.suite.notifyChanged();
       this.notice = `${this.locale === 'zh' ? '音色已导入并通过安全校验' : 'Voice imported'}: ${voice.name}`;
     } catch (err) {
       if (this.options.suite.community.job().state === 'cancelled') {

@@ -250,7 +250,7 @@ export function sheetJot(sheet: HTMLElement, jot: Jot): Jot | undefined {
 
 const CONTROLS = 'button, a, input, textarea, select, label, summary, video, [data-jot-edit], [contenteditable=true], [role=button], [role=slider]';
 const GRIPS = '.dt2-wb-draw rect, .dt2-wb-grab, .dt2-wb-aim, .dt2-wb-bar-room, .dt2-lab-drag, [data-lab-miss], [data-grip], [data-point]';
-const TEXT = '[data-u], .dsh-grind-wb-line > span, .dsh-grind-wb-group-head > *, .dsh-grind-wb-card-title, .dsh-grind-wb-note, .dt2-rich-text, .dt2-wb-table-scroll, .dt2-wb-endcard, .dt2-kit-reads, .dt2-chalk-tools, .dt2-lab > header > *, .dt2-lab-below > *';
+const TEXT = '[data-u], .dsh-grind-wb-line > span, .dsh-grind-wb-group-head > *, .dsh-grind-wb-card-title, .dsh-grind-wb-note, .dt2-wb-note, .dt2-wb-title, .dt2-wb-term, .dt2-wb-versus, .dt2-wb-end, .dt2-rich-text, .dt2-wb-table-scroll, .dt2-wb-endcard, .dt2-kit-reads, .dt2-chalk-tools, .dt2-lab > header > *, .dt2-lab-below > *';
 
 export function canPan(target: Element, middle = false): boolean {
   if (target.closest(CONTROLS) || target.closest(GRIPS)) return false;

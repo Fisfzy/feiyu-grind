@@ -30,6 +30,33 @@ describe('voice transport and local ASR', () => {
     expect(response.json).toBeUndefined();
   });
 
+  it('hoists mixed-case Content-Type out of headers and handles throwing res.text getters', async () => {
+    let seenInit: Record<string, unknown> | undefined;
+    const bytes = new Uint8Array([0x52, 0x49, 0x46, 0x46]).buffer;
+    setRequestUrlHandler(async (req) => {
+      seenInit = req as unknown as Record<string, unknown>;
+      return {
+        status: 200,
+        headers: { 'Content-Type': 'audio/wav' },
+        arrayBuffer: bytes,
+        get text() { throw new Error('binary text getter'); },
+        get json() { throw new SyntaxError('binary json'); },
+      };
+    });
+    const response = await requestUrlTransport({
+      url: 'https://example.org/tts',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer x' },
+      body: '{"input":"hi"}',
+      timeoutMs: 1000,
+    });
+    expect(seenInit?.contentType).toBe('application/json');
+    expect((seenInit?.headers as Record<string, string>)['Content-Type']).toBeUndefined();
+    expect((seenInit?.headers as Record<string, string>).Authorization).toBe('Bearer x');
+    expect(response.arrayBuffer).toBe(bytes);
+    expect(response.text).toBe('RIFF');
+  });
+
   it('uses the injected local provider when the user selects use-local', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'voice-local-'));
     const transcribe = vi.fn(async () => 'local transcript');

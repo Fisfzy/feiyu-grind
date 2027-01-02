@@ -22,7 +22,8 @@ import type { LibraryShelf } from '../core/library';
 import { migrateDshHistory } from '../core/migration';
 import type { DshMigrationReport } from '../core/migration/types';
 import type { ClipAction, ExamAction, Locale, PageAction } from '../core/model/lecture/types';
-import { chosenVoice, silentVoice, type Voice as CoreVoice } from '../core/voice/playback';
+import type { RemoteStatus } from '../core/voice/playback';
+import { chosenVoice, silentVoice, type Voice as CoreVoice, warmVoices } from '../core/voice/playback';
 import type { VoiceSuite } from '../core/voice/suite';
 import { DesktopVoiceSuite, type DesktopVoiceSuiteOptions, isLoopbackBaseUrl, LocalWhisperHttpProvider } from '../platform/audio';
 import { createDesktopDocumentBackend, type CreateDesktopDocumentOptions } from '../platform/documents';
@@ -32,6 +33,7 @@ import type { DocumentRenderPort, RetellRenderPort } from '../views/board/ports'
 import { createExporterShareHandlers, type SharePanelHandlers } from '../views/share';
 import { createEl } from '../views/shared/dom';
 import { SpokenRetellComponent } from '../views/voice';
+import { troubleMessageForKey } from '../views/voice/copy';
 import type { Voice as WhiteboardVoice } from '../whiteboard';
 
 function createUnavailablePdfEngine(): PdfEngine {
@@ -255,11 +257,25 @@ export function createRuntimeVoiceSuite(options: RuntimeVoiceSuiteOptions): Desk
   });
 }
 
+export interface WhiteboardVoiceObserver {
+  readonly onTrouble?: ((message: string, problem: string) => void) | undefined;
+  readonly onStatus?: ((status: RemoteStatus) => void) | undefined;
+}
+
+export interface WhiteboardVoiceAdapter extends WhiteboardVoice {
+  readonly invalidate: () => void;
+  readonly setObserver: (observer?: WhiteboardVoiceObserver) => void;
+  readonly dispose: () => void;
+}
+
 export function createWhiteboardVoiceAdapter(
   voiceSuite: VoiceSuite,
   getLocale: () => Locale,
-): WhiteboardVoice & { dispose(): void } {
-  let cached: { locale: Locale; choice: string; voice: Promise<CoreVoice> } | undefined;
+): WhiteboardVoiceAdapter {
+  let cached: { locale: Locale; choice: string; version: number; voice: Promise<CoreVoice> } | undefined;
+  let resolvedPrefetchCount: number | undefined;
+  let resolvedSilent = false;
+  let observer: WhiteboardVoiceObserver | undefined;
   let cancel: (() => void) | undefined;
   let disposed = false;
 
@@ -267,23 +283,55 @@ export function createWhiteboardVoiceAdapter(
     cancel?.();
     void cached?.voice.then((voice) => voice.dispose?.()).catch(() => undefined);
     cached = undefined;
+    resolvedPrefetchCount = undefined;
+    resolvedSilent = false;
   };
+  const unsubscribeSuite = voiceSuite.subscribe(() => release());
+  const stopWarm = warmVoices(() => {
+    if (resolvedSilent && !disposed) release();
+  });
   const resolve = () => {
     const locale = getLocale();
     const choice = voiceSuite.prefs.voice;
-    if (cached?.locale === locale && cached.choice === choice) return cached.voice;
+    const version = voiceSuite.version;
+    if (cached?.locale === locale && cached.choice === choice && cached.version === version) return cached.voice;
     release();
-    // Trouble reports can precede successful fallback playback. Only the
-    // per-utterance terminal callbacks determine whether playback failed.
-    const voice = chosenVoice(locale, choice, () => undefined, { speech: voiceSuite.speech })
-      .then((result) => result ?? silentVoice);
-    cached = { locale, choice, voice };
+    const voice = chosenVoice(
+      locale,
+      choice,
+      (problem, detail) => {
+        observer?.onTrouble?.(troubleMessageForKey(locale, problem, detail), problem);
+      },
+      {
+        speech: voiceSuite.speech,
+        onStatus: (status) => {
+          observer?.onStatus?.(status);
+        },
+      },
+    ).then((result) => {
+      const next = result ?? silentVoice;
+      if (cached?.voice === voice) {
+        resolvedPrefetchCount = next.prefetchCount;
+        resolvedSilent = next.silent;
+      }
+      return next;
+    });
+    cached = { locale, choice, version, voice };
     void voice.catch(() => { if (cached?.voice === voice) cached = undefined; });
     return voice;
   };
 
   return {
     silent: false,
+    get prefetchCount(): number | undefined {
+      return resolvedPrefetchCount;
+    },
+    invalidate() {
+      release();
+    },
+    setObserver(next) {
+      observer = next;
+    },
     prepare(texts) {
       if (disposed) return;
       const pending = resolve();
@@ -354,6 +402,9 @@ export function createWhiteboardVoiceAdapter(
     },
     dispose() {
       disposed = true;
+      observer = undefined;
+      unsubscribeSuite();
+      stopWarm();
       release();
     },
   };

@@ -182,13 +182,18 @@ describe('WhiteboardClassroomView', () => {
     expect(pop.hidden).toBe(true);
     tune.click();
     expect(pop.hidden).toBe(false);
-    expect(pop.querySelector('[data-role="rate-select"]')).not.toBeNull();
-    const glass = pop.querySelector<HTMLButtonElement>('.dsh-grind-wb-toggle-glass')!;
-    expect(glass.getAttribute('aria-pressed')).toBe('true');
-    glass.click();
+    expect(pop.querySelector('.dt2-wb-rates')).not.toBeNull();
+    expect(pop.querySelectorAll('.dt2-wb-rates button')).toHaveLength(5);
+    expect(pop.querySelector('.dt2-wb-font')).not.toBeNull();
+    expect(pop.querySelector('[data-dt2-plain="on"]')).not.toBeNull();
+    expect(view.el.querySelector('.dt2-cols > .dt2-board-col > .dt2-wb-root')).not.toBeNull();
+    const glassOff = pop.querySelector<HTMLButtonElement>('[data-dt2-glass="off"]')!;
+    const glassOn = pop.querySelector<HTMLButtonElement>('[data-dt2-glass="on"]')!;
+    expect(glassOn.getAttribute('aria-pressed')).toBe('true');
+    glassOff.click();
     expect(view.el.dataset.dt2Back).not.toBe('glass');
-    expect(glass.getAttribute('aria-pressed')).toBe('false');
-    glass.click();
+    expect(glassOff.getAttribute('aria-pressed')).toBe('true');
+    glassOn.click();
     expect(view.el.dataset.dt2Back).toBe('glass');
     pop.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(pop.hidden).toBe(true);
@@ -302,9 +307,8 @@ describe('WhiteboardClassroomView', () => {
     view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-next')!.click();
     expect(container.querySelector('.dsh-grind-wb-curve')).not.toBeNull();
 
-    const rateSelect = view.el.querySelector<HTMLSelectElement>('[data-role="rate-select"]')!;
-    rateSelect.value = '1.5';
-    rateSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    const rateBtn = view.el.querySelector<HTMLButtonElement>('.dt2-wb-rates button[data-rate="1.5"]')!;
+    rateBtn.click();
     await settleAsync();
     expect(service.requireView(sessionKey).lecture.rate).toBe(1.5);
     expect(view.player.getView().rate).toBe(1.5);
@@ -528,6 +532,7 @@ describe('WhiteboardClassroomView', () => {
     view.player.play();
     view.player.nextStep();
     expect(view.player.getView().phase).toBe('done');
+    expect(view.el.querySelector('.dt2-wb-end .dt2-wb-burst')).not.toBeNull();
     const buttons = view.el.querySelectorAll<HTMLButtonElement>('.dt2-wb-endcard button');
     expect([...buttons].map(btn => btn.textContent)).toEqual(['去做小测', '去写作业', '换我来讲', '下一节', '返回路线']);
     buttons.forEach(btn => btn.click());
@@ -748,7 +753,7 @@ describe('question cover and playback', () => {
     expect(next.el.querySelector('.dt2-wb-closed')).toBeNull();
     expect(next.el.querySelector('.dt2-wb-board[inert]')).toBeNull();
     expect(next.el.querySelectorAll('.dt2-wb-ask')).toHaveLength(1);
-    expect(next.el.querySelector('.dt2-wb-board .is-wrong')?.textContent).toBe('会');
+    expect(next.el.querySelector('.dt2-wb-board .is-wrong .dt2-wb-choice-body')?.textContent).toBe('会');
   });
 
   it('keeps the same draft through peek, re-cover, hand, redraw, disabling and submission', async () => {
@@ -904,9 +909,7 @@ describe('board state during requests', () => {
   it('remembers selected pace and rate, and rejects corrupt stored values', async () => {
     const { view } = await harness();
     view.el.querySelector<HTMLButtonElement>('.dsh-grind-wb-pace')!.click();
-    const rate = view.el.querySelector<HTMLSelectElement>('[data-role="rate-select"]')!;
-    rate.value = '1.25';
-    rate.dispatchEvent(new Event('change'));
+    view.el.querySelector<HTMLButtonElement>('.dt2-wb-rates button[data-rate="1.25"]')!.click();
     const next = await harness();
     expect(next.view.player.getView()).toMatchObject({ pace: 'step', rate: 1.25 });
     localStorage.setItem('feiyu-grind:board-playback', JSON.stringify({ pace: 'unknown', rate: 40 }));

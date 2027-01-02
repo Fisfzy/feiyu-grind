@@ -171,7 +171,18 @@ it('shares one resolved voice for prefetch and playback and gives each sentence 
     },
   });
   const prefs = { voice: 'system' };
-  const adapter = createWhiteboardVoiceAdapter({ prefs } as VoiceSuite, () => 'en');
+  const listeners = new Set<() => void>();
+  const suite = {
+    prefs,
+    version: 0,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  } as unknown as VoiceSuite;
+  const adapter = createWhiteboardVoiceAdapter(suite, () => 'en');
+  const onTrouble = vi.fn();
+  adapter.setObserver({ onTrouble });
   const opts = { rate: 1, onStart: vi.fn(), onProgress: vi.fn(), onFail: vi.fn(), onEnd: vi.fn() };
   adapter.prepare!(['one', 'two']);
   adapter.speak('one', opts);
@@ -185,8 +196,17 @@ it('shares one resolved voice for prefetch and playback and gives each sentence 
   prefs.voice = 'system:other';
   adapter.prepare!(['three']);
   await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
-  adapter.dispose();
+  // Triggering suite subscriber invalidates cached voice even with identical voice choice
+  listeners.forEach((fn) => fn());
   await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(2));
+  adapter.prepare!(['four']);
+  await vi.waitFor(() => expect(choose).toHaveBeenCalledTimes(3));
+  // Verify onTrouble callback forwards trouble message
+  const troubleCb = choose.mock.calls[0]![2];
+  troubleCb('offline', 'down');
+  expect(onTrouble).toHaveBeenCalledWith(expect.stringContaining('down'), 'offline');
+  adapter.dispose();
+  await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(3));
 });
 
 it.each(['lesson', 'test'] as const)('resumes a %s from Home into its own route', async (kind) => {

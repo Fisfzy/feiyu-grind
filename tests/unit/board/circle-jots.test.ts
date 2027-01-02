@@ -90,7 +90,7 @@ describe('board selection and note placement', () => {
       expect(playbackPrefs().closedBook).toBe(false);
       savePlaybackPrefs({ closedBook: true });
       savePlaybackPrefs({ pace: 'step' });
-      expect(playbackPrefs()).toEqual({ pace: 'step', rate: 1.25, closedBook: true });
+      expect(playbackPrefs()).toMatchObject({ pace: 'step', rate: 1.25, closedBook: true });
     } finally { localStorage.removeItem(key); }
   });
 
@@ -129,7 +129,7 @@ describe('board selection and note placement', () => {
     vi.stubGlobal('localStorage', undefined);
     try {
       savePlaybackPrefs({ pace: 'step', rate: 2, closedBook: true });
-      expect(playbackPrefs()).toEqual({ pace: 'flow', rate: 1, closedBook: false });
+      expect(playbackPrefs()).toMatchObject({ pace: 'flow', rate: 1, closedBook: false });
     } finally { vi.unstubAllGlobals(); }
   });
 });

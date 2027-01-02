@@ -24,6 +24,7 @@ export const buildOptions = {
   charset: 'utf8',
   loader: {
     '.webp': 'dataurl',
+    '.woff2': 'dataurl',
   },
   external: externals,
   outdir: '.',

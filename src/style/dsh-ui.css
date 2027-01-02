@@ -16,7 +16,7 @@
  */
 .dsh-grind-root {
   --dt2-bg: var(--background-primary);
-  --dt2-board: var(--background-secondary, #f6f8fc);
+  --dt2-board: color-mix(in srgb, var(--background-primary) 95%, var(--dt2-accent));
   --dt2-raised: var(--background-primary);
   --dt2-hover: var(--background-modifier-hover);
   --dt2-press: color-mix(in srgb, var(--dt2-text) 10%, transparent);
@@ -64,7 +64,7 @@
 }
 
 body.theme-dark .dsh-grind-root {
-  --dt2-board: var(--background-primary, #1a1b1f);
+  --dt2-board: color-mix(in srgb, var(--background-primary) 96%, var(--dt2-accent));
   --dt2-bg: var(--background-primary);
   --dt2-text: var(--text-normal);
   --dt2-muted: var(--text-muted);
@@ -126,6 +126,22 @@ body.theme-dark .dsh-grind-root {
 }
 
 /* Buttons: a quiet light fill by default, and only one blue primary button per screen */
+.dsh-grind-root .dt2-cols {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+}
+
+.dsh-grind-root .dt2-board-col {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .dsh-grind-root .dt2-btn {
   display: inline-flex;
   align-items: center;
@@ -1682,7 +1698,7 @@ body.theme-dark :is(.dsh-grind-root[data-dt2-back="glass"]:not([data-dt2-wall]),
   box-shadow: var(--dt2-edge), 0 18px 44px -20px var(--dt2-shade);
 }
 
-:is(.dsh-grind-root[data-dt2-back="glass"], .dsh-grind-root [data-dt2-back="glass"]) :is(.dt2-today-log, .dt2-composer, .dt2-sample, .dt2-binder, .dt2-web-panel, .dt2-week, .dt2-grill-card, .dt2-quiz-card, .dt2-quiz, .dt2-card, .dt2-map-frame, .dt2-ol-frame, .dt2-unit, .dt2-route-ways, .dt2-again, .dt2-route-note, .dt2-route-foot > .dt2-answer-row, .dt2-more > .dt2-answer-row, .dt2-told > div, .dt2-biblio, .dt2-spread, .dt2-edit-row, .dt2-cq-result li, .dt2-notes-sheet, .dt2-wb-ask, .dt2-wb-retell, .dt2-wb-pauses, .dt2-wb-term, .dt2-wb-versus, .dt2-wb-sheetcard) {
+:is(.dsh-grind-root[data-dt2-back="glass"], .dsh-grind-root [data-dt2-back="glass"]) :is(.dt2-today-log, .dt2-composer, .dt2-sample, .dt2-binder, .dt2-web-panel, .dt2-week, .dt2-grill-card, .dt2-quiz-card, .dt2-quiz, .dt2-card, .dt2-map-frame, .dt2-ol-frame, .dt2-unit, .dt2-route-ways, .dt2-again, .dt2-route-note, .dt2-route-foot > .dt2-answer-row, .dt2-more > .dt2-answer-row, .dt2-told > div, .dt2-biblio, .dt2-spread, .dt2-edit-row, .dt2-cq-result li, .dt2-notes-sheet, .dt2-wb-ask, .dt2-wb-retell, .dt2-wb-pauses, .dt2-wb-term, .dt2-wb-versus, .dt2-wb-sheetcard, .dt2-wb-wait) {
   background: var(--dt2-pane);
   box-shadow: inset 0 0 0 0.5px var(--dt2-rim), 0 1px 2px var(--dt2-line-soft);
 }
