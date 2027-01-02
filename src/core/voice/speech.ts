@@ -11,6 +11,7 @@ import type { VoiceConfigStore } from './configStore';
 import { redactSecrets, SpeechError } from './errors';
 import type { GptSovitsRuntime, QueuePriority } from './gptsovits';
 import type { VoiceSecrets } from './keys';
+import { synthesizeSapi } from './sapiVoice';
 import { say, VoiceFault, voicesFrom } from './services/index';
 import { openAiSpeechUrl as serviceOpenAiSpeechUrl } from './services/openai';
 import { requestUrlTransport, sleepWithSignal, type VoiceTransport } from './transport';
@@ -116,6 +117,15 @@ export class Speech {
     if ((CLOUD_VOICES as readonly string[]).includes(rawVoice) || parsed.provider === 'deepseek') {
       const voiceId = parsed.provider === 'deepseek' ? parsed.voice : rawVoice;
       return this.#deepSeekCached(ttsRead(clean, locale, 'deepseek'), voiceId, options.signal);
+    }
+
+    if (parsed.provider === 'sapi') {
+      const spoken = ttsRead(clean, locale);
+      const fingerprint = JSON.stringify(['sapi', parsed.name, spoken]);
+      return this.#cached(fingerprint, 'audio/wav', async () => ({
+        audio: await synthesizeSapi(spoken, parsed.name, options.signal ? { signal: options.signal } : {}),
+        contentType: 'audio/wav',
+      }), options.signal);
     }
 
     if (parsed.provider === 'gptsovits') {

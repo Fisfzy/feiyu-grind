@@ -16,6 +16,7 @@ import { earsFromDictation } from './ear';
 import { type GptSovitsProcessLauncher,GptSovitsRuntime } from './gptsovits';
 import type { SecretStorageLike } from './keys';
 import { VoiceSecrets } from './keys';
+import { LocalWhisperHttpProvider } from './localWhisper';
 import { type PlayClipFn,VoiceSpeaker } from './playback';
 import { FeynmanRetellSession } from './retellSession';
 import { Speech } from './speech';
@@ -191,6 +192,16 @@ export class VoiceSuite {
     this.#locale = locale;
   }
 
+  /** Replace the configured local Whisper provider after settings are edited. */
+  refreshLocalWhisper(url: string | undefined, transport?: VoiceTransport): void {
+    const clean = url?.trim() ?? '';
+    this.dictation.setLocalProvider(
+      clean
+        ? new LocalWhisperHttpProvider({ baseUrl: clean, ...(transport ? { transport } : {}) })
+        : undefined,
+    );
+  }
+
   async updatePrefs(patch: Partial<VoicePrefs>): Promise<VoicePrefs> {
     const candidate: VoicePrefs = { ...this.#prefs, ...patch };
     if (typeof candidate.voice !== 'string' || candidate.voice.length > 200) throw new Error('invalid voice choice');
@@ -231,6 +242,10 @@ export class VoiceSuite {
       speak: (text, onEnd, ahead) => {
         void this.speaker.speak(text, { onEnd, onFail: () => onEnd(), rate: this.#prefs.rate, ...(ahead ? { ahead } : {}) });
         return () => this.speaker.stop();
+      },
+      prefetch: (texts) => {
+        if (this.speaker.prefetch) this.speaker.prefetch(texts);
+        else this.speaker.prepare?.(texts);
       },
       ...(input.initialView ? { initialView: input.initialView } : {}),
       ...(input.onChange ? { onChange: input.onChange } : {}),

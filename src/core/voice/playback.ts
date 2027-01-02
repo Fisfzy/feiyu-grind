@@ -3,6 +3,7 @@ import { speechMs } from '../model/lecture/timing';
 import type { Locale } from '../model/lecture/types';
 import { parseVoiceChoice } from '../model/tts';
 import type { AudioClip } from './cache';
+import { synthesizeSapi } from './sapiVoice';
 
 export interface SpeakOptions {
   readonly rate: number;
@@ -752,6 +753,25 @@ export async function chosenVoice(
     : system;
   let found: Voice | undefined;
   if (parsed.provider === 'system') found = own;
+  else if (parsed.provider === 'sapi') {
+    found = remoteVoice(choice, {
+      synthesize: async (text, opts) => ({
+        audio: await synthesizeSapi(text, parsed.name, opts.signal ? { signal: opts.signal } : {}),
+        contentType: 'audio/wav',
+      }),
+      ...(own ? { backup: own } : {}),
+      onTrouble,
+      ...(deps.onStatus ? { onStatus: deps.onStatus } : {}),
+      ...(deps.onFaultSource ? { onFaultSource: deps.onFaultSource } : {}),
+      ...(deps.warmed !== undefined ? { warmed: deps.warmed } : {}),
+      here: true,
+      prefetchCount: 2,
+      serialPrefetch: false,
+      ...(alone ? { alone } : {}),
+      ...(deps.playClip ? { playClip: deps.playClip } : {}),
+      ...(deps.createAudio ? { createAudio: deps.createAudio } : {}),
+    });
+  }
   else if (deps.speech) {
     const speech = deps.speech;
     let policy: { readonly count: number; readonly serial: boolean } | undefined;

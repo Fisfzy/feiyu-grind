@@ -155,6 +155,7 @@ export async function runGateCLoop(input: RunGateCLoopInput): Promise<GateCLoopR
     locale: 'zh',
     picturesEnabled: false,
     externalStorageDir: '',
+    localWhisperUrl: '',
   };
   const paths = createVaultPaths(settings.vaultRoot);
   const stages: GateCStageResult[] = [];
