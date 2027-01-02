@@ -12,6 +12,23 @@ export type GrindLocale = z.infer<typeof GrindLocaleSchema>;
 export const ReasoningEffortSchema = z.enum(['default', 'low', 'medium', 'high']);
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
 
+/** Local Whisper is intentionally restricted to loopback HTTP endpoints. */
+export function isLocalWhisperUrl(raw: string): boolean {
+  const value = raw.trim();
+  if (!value) return true;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    return url.protocol === 'http:' && (host === '127.0.0.1' || host === 'localhost' || host === '::1');
+  } catch {
+    return false;
+  }
+}
+
+export const LocalWhisperUrlSchema = z.string().trim().refine(isLocalWhisperUrl, {
+  error: 'Local Whisper URL must be empty or an http:// loopback URL',
+});
+
 /**
  * Non-secret settings persisted through `Plugin.loadData()/saveData()` under the
  * plugin id `feiyu-grind`. Secrets never live here: they go to Obsidian
@@ -29,6 +46,7 @@ export const GrindSettingsSchema = z.object({
   defaultCourseKind: z.enum(['short', 'long']),
   locale: GrindLocaleSchema,
   picturesEnabled: z.boolean(),
+  localWhisperUrl: LocalWhisperUrlSchema,
   externalStorageDir: z
     .string()
     .refine((value) => value === '' || isAbsolutePathString(value), 'External storage directory must be an absolute path or empty'),
@@ -48,6 +66,7 @@ export const DEFAULT_GRIND_SETTINGS: GrindSettings = {
   defaultCourseKind: 'short',
   locale: 'zh',
   picturesEnabled: true,
+  localWhisperUrl: '',
   externalStorageDir: '',
 };
 

@@ -10,7 +10,7 @@ import { GrindError } from '../contracts/errors';
 import type { GrindEventBus } from '../contracts/events';
 import { asCourseId } from '../contracts/ids';
 import { assertOutsideVault, createDesktopStoragePaths } from '../contracts/paths';
-import type { GrindSettings } from '../contracts/settings';
+import { type GrindSettings,isLocalWhisperUrl } from '../contracts/settings';
 import type { CourseLearningModule } from '../core/course';
 import { cutToPixelRect, groupCutsByPage, pngDimensions } from '../core/documents/crop';
 import type { DesktopDocumentPipeline } from '../core/documents/pipeline';
@@ -20,12 +20,16 @@ import { isSafeDataImage } from '../core/export/security';
 import type { PictureLibrary } from '../core/lecture';
 import type { LibraryShelf } from '../core/library';
 import { migrateDshHistory } from '../core/migration';
-import type { DshMigrationReport } from '../core/migration/types';
+import type { DshMigratedSettings,DshMigrationReport } from '../core/migration/types';
 import type { ClipAction, ExamAction, Locale, PageAction } from '../core/model/lecture/types';
+import { TtsConfigSchema } from '../core/model/tts';
+import type { GptSovitsConfig, OpenAiTtsEndpoint, OpenAiTtsVoice } from '../core/model/tts-types';
+import { isSecretExtraField } from '../core/voice/configStore';
+import { LocalWhisperHttpProvider } from '../core/voice/localWhisper';
 import type { RemoteStatus } from '../core/voice/playback';
 import { chosenVoice, silentVoice, type Voice as CoreVoice, warmVoices } from '../core/voice/playback';
 import type { VoiceSuite } from '../core/voice/suite';
-import { DesktopVoiceSuite, type DesktopVoiceSuiteOptions, isLoopbackBaseUrl, LocalWhisperHttpProvider } from '../platform/audio';
+import { DesktopVoiceSuite, type DesktopVoiceSuiteOptions, isLoopbackBaseUrl } from '../platform/audio';
 import { createDesktopDocumentBackend, type CreateDesktopDocumentOptions } from '../platform/documents';
 import { cropPng } from '../platform/documents/png';
 import type { VaultRepositories } from '../platform/vault';
@@ -243,9 +247,13 @@ export function createRuntimeVoiceSuite(options: RuntimeVoiceSuiteOptions): Desk
   const settings = options.getSettings();
   const safeVault = options.vaultBaseDir.trim() || join(tmpdir(), 'feiyu-grind-virtual-vault');
   const resolved = resolveSafeVoiceSupportDir(safeVault, options.appSupportDir, settings.externalStorageDir || undefined);
-  const baseUrl = process.env.GRIND_LOCAL_WHISPER_URL?.trim();
+  const configured = options.getSettings().localWhisperUrl.trim();
+  const fromEnvironment = process.env.GRIND_LOCAL_WHISPER_URL?.trim() ?? '';
+  const baseUrl = configured || fromEnvironment;
   const localAsrProvider = options.override?.localAsrProvider ??
-    (baseUrl && isLoopbackBaseUrl(baseUrl) ? new LocalWhisperHttpProvider({ baseUrl, transport: options.override?.transport }) : undefined);
+    (baseUrl && isLocalWhisperUrl(baseUrl) && isLoopbackBaseUrl(baseUrl)
+      ? new LocalWhisperHttpProvider({ baseUrl, transport: options.override?.transport })
+      : undefined);
   return new DesktopVoiceSuite({
     localAsrProvider,
     appSupportDir: resolved.appSupportDir,
@@ -255,6 +263,18 @@ export function createRuntimeVoiceSuite(options: RuntimeVoiceSuiteOptions): Desk
     locale: settings.locale,
     ...options.override,
   });
+}
+
+/** Re-read the non-secret setting and update the running ASR provider in place. */
+export function refreshRuntimeLocalWhisper(suite: VoiceSuite, settings: GrindSettings, transport?: DesktopVoiceSuiteOptions['transport']): void {
+  const configured = settings.localWhisperUrl.trim();
+  const fromEnvironment = process.env.GRIND_LOCAL_WHISPER_URL?.trim() ?? '';
+  const baseUrl = configured || fromEnvironment;
+  if (!baseUrl || !isLocalWhisperUrl(baseUrl) || !isLoopbackBaseUrl(baseUrl)) {
+    suite.refreshLocalWhisper('');
+    return;
+  }
+  suite.refreshLocalWhisper(baseUrl, transport);
 }
 
 export interface WhiteboardVoiceObserver {
@@ -476,6 +496,10 @@ export interface RuntimeShareHandlersOptions {
   readonly now?: (() => Date) | undefined;
   readonly shelf: LibraryShelf;
   readonly onCourseImported?: ((courseId: string) => void | Promise<void>) | undefined;
+  /** Optional host callback for non-voice settings such as picturesEnabled and ownModel. */
+  readonly applyMigratedSettings?: ((settings: DshMigratedSettings) => void | Promise<void>) | undefined;
+  /** Optional voice suite used to merge non-secret migrated TTS settings. */
+  readonly voiceSuite?: VoiceSuite | undefined;
 }
 
 export function defaultDshHomeDir(): string {
@@ -533,6 +557,8 @@ export function createRuntimeShareHandlers(options: RuntimeShareHandlersOptions)
       paths: options.repos.paths,
       ...(options.now ? { now: options.now } : {}),
     });
+    if (options.applyMigratedSettings) await options.applyMigratedSettings(report.settings);
+    if (options.voiceSuite && report.settings.tts) await applyMigratedTtsSettings(options.voiceSuite, report.settings.tts);
     if (report.imported.courses > 0) {
       for (const id of new Set(Object.values(report.courseIdMap))) await options.onCourseImported?.(id);
     }
@@ -563,4 +589,74 @@ export function createRuntimeShareHandlers(options: RuntimeShareHandlersOptions)
   };
 
   return { handlers, migrateDsh };
+}
+
+/** Backwards-compatible name used by migration callers in the upstream app. */
+export const createShareMigrationHandlers = createRuntimeShareHandlers;
+
+export async function applyMigratedTtsSettings(suite: VoiceSuite, raw: unknown): Promise<void> {
+  const parsed = TtsConfigSchema.safeParse(raw);
+  if (!parsed.success) return;
+  const incoming = parsed.data;
+  const current = suite.store.config;
+  const defaults = TtsConfigSchema.parse({});
+  const gpt = incoming.gptsovits;
+  const currentGpt = current.gptsovits;
+  const patch: Partial<Omit<GptSovitsConfig, 'voices' | 'apiKey'>> = {};
+  const use = <K extends keyof typeof patch>(key: K, value: (typeof patch)[K], fallback: (typeof patch)[K]): void => {
+    const existing = currentGpt[key] as (typeof patch)[K];
+    if ((existing === fallback || (typeof existing === 'string' && existing.trim() === '')) && value !== fallback && value !== undefined) patch[key] = value;
+  };
+  use('enabled', gpt.enabled, defaults.gptsovits.enabled);
+  use('mode', gpt.mode, defaults.gptsovits.mode);
+  use('baseUrl', gpt.baseUrl, defaults.gptsovits.baseUrl);
+  use('installDir', gpt.installDir, defaults.gptsovits.installDir);
+  use('command', gpt.command, defaults.gptsovits.command);
+  use('version', gpt.version, defaults.gptsovits.version);
+  use('device', gpt.device, defaults.gptsovits.device);
+  use('mirror', gpt.mirror, defaults.gptsovits.mirror);
+  use('pipMirror', gpt.pipMirror, defaults.gptsovits.pipMirror);
+  use('repoUrl', gpt.repoUrl, defaults.gptsovits.repoUrl);
+  use('repoBranch', gpt.repoBranch, defaults.gptsovits.repoBranch);
+  use('idleMinutes', gpt.idleMinutes, defaults.gptsovits.idleMinutes);
+  if (Object.keys(patch).length > 0) await suite.store.updateGptSovits(patch);
+  for (const voice of gpt.voices) {
+    const existing = currentGpt.voices.find((one) => one.id === voice.id);
+    if (existing) continue;
+    await suite.store.upsertGptSovitsVoice({ ...voice });
+  }
+  for (const endpoint of incoming.openai) {
+    const existing = current.openai.find((one) => one.id === endpoint.id);
+    const merged = existing ? mergeEndpoint(existing, endpoint) : stripMigratedEndpointSecrets(endpoint);
+    if (!existing || JSON.stringify(existing) !== JSON.stringify(merged)) await suite.store.upsertOpenAiEndpoint(merged);
+  }
+  suite.notifyChanged();
+}
+
+function stripMigratedEndpointSecrets(endpoint: OpenAiTtsEndpoint): OpenAiTtsEndpoint {
+  const withoutKey = { ...endpoint };
+  delete withoutKey.apiKey;
+  const extra = Object.fromEntries(Object.entries(endpoint.extra ?? {}).filter(([key]) => !isSecretExtraField(key)));
+  return { ...withoutKey, ...(Object.keys(extra).length > 0 ? { extra } : {}) };
+}
+
+function mergeEndpoint(existing: OpenAiTtsEndpoint, incoming: OpenAiTtsEndpoint): OpenAiTtsEndpoint {
+  const clean = stripMigratedEndpointSecrets(incoming);
+  const extra = { ...(existing.extra ?? {}) };
+  for (const [key, value] of Object.entries(clean.extra ?? {})) if (!extra[key]?.trim()) extra[key] = value;
+  const voices: OpenAiTtsVoice[] = [...existing.voices];
+  for (const voice of clean.voices) {
+    const at = voices.findIndex((one) => one.id === voice.id);
+    if (at < 0) voices.push(voice);
+  }
+  return {
+    ...existing,
+    ...(existing.name.trim() ? {} : { name: clean.name }),
+    ...(existing.baseUrl.trim() ? {} : { baseUrl: clean.baseUrl }),
+    ...(existing.model.trim() ? {} : { model: clean.model }),
+    ...(existing.kind ? {} : clean.kind ? { kind: clean.kind } : {}),
+    ...(existing.responseFormat ? {} : { responseFormat: clean.responseFormat }),
+    extra: Object.keys(extra).length > 0 ? extra : undefined,
+    voices,
+  };
 }

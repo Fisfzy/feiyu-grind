@@ -13,6 +13,7 @@ import { kindOf, VOICE_KINDS } from '../../core/model/voices/kinds';
 import { TtsCommunity, VOICE_FORM_URL } from '../../core/voice/community';
 import { isSecretExtraField } from '../../core/voice/configStore';
 import { SpeechError } from '../../core/voice/errors';
+import { GPTSOVITS_MODEL_CATALOG, type GptSovitsModelStatus,inspectGptSovitsModels } from '../../core/voice/gptsovitsSetup';
 import { chosenVoice, listVoices, type PlayClipFn, type Voice } from '../../core/voice/playback';
 import { checkGptSovitsSetup, type GptSovitsSetupCheck } from '../../core/voice/preflight';
 import type { VoiceSuite } from '../../core/voice/suite';
@@ -101,6 +102,7 @@ export class VoiceSettingsComponent extends Component {
   private voicesToken = 0;
 
   private preflightResult: GptSovitsSetupCheck | undefined;
+  private gptModels: readonly GptSovitsModelStatus[] = [];
   private gptStatus = '';
   private gptBusy = false;
   private managedTimer: number | undefined;
@@ -171,6 +173,7 @@ export class VoiceSettingsComponent extends Component {
       await this.options.suite.load();
       if (!this.isLoaded) return;
       this.systemVoices = await listVoices(this.locale).catch(() => []);
+      this.gptModels = await inspectGptSovitsModels(this.options.suite.store.effectiveInstallDir()).catch(() => []);
     } catch (err) {
       this.error = this.describeError(err);
     }
@@ -1008,6 +1011,10 @@ export class VoiceSettingsComponent extends Component {
       ...this.systemVoices.map((v) => ({ value: `system:${v.name}`, label: `${zh ? '系统' : 'System'} · ${v.name}` })),
       { value: 'deepseek:stella', label: `DeepSeek Stella (${zh ? '按字数计费' : 'billed per character'})` },
       { value: 'deepseek:tide', label: `DeepSeek Tide (${zh ? '按字数计费' : 'billed per character'})` },
+      ...(Platform.isWin ? [
+        { value: 'sapi:Microsoft David Desktop', label: 'Windows SAPI · Microsoft David' },
+        { value: 'sapi:Microsoft Zira Desktop', label: 'Windows SAPI · Microsoft Zira' },
+      ] : []),
       ...this.options.suite.store.config.gptsovits.voices.map((v) => ({ value: `gptsovits:${v.id}`, label: `GPT-SoVITS · ${v.name}` })),
       ...this.options.suite.store.toOpenAiViews().flatMap((ep) => ep.voices.map((v) => ({
         value: `openai:${ep.id}:${v.id}`, label: `${ep.name} · ${v.name}`,
@@ -1132,6 +1139,7 @@ export class VoiceSettingsComponent extends Component {
     }
     actions.appendChild(this.button('run-preflight', copy.runPreflight)).title = copy.preflightTitle;
     if (this.preflightResult) this.renderPreflight(card, this.preflightResult);
+    this.renderGptModels(card, doc);
 
     for (const item of gs.voices) {
       const row = panel.appendChild(createDiv({ className: 'dt2-tts-item', attrs: { 'data-gpt-voice': item.id } }, doc));
@@ -1182,6 +1190,23 @@ export class VoiceSettingsComponent extends Component {
       className: check.blocked || (this.options.preflightRunner && check.missing.length) ? 'dt2-tts-warn' : 'dt2-tts-notice',
       text: notes.join(' '), attrs: { 'data-role': 'preflight', role: 'status' },
     }, card.ownerDocument));
+  }
+
+  private renderGptModels(card: HTMLElement, doc: Document): void {
+    const zh = this.locale === 'zh';
+    const box = card.appendChild(createDiv({ className: 'dt2-tts-models', attrs: { 'data-role': 'gpt-models' } }, doc));
+    box.appendChild(createEl('h5', { text: zh ? '基础模型状态' : 'Base model status' }, doc));
+    for (const entry of GPTSOVITS_MODEL_CATALOG) {
+      const status = this.gptModels.find((one) => one.version === entry.version);
+      const text = status?.installed
+        ? `${entry.label} · ${zh ? '已就绪' : 'ready'}`
+        : `${entry.label} · ${zh ? '未检测到，可在确认后安装' : 'not found, install after confirmation'}`;
+      box.appendChild(createDiv({ className: status?.installed ? 'dt2-tts-notice' : 'dt2-tts-warn', text }, doc));
+    }
+    box.appendChild(createDiv({
+      className: 'dt2-set-note',
+      text: zh ? '插件只做环境和模型状态检查。下载或安装前需要你明确确认。' : 'The plugin only checks environment and model status. Downloads and installs require explicit confirmation.',
+    }, doc));
   }
 
   private progressText(progress: number): string {

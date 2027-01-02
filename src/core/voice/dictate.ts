@@ -25,7 +25,7 @@ export interface DictationOptions {
 
 export class Dictation {
   private readonly transport: VoiceTransport;
-  private readonly localProvider: LocalAsrProvider | undefined;
+  private localProvider: LocalAsrProvider | undefined;
   private readonly preferredWay: (() => HearWay | undefined) | undefined;
   private readonly selectionMode: (() => 'auto' | 'explicit') | undefined;
   private readonly timeoutMs: number;
@@ -39,6 +39,10 @@ export class Dictation {
     this.preferredWay = options.preferredWay;
     this.selectionMode = options.selectionMode;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  }
+
+  setLocalProvider(provider: LocalAsrProvider | undefined): void {
+    this.localProvider = provider;
   }
 
   /** Available ASR routes. Selecting local explicitly never falls back to cloud. */

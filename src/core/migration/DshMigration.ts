@@ -33,6 +33,7 @@ import {
 import { StudyRecordSchema } from '@/core/model/study';
 import { TtsConfigSchema } from '@/core/model/tts';
 import { assertNoSecrets } from '@/core/store';
+import { isSecretExtraField } from '@/core/voice/configStore';
 import { ActivityDayRecordSchema,LibraryBookSchema, LibraryBookTextSchema } from '@/platform/vault/schemas';
 import { ensureVaultFolder, normalizeVaultFilePath } from '@/platform/vault/VaultPaths';
 import { createVaultRepositories } from '@/platform/vault/VaultRepositories';
@@ -861,11 +862,17 @@ export class DshMigrationService {
     if (tts) {
       const parsed = TtsConfigSchema.safeParse(tts.value);
       if (parsed.success) {
-        const clean: Record<string, unknown> = { ...parsed.data, gptsovits: { ...parsed.data.gptsovits }, openai: parsed.data.openai.map((endpoint) => ({ ...endpoint })) };
+        const clean: Record<string, unknown> = {
+          ...parsed.data,
+          gptsovits: { ...parsed.data.gptsovits },
+          openai: parsed.data.openai.map((endpoint) => ({
+            ...endpoint,
+            extra: Object.fromEntries(Object.entries(endpoint.extra ?? {}).filter(([key]) => !isSecretExtraField(key))),
+          })),
+        };
         const gpt = clean.gptsovits as Record<string, unknown>;
         delete gpt.apiKey;
         for (const endpoint of clean.openai as Record<string, unknown>[]) delete endpoint.apiKey;
-        out.tts = clean;
         out.tts = clean;
       } else {
         quarantine.push({ domain: 'diagnostic-tutor', table: 'config', key: 'tts.json', sourcePath: join(dataDir, 'tts.json'), rawText: tts.raw, reason: 'tts-schema-invalid' });
@@ -875,7 +882,15 @@ export class DshMigrationService {
     if (tts && isRecord(tts.value)) {
       const raw = tts.value;
       if (isRecord(raw.gptsovits) && typeof raw.gptsovits.apiKey === 'string' && raw.gptsovits.apiKey.length > 0) stripped += 1;
-      if (Array.isArray(raw.openai)) stripped += raw.openai.filter((e) => isRecord(e) && typeof e.apiKey === 'string' && e.apiKey.length > 0).length;
+      if (isRecord(raw.gptsovits) && isRecord(raw.gptsovits.extra)) {
+        stripped += Object.keys(raw.gptsovits.extra).filter((key) => isSecretExtraField(key)).length;
+      }
+      if (Array.isArray(raw.openai)) {
+        stripped += raw.openai.filter((e) => isRecord(e) && typeof e.apiKey === 'string' && e.apiKey.length > 0).length;
+        for (const endpoint of raw.openai) {
+          if (isRecord(endpoint) && isRecord(endpoint.extra)) stripped += Object.keys(endpoint.extra).filter((key) => isSecretExtraField(key)).length;
+        }
+      }
     }
     return { settings: out, strippedSecrets: stripped };
   }

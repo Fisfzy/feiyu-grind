@@ -14,7 +14,8 @@ import type { AgentCapabilities } from '../../contracts/agent';
 import type { GrindError } from '../../contracts/errors';
 import { toGrindError } from '../../contracts/errors';
 import type { AgentBackendKind, GrindLocale, GrindSettings } from '../../contracts/settings';
-import { ReasoningEffortSchema } from '../../contracts/settings';
+import { isLocalWhisperUrl, ReasoningEffortSchema } from '../../contracts/settings';
+import { probeLocalWhisper } from '../../core/voice/localWhisper';
 import type { ShellControlFactory } from '../shared/controls';
 import { createShellControls } from '../shared/controls';
 import { clearChildren, createDiv, grindClass } from '../shared/dom';
@@ -63,6 +64,8 @@ export class AgentSettingsComponent extends Component {
   private renderScope: Component | null = null;
   private mounted = false;
   private epoch = 0;
+  private localWhisperBusy = false;
+  private localWhisperStatus = '';
 
   constructor(options: AgentSettingsComponentOptions) {
     super();
@@ -263,7 +266,68 @@ export class AgentSettingsComponent extends Component {
     }
 
     this.renderModelAndEffort(scope, text, settings, adapter.modelValueStyle);
+    this.renderLocalWhisper(scope, settings, locale);
     this.renderCapabilities(text, locale);
+  }
+
+  private renderLocalWhisper(scope: Component, settings: GrindSettings, locale: GrindLocale): void {
+    const zh = locale === 'zh';
+    const row = this.controls.row(this.el, {
+      name: zh ? '本机 Whisper 语音识别地址' : 'Local Whisper ASR URL',
+      description: zh
+        ? '仅允许 http://127.0.0.1、localhost 或 [::1]。留空时可使用环境变量 GRIND_LOCAL_WHISPER_URL。'
+        : 'Only http://127.0.0.1, localhost, or [::1] is allowed. Leave empty to use GRIND_LOCAL_WHISPER_URL.',
+      className: grindClass('setting'),
+    });
+    row.el.dataset.settingKey = 'localWhisperUrl';
+    const input = this.controls.text(row.controlEl, scope, {
+      value: settings.localWhisperUrl,
+      placeholder: 'http://127.0.0.1:8080',
+      ariaLabel: zh ? '本机 Whisper 语音识别地址' : 'Local Whisper ASR URL',
+    });
+    input.el.dataset.field = 'local-whisper-url';
+    scope.registerDomEvent(input.el, 'change', () => {
+      const value = input.getValue().trim();
+      if (!isLocalWhisperUrl(value)) {
+        this.localWhisperStatus = zh ? '地址必须为空或指向本机 loopback。' : 'Use an empty value or a loopback URL.';
+        this.render();
+        return;
+      }
+      this.localWhisperStatus = '';
+      void this.updateSettingsSafe({ localWhisperUrl: value });
+    });
+    const probe = this.controls.button(row.controlEl, scope, {
+      text: this.localWhisperBusy ? (zh ? '检测中…' : 'Testing…') : (zh ? '测试连接' : 'Test connection'),
+      ariaLabel: zh ? '测试本机 Whisper 连接' : 'Test local Whisper connection',
+      disabled: this.localWhisperBusy || !settings.localWhisperUrl.trim(),
+      onClick: () => { void this.probeLocalWhisper(settings.localWhisperUrl, locale); },
+    });
+    probe.el.dataset.action = 'probe-local-whisper';
+    const cloudReady = this.secretStorage.getSecret('deepseek-api-key')?.trim().length ? true : false;
+    row.descEl.appendChild(createDiv({
+      className: `${grindClass('status')} ${grindClass('local-whisper-status')}`,
+      text: this.localWhisperStatus || (cloudReady
+        ? (zh ? 'DeepSeek 云端 ASR 已配置，可在本机服务不可用时使用。' : 'DeepSeek cloud ASR is configured and available as a fallback.')
+        : (zh ? 'DeepSeek 云端 ASR 未配置密钥。' : 'DeepSeek cloud ASR key is not configured.')),
+    }, row.descEl.ownerDocument));
+  }
+
+  private async probeLocalWhisper(raw: string, locale: GrindLocale): Promise<void> {
+    if (this.localWhisperBusy) return;
+    this.localWhisperBusy = true;
+    this.localWhisperStatus = locale === 'zh' ? '正在检测本机服务…' : 'Testing local service…';
+    this.render();
+    try {
+      const result = await probeLocalWhisper(raw);
+      this.localWhisperStatus = result.ok
+        ? (locale === 'zh' ? `本机 Whisper 已连接（${result.ms} ms）` : `Local Whisper connected (${result.ms} ms)`)
+        : (locale === 'zh' ? '未连接到本机 Whisper 服务。' : 'Local Whisper service is unreachable.');
+    } catch (error) {
+      this.localWhisperStatus = formatTemplate(this.text().operationFailed, { message: toGrindError(error).message });
+    } finally {
+      this.localWhisperBusy = false;
+      if (this.mounted) this.render();
+    }
   }
 
   private renderCustomRows(scope: Component, text: SettingsText, settings: GrindSettings): void {
