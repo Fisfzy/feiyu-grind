@@ -4,6 +4,7 @@ import { CLOUD_VOICES } from '../model/lecture/timing';
 import { isAllowedTtsUrl, parseVoiceChoice } from '../model/tts';
 import type { OpenAiTtsEndpoint, OpenAiTtsVoice } from '../model/tts-types';
 import type { VoiceRow } from '../model/voices/kind';
+import { kindOf } from '../model/voices/kinds';
 import { EXT_BY_MIME, fixLength, MIME_BY_FORMAT } from './audio';
 import { type AudioCacheLike, type AudioClip, MemoryAudioCache } from './cache';
 import type { VoiceConfigStore } from './configStore';
@@ -62,6 +63,11 @@ export interface SpeechOptions {
   readonly retryDelayMs?: number | undefined;
   readonly sleep?: ((ms: number, signal?: AbortSignal) => Promise<void>) | undefined;
   readonly onNote?: ((line: Readonly<Record<string, string | number>>) => void) | undefined;
+}
+
+export interface VoicePrefetchPolicy {
+  readonly count: number;
+  readonly serial: boolean;
 }
 
 export class Speech {
@@ -154,6 +160,38 @@ export class Speech {
     }
 
     throw new SpeechError('not-configured', 'system voice is played locally');
+  }
+
+  /** Return the safe look-ahead policy for a selected voice service. */
+  async prefetchPolicy(rawVoice: string): Promise<VoicePrefetchPolicy> {
+    const parsed = parseVoiceChoice(rawVoice);
+    if (parsed.provider === 'gptsovits') return { count: 12, serial: true };
+    if (parsed.provider !== 'openai') return { count: 2, serial: false };
+    const store = this.#requireStore();
+    await store.reload();
+    const endpoint = store.configWithKeys().openai.find((one) => one.id === parsed.endpointId);
+    const kind = kindOf(endpoint?.kind);
+    const home = kind?.where === 'home' && kind.relay !== true;
+    return home ? { count: 12, serial: true } : { count: 2, serial: false };
+  }
+
+  /** Start the selected GPT-SoVITS service in the background without making audio. */
+  async prewarm(rawVoice: string): Promise<void> {
+    const parsed = parseVoiceChoice(rawVoice);
+    if (parsed.provider !== 'gptsovits') return;
+    const store = this.#requireStore();
+    const runtime = this.#requireRuntime();
+    await store.reload();
+    const cfg = store.configWithKeys().gptsovits;
+    const voice = cfg.voices.find((one) => one.id === parsed.voiceId);
+    const refPath = voice ? store.resolveRefAudio(voice.refAudio) : null;
+    if (!voice || !refPath || !cfg.baseUrl) throw new SpeechError('not-configured', 'GPT-SoVITS voice not configured');
+    await runtime.prewarm({ ...cfg, installDir: store.effectiveInstallDir(cfg) }, voice);
+  }
+
+  /** Alias for callers that use a generic warm-up verb. */
+  async warmUp(rawVoice: string): Promise<void> {
+    await this.prewarm(rawVoice);
   }
 
   async testOpenAiEndpoint(endpoint: OpenAiTtsEndpoint, voice?: OpenAiTtsVoice, signal?: AbortSignal): Promise<{ ok: boolean; ms: number; bytes?: number; code?: string; detail?: string }> {

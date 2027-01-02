@@ -33,6 +33,8 @@ export interface VoiceKind {
   readonly name: Words
   /** `cn` 国内的，`abroad` 国外的，`home` 装在自己电脑上的，`any` 自己填。 */
   readonly where: 'cn' | 'abroad' | 'home' | 'any'
+  /** 声音虽然从本机转发，合成仍由外部服务完成，不能占满本地 GPU 队列。 */
+  readonly relay?: boolean | undefined
   readonly base: string
   readonly key: 'need' | 'maybe' | 'none'
   /** 这家不叫 API Key 的，写它自己的叫法。 */

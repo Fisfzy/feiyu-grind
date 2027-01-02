@@ -16,7 +16,38 @@ export interface Voice {
   readonly prefetchCount?: number | undefined;
   speak(text: string, options: SpeakOptions): () => void;
   prepare?(texts: readonly string[]): void;
+  prefetch?(texts: readonly string[]): void;
+  prewarm?(): Promise<void>;
+  warmUp?(): Promise<void>;
   markWarmed?(): void;
+}
+
+/** Ask a voice service to start in the background. Startup failures stay with the caller. */
+export async function prewarmVoice(voice: Voice): Promise<void> {
+  try {
+    await (voice.prewarm ?? voice.warmUp)?.();
+  } catch {
+    // Background startup is best effort. The first real playback reports any failure.
+  }
+}
+
+export const warmUpVoice = prewarmVoice;
+
+/** Shared adapter hook for segment-ready and resume-point prefetch. */
+export interface VoicePrefetchGate {
+  readonly lessonOpen?: boolean | undefined;
+  readonly muted?: boolean | undefined;
+  readonly selfReading?: boolean | undefined;
+  /** Sentence index to resume from in an existing lesson. */
+  readonly resumeAt?: number | undefined;
+}
+
+export function prefetchVoice(voice: Voice, texts: readonly string[], gate: VoicePrefetchGate = {}): void {
+  if (gate.lessonOpen === false || gate.muted === true || gate.selfReading === true) return;
+  const from = Math.max(0, Math.floor(gate.resumeAt ?? 0));
+  const lines = texts.slice(from);
+  if (voice.prefetch) voice.prefetch(lines);
+  else voice.prepare?.(lines);
 }
 
 export const silentVoice: Voice = {

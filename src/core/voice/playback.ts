@@ -18,6 +18,10 @@ export interface Voice {
   readonly prefetchCount?: number | undefined;
   speak(text: string, options: SpeakOptions): () => void;
   prepare?(texts: readonly string[]): void;
+  prefetch?(texts: readonly string[]): void;
+  /** Start a selected local service in the background without synthesizing a clip. */
+  prewarm?(): Promise<void>;
+  warmUp?(): Promise<void>;
   markWarmed?(): void;
   dispose?(): void;
 }
@@ -280,6 +284,9 @@ export const steady = (voice: Voice, onLost: () => void): Voice => {
   return {
     silent: voice.silent,
     ...(voice.prefetchCount !== undefined ? { prefetchCount: voice.prefetchCount } : {}),
+    ...(voice.prewarm ? { prewarm: () => voice.prewarm!() } : {}),
+    ...(voice.warmUp ? { warmUp: () => voice.warmUp!() } : {}),
+    ...(voice.prefetch ? { prefetch: (texts: readonly string[]) => voice.prefetch!(texts) } : {}),
     ...(voice.markWarmed ? { markWarmed: () => voice.markWarmed!() } : {}),
     prepare: (texts) => {
       if (Date.now() >= restUntil) voice.prepare?.(texts);
@@ -380,6 +387,14 @@ export interface RemoteVoiceOptions {
   readonly onStatus?: ((status: RemoteStatus) => void) | undefined;
   readonly isGptSovits?: boolean | undefined;
   readonly warmed?: boolean | undefined;
+  /** The endpoint is a local/LAN synthesizer rather than a relay. */
+  readonly here?: boolean | undefined;
+  /** Number of lines to prepare ahead. Local GPU services use twelve. */
+  readonly prefetchCount?: number | undefined;
+  /** Serialize prefetch work so it never contends with a single local GPU. */
+  readonly serialPrefetch?: boolean | undefined;
+  /** Start a selected local service without synthesizing a clip. */
+  readonly prewarm?: (() => Promise<void>) | undefined;
   readonly alone?: boolean | undefined;
   readonly playClip?: PlayClipFn | undefined;
   readonly createAudio?: ((url: string) => HTMLAudioElement) | undefined;
@@ -423,6 +438,8 @@ const defaultPlayClip = (createAudio?: (url: string) => HTMLAudioElement): PlayC
   let still = 0;
   audio.onplaying = () => {
     if (!live) return;
+    // `playing` fires again after a pause/resume. One sentence owns one progress loop.
+    audio.onplaying = null;
     callbacks.onStart();
     options.onStart();
     frame = window.setInterval(() => {
@@ -472,7 +489,9 @@ export function remoteVoice(choice: string, options: RemoteVoiceOptions): Voice 
   let restUntil = 0;
   let disposed = false;
   const activeStops = new Set<() => void>();
-  const ahead = isGptSovits ? 12 : 2;
+  const inLine = isGptSovits || options.here === true;
+  const ahead = options.here === true ? 12 : options.prefetchCount ?? (inLine ? 12 : 2);
+  const serialPrefetch = options.serialPrefetch ?? inLine;
   const off = (): boolean => disposed || broken || Date.now() < restUntil;
   const play = options.playClip ?? defaultPlayClip(options.createAudio);
   const faultSource: FaultSource = options.faultSource ?? (isGptSovits ? 'gptsovits' : choice.startsWith('openai:') ? 'openai' : 'cloud');
@@ -497,7 +516,7 @@ export function remoteVoice(choice: string, options: RemoteVoiceOptions): Voice 
   };
 
   const drainPrefetch = (): void => {
-    if (prefetching || pendingPlays > 0 || off() || (isGptSovits && !warmed)) return;
+    if (prefetching || pendingPlays > 0 || off() || (serialPrefetch && !warmed)) return;
     while (prefetchQueue.length > 0) {
       const next = prefetchQueue.shift()!;
       if (clips.has(next)) continue;
@@ -517,7 +536,7 @@ export function remoteVoice(choice: string, options: RemoteVoiceOptions): Voice 
 
   const schedulePrefetch = (): void => {
     if (prefetchTimer !== undefined) window.clearTimeout(prefetchTimer);
-    if (off() || (isGptSovits && !warmed) || prefetchQueue.length === 0) return;
+    if (off() || (serialPrefetch && !warmed) || prefetchQueue.length === 0) return;
     prefetchTimer = window.setTimeout(() => {
       prefetchTimer = undefined;
       drainPrefetch();
@@ -527,6 +546,22 @@ export function remoteVoice(choice: string, options: RemoteVoiceOptions): Voice 
   const voice: Voice = {
     silent: false,
     prefetchCount: ahead,
+    prefetch: (texts) => {
+      voice.prepare?.(texts);
+    },
+    ...(options.prewarm ? (() => {
+      const warm = async (): Promise<void> => {
+        try {
+          await options.prewarm!();
+        } catch {
+          // Classroom entry must remain non-blocking. Playback will retry with its normal error path.
+          return;
+        }
+        warmed = true;
+        schedulePrefetch();
+      };
+      return { prewarm: warm, warmUp: warm };
+    })() : {}),
     markWarmed: () => {
       warmed = true;
       schedulePrefetch();
@@ -534,7 +569,7 @@ export function remoteVoice(choice: string, options: RemoteVoiceOptions): Voice 
     prepare: (texts) => {
       if (off()) return;
       const batch = texts.slice(0, ahead);
-      if (!isGptSovits) {
+      if (!serialPrefetch) {
         for (const text of batch) load(text, 'prefetch').catch(() => undefined);
         return;
       }
@@ -613,7 +648,7 @@ export function remoteVoice(choice: string, options: RemoteVoiceOptions): Voice 
         ? missed > 0 ? GPTSOVITS_AGAIN_MS : cold ? GPTSOVITS_COLD_MS : GPTSOVITS_WARM_MS
         : missed > 0 ? WAIT_AGAIN_MS : WAIT_MS;
       const late = window.setTimeout(() => giveUp('busy'), patience);
-      const needsTrack = isGptSovits && !clips.has(text);
+      const needsTrack = serialPrefetch && !clips.has(text);
       if (needsTrack) pendingPlays += 1;
       const fetched = (): void => {
         if (!needsTrack) return;
@@ -674,12 +709,16 @@ export interface ChosenVoiceDeps {
   readonly playClip?: PlayClipFn | undefined;
   readonly createAudio?: ((url: string) => HTMLAudioElement) | undefined;
   readonly warmed?: boolean | undefined;
+  readonly here?: boolean | undefined;
+  readonly prewarm?: (() => Promise<void>) | undefined;
   readonly alone?: boolean | undefined;
   readonly isGptSovits?: boolean | undefined;
 }
 
 interface SpeechLike {
   speakChoice(text: string, voice: string, options: { locale?: 'zh' | 'en'; priority?: 'play' | 'prefetch'; signal?: AbortSignal }): Promise<AudioClip>;
+  prefetchPolicy?(voice: string): Promise<{ readonly count: number; readonly serial: boolean }>;
+  prewarm?(voice: string): Promise<void>;
 }
 
 export async function chosenVoice(
@@ -700,6 +739,14 @@ export async function chosenVoice(
   if (parsed.provider === 'system') found = own;
   else if (deps.speech) {
     const speech = deps.speech;
+    let policy: { readonly count: number; readonly serial: boolean } | undefined;
+    if (speech.prefetchPolicy) {
+      try {
+        policy = await speech.prefetchPolicy(choice);
+      } catch {
+        // Policy lookup must never prevent the selected voice from playing.
+      }
+    }
     found = remoteVoice(choice, {
       synthesize: (text, opts) => speech.speakChoice(text, choice, { locale, priority: opts.priority, ...(opts.signal ? { signal: opts.signal } : {}) }),
       ...(own ? { backup: own } : {}),
@@ -707,6 +754,9 @@ export async function chosenVoice(
       ...(deps.onStatus ? { onStatus: deps.onStatus } : {}),
       ...(deps.onFaultSource ? { onFaultSource: deps.onFaultSource } : {}),
       ...(deps.warmed !== undefined ? { warmed: deps.warmed } : {}),
+      ...(deps.here !== undefined ? { here: deps.here } : {}),
+      ...(policy ? { prefetchCount: policy.count, serialPrefetch: policy.serial } : {}),
+      ...(deps.prewarm ? { prewarm: deps.prewarm } : speech.prewarm ? { prewarm: () => speech.prewarm!(choice) } : {}),
       isGptSovits: deps.isGptSovits ?? choice.startsWith('gptsovits:'),
       ...(alone ? { alone } : {}),
       ...(deps.playClip ? { playClip: deps.playClip } : {}),
@@ -734,6 +784,44 @@ export class VoiceSpeaker {
       readonly createAudio?: ((url: string) => HTMLAudioElement) | undefined;
     },
   ) {}
+
+  /** Prepare upcoming sentences on the currently selected voice. */
+  prepare(texts: readonly string[]): void {
+    this.voice?.prepare?.(texts);
+  }
+
+  prefetch(texts: readonly string[]): void {
+    this.prepare(texts);
+  }
+
+  /** Warm the selected GPT-SoVITS service without producing a clip. */
+  async prewarm(): Promise<boolean> {
+    if (this.disposed) return false;
+    const choice = this.options.choice();
+    const voice = await chosenVoice(this.options.locale(), choice, (problem, detail) => {
+      this.options.onTrouble?.(problem, detail);
+    }, {
+      speech: this.options.speech,
+      ...(this.options.onStatus ? { onStatus: this.options.onStatus } : {}),
+      ...(this.options.playClip ? { playClip: this.options.playClip } : {}),
+      ...(this.options.createAudio ? { createAudio: this.options.createAudio } : {}),
+    });
+    if (!voice?.prewarm) {
+      voice?.dispose?.();
+      return false;
+    }
+    try {
+      await voice.prewarm();
+      return true;
+    } catch {
+      voice.dispose?.();
+      return false;
+    }
+  }
+
+  async warmUp(): Promise<boolean> {
+    return this.prewarm();
+  }
 
   async speak(text: string, callbacks: { readonly onStart?: () => void; readonly onEnd?: () => void; readonly onFail?: (problem?: string) => void; readonly rate?: number } = {}): Promise<boolean> {
     this.stop();
