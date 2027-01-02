@@ -10,6 +10,7 @@ import { createDiv, createEl } from '@/views/shared/dom';
 import type { CourseViewContext } from './context';
 import { copyFor, makeAlert, makeStatus, runUiAction } from './context';
 import { design, resultPips } from './design';
+import { renderMendButton } from './often';
 import { renderQuestionCard } from './questionCard';
 
 export interface QuizSectionState {
@@ -142,6 +143,17 @@ export function renderQuizSection(options: QuizSectionOptions): HTMLElement {
       },
     }),
     afterVerdict: (feedback) => {
+      if (item.point !== undefined) {
+        renderMendButton({
+          parent: feedback,
+          ctx,
+          courseId: model.courseId,
+          lessonId,
+          point: item.point,
+          mark: lesson.marks[item.point - 1],
+          locale: model.locale,
+        });
+      }
       const explain = ctx.controls.button(feedback, scope, {
         className: 'dt2-btn dt2-btn-quiet',
         text: isRight(item.chosen, item.right) ? copy.explainByTutor : (zh ? '直接讲这道错题' : 'Explain this mistake in chat'),

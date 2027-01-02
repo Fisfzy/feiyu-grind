@@ -36,6 +36,7 @@ import {
   VaultLecturePersistence,
   WikimediaPictureLibrary,
 } from '../core/lecture';
+import { AskEffortController } from '../core/lecture/effort';
 import type { LibraryBook } from '../core/library';
 import { LibraryAccessPolicy, LibraryShelf, toCourseBook, validatePicks } from '../core/library';
 import type { DshMigrationReport } from '../core/migration/types';
@@ -82,6 +83,7 @@ import {
   createSpokenRetellPort,
   createWhiteboardVoiceAdapter,
   defaultDshHomeDir,
+  refreshRuntimeLocalWhisper,
 } from './runtimeIntegrations';
 
 export interface CoursePromptReportEntry {
@@ -126,6 +128,7 @@ export interface GrindRuntime {
   readonly mcp: LoopbackMCPServer;
   readonly lectureService: LectureService;
   readonly classroom: LectureClassroom;
+  readonly askEffort: AskEffortController;
   readonly shelf: LibraryShelf;
   readonly documentBackend: DesktopDocumentPipeline;
   readonly webCourses: WebCourseService;
@@ -372,6 +375,7 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
   subscriptions.push(
     events.on('settings:changed', ({ settings }) => {
       voiceSuite.setLocale(settings.locale);
+      refreshRuntimeLocalWhisper(voiceSuite, settings);
     }),
   );
   const canSeeImages = ({ courseId }: { courseId: CourseId }) => {
@@ -511,6 +515,21 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
   };
   const serviceForCourse = (courseId: CourseId) => liveSession(courseId)?.service ?? getService();
 
+  const askEffort = new AskEffortController({
+    getEffort: (courseId) => appliedSettingsByCourse.get(courseId)?.effort ?? getSettings().effort,
+    setEffort: async (courseId, effort) => {
+      await serviceForCourse(courseId).setReasoningEffort(courseId, effort);
+      const current = appliedSettingsByCourse.get(courseId);
+      if (current) appliedSettingsByCourse.set(courseId, { ...current, effort });
+    },
+  });
+  let lastSettingEffort = getSettings().effort;
+  subscriptions.push(events.on('settings:changed', ({ settings }) => {
+    if (settings.effort === lastSettingEffort) return;
+    lastSettingEffort = settings.effort;
+    for (const courseId of appliedSettingsByCourse.keys()) askEffort.noteManualChange(courseId, settings.effort);
+  }));
+
   const closeCourseSession = async (courseId: CourseId) => {
     const active = forgetSession(courseId);
     snapshots.delete(courseId);
@@ -620,6 +639,7 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
       if (sessionByCourse.get(courseId)?.session !== session) lessonProtocolSent.delete(session.acpSessionId);
       sessionByCourse.set(courseId, pair);
       appliedSettingsByCourse.set(courseId, current);
+      await askEffort.recover();
       setAgentStatus(courseId, 'idle');
       return pair;
     } catch (error) {
@@ -817,6 +837,9 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
       if (signal?.aborted) throw new GrindError('cancelled', '已取消');
       explicitModelCourses.add(courseId);
       await serviceForCourse(courseId).setReasoningEffort(courseId, effort);
+      const current = appliedSettingsByCourse.get(courseId);
+      if (current) appliedSettingsByCourse.set(courseId, { ...current, effort });
+      askEffort.noteManualChange(courseId, effort);
     },
   };
 
@@ -948,6 +971,11 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
     root,
     events,
     now,
+    voiceSuite,
+    applyMigratedSettings: async (settings) => {
+      if (!options.updateSettings || settings.picturesEnabled === undefined) return;
+      await options.updateSettings({ picturesEnabled: settings.picturesEnabled });
+    },
   });
   const openShareModal = (context?: Partial<ShareOpenContext>): ShareModal =>
     openNativeShareModal(app, {
@@ -1023,6 +1051,10 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
         classroom, voice,
         ...(pictureLibrary && { pictures: pictureLibrary }),
         integrations: {
+          onAsk: (sessionKey, question) => askEffort.withAsk(sessionKey, question.effort, () => classroom.ask(sessionKey, {
+            text: question.text,
+            ...(question.circled ? { circled: question.circled } : {}),
+          })),
           onOpenQuiz: openTab,
           onOpenWork: openTab,
           onNextLesson: (courseId, lessonId) => {
@@ -1047,6 +1079,7 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
           },
           renderExperiment: createExperimentRenderPort(),
           renderDocument: createDocumentRenderPort(shelf, documentBackend),
+          getDocumentPage: async (bookId, page) => (await shelf.getPage(bookId, page).catch(() => null)) ?? undefined,
           renderRetell: createSpokenRetellPort(voiceSuite),
           openShare: openShareModal,
           exportLesson,
@@ -1068,6 +1101,7 @@ export function createGrindRuntime(options: GrindRuntimeOptions): GrindRuntime {
     mcp,
     lectureService,
     classroom,
+    askEffort,
     shelf,
     documentBackend,
     webCourses,

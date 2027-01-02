@@ -1,8 +1,8 @@
 import type { CoursePageModel } from '@/core/course/CourseService';
-import type { GoalView } from '@/core/model/derive';
 import { createLine } from '@/views/design/words';
 import { createDiv, createEl } from '@/views/shared/dom';
 
+import { renderConceptGraph } from './ConceptGraph';
 import type { CourseViewContext } from './context';
 import { copyFor, makeAlert, makeStatus, runUiAction } from './context';
 import { choiceLabel, design, richLine } from './design';
@@ -18,25 +18,7 @@ const STATUS_LABELS: Record<string, { zh: string; en: string }> = {
   misconception: { zh: '有误解', en: 'Misconception' },
 };
 
-export function conceptLayers(view: GoalView): string[][] {
-  const active = view.concepts.filter((c) => !c.archived);
-  const ids = new Set(active.map((c) => c.id));
-  const depth = new Map<string, number>();
-  const compute = (id: string, seen: Set<string>): number => {
-    if (depth.has(id)) return depth.get(id)!;
-    if (seen.has(id)) return 0;
-    const nextSeen = new Set(seen).add(id);
-    const prerequisites = view.edges.filter((e) => e.to === id && ids.has(e.from)).map((e) => e.from);
-    const d = prerequisites.length === 0 ? 0 : Math.max(...prerequisites.map((p) => compute(p, nextSeen))) + 1;
-    depth.set(id, d);
-    return d;
-  };
-  for (const c of active) compute(c.id, new Set());
-  const maxLayer = Math.max(0, ...depth.values());
-  const layers: string[][] = Array.from({ length: maxLayer + 1 }, () => []);
-  for (const c of active) layers[depth.get(c.id) ?? 0]!.push(c.id);
-  return layers.filter((row) => row.length > 0);
-}
+export { conceptLayers } from './ConceptGraph';
 
 export interface DiagnosticSectionOptions {
   readonly parent: HTMLElement;
@@ -79,39 +61,7 @@ export function renderDiagnosticSection(options: DiagnosticSectionOptions): HTML
     return root;
   }
 
-  const mapSection = createDiv({ className: 'dsh-grind-concept-map', attrs: { 'data-section': 'concept-map' } }, doc);
-  root.appendChild(mapSection);
-  mapSection.appendChild(createDiv({ className: 'dsh-grind-section-title', text: copy.conceptMapTitle }, doc));
-  const conceptNames = new Map(view.concepts.map((concept) => [concept.id, concept.label]));
-  const name = (id: string): string => conceptNames.get(id) ?? id;
-  const layersHost = createDiv({ className: 'dsh-grind-concept-layers' }, doc);
-  mapSection.appendChild(layersHost);
-  for (const [layerIndex, ids] of conceptLayers(view).entries()) {
-    const row = createDiv({ className: 'dsh-grind-concept-layer', attrs: { 'data-layer': String(layerIndex) } }, doc);
-    layersHost.appendChild(row);
-    for (const id of ids) {
-      const c = view.concepts.find((item) => item.id === id)!;
-      const label = STATUS_LABELS[c.status]?.[model.locale] ?? c.status;
-      const card = createDiv({
-        className: `dsh-grind-concept-node status-${c.status}${c.blockedBy?.length ? ' is-blocked' : ''}`,
-        attrs: { 'data-concept-id': c.id, 'data-status': c.status },
-      }, doc);
-      card.appendChild(richLine(doc, 'dsh-grind-concept-label', c.label));
-      card.appendChild(createDiv({ className: 'dsh-grind-concept-status', text: label }, doc));
-      if (c.blockedBy?.length) {
-        const needs = model.locale === 'zh' ? '先学' : 'Requires';
-        card.append(richLine(doc, 'dsh-grind-concept-blocked', needs + ' · ' + c.blockedBy.map(name).join(', ')));
-      }
-      row.appendChild(card);
-    }
-  }
-  const edgesHost = createDiv({ className: 'dsh-grind-concept-edges' }, doc);
-  mapSection.appendChild(edgesHost);
-  for (const edge of view.edges) {
-    const line = richLine(doc, 'dsh-grind-concept-edge', name(edge.from) + ' → ' + name(edge.to));
-    line.dataset.conceptEdge = edge.from + '->' + edge.to;
-    edgesHost.append(line);
-  }
+  renderConceptGraph({ parent: root, view, locale: model.locale, component: ctx.component });
 
   if (view.pendingProbe) {
     const probe = view.pendingProbe;

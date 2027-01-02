@@ -3777,7 +3777,7 @@ body.theme-dark .dsh-grind-root .dt2-heap {
   max-width: 290px;
 }
 
-.dsh-grind-root .dsh-grind-diagnostic :is(.status-shown, [data-verdict="solid"]) {
+.dsh-grind-root .dsh-grind-diagnostic :is(.status-solid, .status-shown, [data-verdict="solid"]) {
   --status: var(--dt2-green);
   --status-ink: var(--dt2-green-ink);
 }
@@ -3848,6 +3848,97 @@ body.theme-dark .dsh-grind-root .dt2-heap {
   min-height: 96px;
   resize: vertical;
 }
+
+/* Desktop course split pane and structured tutor tool progress. */
+.dsh-grind-root .dt2-course-split {
+  display: grid;
+  grid-template-columns: var(--dt2-tutor-width, 360px) 8px minmax(0, 1fr);
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.dsh-grind-root .dt2-course-split > .dt2-course-chat-pane {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.dsh-grind-root .dt2-course-split > .dsh-grind-course-content {
+  min-width: 0;
+  overflow: auto;
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.dsh-grind-root .dt2-divider {
+  grid-column: 2;
+  grid-row: 1;
+  width: 8px;
+  min-height: 100%;
+  cursor: col-resize;
+  background: var(--dt2-line);
+  transition: background-color 120ms ease;
+}
+
+.dsh-grind-root .dt2-divider:hover,
+.dsh-grind-root .dt2-divider:focus-visible {
+  background: var(--dt2-fill);
+  outline: none;
+}
+
+.dsh-grind-root .dt2-toolcard {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--dt2-line);
+  border-radius: 10px;
+  background: var(--dt2-raised);
+}
+
+.dsh-grind-root .dt2-toolcard + .dt2-toolcard { margin-top: 6px; }
+.dsh-grind-root .dt2-toolcard summary { cursor: pointer; font-weight: 600; }
+.dsh-grind-root .dt2-toolcard-details { display: flex; gap: 8px; color: var(--dt2-muted); font-size: 12px; }
+.dsh-grind-root .dt2-toolcard[data-tool-status="running"] { border-color: var(--dt2-fill); }
+.dsh-grind-root .dt2-toolcard[data-tool-status="completed"] { border-color: var(--dt2-green); }
+.dsh-grind-root .dt2-toolcard[data-tool-status="failed"] { border-color: var(--dt2-coral); }
+
+@container dt2-course (max-width: 760px) {
+  .dsh-grind-root .dt2-course-split {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .dsh-grind-root .dt2-course-split > .dt2-course-chat-pane,
+  .dsh-grind-root .dt2-course-split > .dsh-grind-course-content {
+    flex: 1 1 auto;
+    width: 100%;
+    overflow: visible;
+  }
+  .dsh-grind-root .dt2-course-split > .dt2-divider {
+    display: none;
+  }
+}
+
+.dsh-grind-root .dsh-grind-concept-svg {
+  width: 100%;
+  min-height: 220px;
+  overflow: visible;
+}
+.dsh-grind-root .dsh-grind-concept-svg-node { cursor: pointer; }
+.dsh-grind-root .dsh-grind-concept-svg-node rect {
+  fill: var(--dt2-raised);
+  stroke: var(--status, var(--dt2-muted));
+  stroke-width: 2;
+}
+.dsh-grind-root .dsh-grind-concept-svg-node text { fill: var(--dt2-text); font-size: 12px; }
+.dsh-grind-root .dsh-grind-concept-svg-node text + text { fill: var(--status-ink, var(--dt2-muted)); font-size: 10px; }
+.dsh-grind-root .dsh-grind-concept-svg-node.is-selected rect { stroke-width: 4; }
+.dsh-grind-root .dsh-grind-concept-map.has-selection .dsh-grind-concept-svg-node:not(.is-selected):not(.is-upstream):not(.is-blocked-highlight) { opacity: .42; }
+.dsh-grind-root .dsh-grind-concept-edge { stroke: var(--dt2-faint); stroke-width: 1.5; }
+.dsh-grind-root .dsh-grind-concept-edge.is-highlighted { stroke: var(--dt2-fill); stroke-width: 3; }
+.dsh-grind-root .dsh-grind-mend { align-items: center; color: var(--dt2-coral-ink); font-size: 12px; }
 
 .dsh-grind-root .dsh-grind-probe-card > .dt2-btn {
   align-self: end;
