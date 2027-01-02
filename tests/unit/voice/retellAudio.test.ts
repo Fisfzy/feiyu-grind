@@ -111,6 +111,22 @@ describe('回去听这里', () => {
     session.dispose();
   });
 
+  it('passes the next sentence to the voice adapter for immediate prefetch', () => {
+    const view = lesson();
+    const calls: { text: string; ahead?: string }[] = [];
+    const queued: string[][] = [];
+    const speak = vi.fn<(text: string, onEnd: () => void, ahead?: string) => () => void>((text, _onEnd, ahead) => {
+      calls.push({ text, ...(ahead ? { ahead } : {}) });
+      return () => undefined;
+    });
+    const session = new FeynmanRetellSession({ initialView: view, tell: vi.fn(), getEars: vi.fn(), speak, prefetch: (texts) => queued.push([...texts]) });
+    session.prefetchGap(session.state.gaps[0]!);
+    session.hear(session.state.gaps[0]!);
+    expect(queued[0]).toEqual(saysAbout(view, spot.at).map(({ aloud }) => aloud));
+    expect(calls[0]?.ahead).toBe(saysAbout(view, spot.at)[1]?.aloud);
+    session.dispose();
+  });
+
   it('resumes a partial explanation on remount and clears it on submission', async () => {
     const view = lesson();
     const make = () => new FeynmanRetellSession({ initialView: view, tell: vi.fn(), getEars: vi.fn(), speak: vi.fn() });

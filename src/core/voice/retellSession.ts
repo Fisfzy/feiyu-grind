@@ -76,7 +76,9 @@ export function saysAbout({ segments }: LectureView, at: string): Sentence[] {
 export interface FeynmanRetellOptions {
   readonly tell: (lines: readonly ToldLine[]) => Promise<unknown>;
   readonly getEars: () => Promise<EarOffer>;
-  readonly speak: (text: string, onEnd: () => void) => () => void;
+  readonly speak: (text: string, onEnd: () => void, ahead?: string) => () => void;
+  /** Queue replay sentences before the learner presses the hearing control. */
+  readonly prefetch?: ((texts: readonly string[]) => void) | undefined;
   readonly initialView?: LectureView | undefined;
   readonly onChange?: (() => void) | undefined;
 }
@@ -110,6 +112,7 @@ export class FeynmanRetellSession {
   #spots = new Map<number, Circled>();
   #quietStop: (() => void) | undefined;
   #replay = 0;
+  #prefetched = new Map<string, number>();
   #lostTimer: number | undefined;
   #seenHeardNo: number | undefined;
   #micGen = 0;
@@ -429,6 +432,13 @@ export class FeynmanRetellSession {
     this.#emit();
   }
 
+  prefetchGap(gap: Gap): void {
+    if (this.#disposed || !this.options.prefetch || !this.#view || !gap.shown) return;
+    if (this.#prefetched.get(gap.id) === this.#replay) return;
+    this.#prefetched.set(gap.id, this.#replay);
+    this.options.prefetch(saysAbout(this.#view, gap.shown.at).map(({ aloud }) => aloud));
+  }
+
   hear(gap: Gap): void {
     if (this.#hearing?.id === gap.id) {
       this.#hush();
@@ -449,7 +459,9 @@ export class FeynmanRetellSession {
       }
       this.#hearing = { id: gap.id, saying: saying.text };
       this.#emit();
-      this.#quietStop = this.options.speak(saying.aloud, () => next(i + 1));
+      // Let the selected adapter queue the next sentence as soon as playback starts.
+      this.#quietStop = this.options.speak(saying.aloud, () => next(i + 1), says[i + 1]?.aloud);
+      this.prefetchGap(gap);
     };
     next(0);
   }

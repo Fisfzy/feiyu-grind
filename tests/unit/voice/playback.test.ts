@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { kindOf } from '@/core/model/voices/kinds';
 import { encodePcm16Wav } from '@/core/voice/audio';
 import { SpeechError } from '@/core/voice/errors';
 import {
@@ -13,6 +14,7 @@ import {
   type Voice,
   VoiceSpeaker,
 } from '@/core/voice/playback';
+import { prefetchVoice } from '@/whiteboard/voice';
 
 class FakeUtterance {
   voice: unknown;
@@ -154,6 +156,15 @@ describe('steady 断点续读与降级', () => {
 });
 
 describe('远端 TTS 单句失败回退与恢复原声', () => {
+  it('classifies local GPU services separately from relay services', () => {
+    expect(kindOf('kokoro')?.where).toBe('home');
+    expect(kindOf('kokoro')?.relay).toBeUndefined();
+    expect(kindOf('cosyvoice')?.where).toBe('home');
+    expect(kindOf('cosyvoice')?.relay).toBeUndefined();
+    expect(kindOf('edge')).toMatchObject({ where: 'home', relay: true });
+    expect(kindOf('android')).toMatchObject({ where: 'home', relay: true });
+  });
+
   function fakeAudioClass() {
     const played: FakeAudio[] = [];
     class FakeAudio {
@@ -257,6 +268,98 @@ describe('远端 TTS 单句失败回退与恢复原声', () => {
     expect(revokeUrl).toHaveBeenCalledWith('blob:stall');
     stop();
     expect(l.events.filter((e) => e === 'fail')).toHaveLength(0);
+    voice.dispose?.();
+  });
+
+  it('本机 GPU 服务按 12 句串行预取，代理和云端仍只并行准备 2 句', async () => {
+    vi.useFakeTimers();
+    const clip = { audio: new Uint8Array([1]), contentType: 'audio/wav' } as const;
+    const localStarted: string[] = [];
+    const localDone: (() => void)[] = [];
+    const local = remoteVoice('openai:local:v', {
+      prefetchCount: 12,
+      serialPrefetch: true,
+      synthesize: async (text) => {
+        localStarted.push(text);
+        await new Promise<void>((resolve) => { localDone.push(resolve); });
+        return clip;
+      },
+      onTrouble: () => undefined,
+    });
+    local.prepare!(Array.from({ length: 13 }, (_, i) => `本机${i}`));
+    await vi.advanceTimersByTimeAsync(280);
+    expect(local.prefetchCount).toBe(12);
+    expect(localStarted).toEqual(['本机0']);
+    localDone.shift()!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(localStarted).toEqual(['本机0', '本机1']);
+    local.dispose?.();
+
+    const cloudStarted: string[] = [];
+    const cloud = remoteVoice('deepseek:stella', {
+      synthesize: async (text) => {
+        cloudStarted.push(text);
+        return clip;
+      },
+      onTrouble: () => undefined,
+    });
+    cloud.prepare!(Array.from({ length: 12 }, (_, i) => `云端${i}`));
+    expect(cloud.prefetchCount).toBe(2);
+    expect(cloudStarted).toEqual(['云端0', '云端1']);
+    cloud.dispose?.();
+  });
+
+  it('GPT-SoVITS prewarm starts silently and marks the serial queue ready', async () => {
+    vi.useFakeTimers();
+    const prewarm = vi.fn(async () => undefined);
+    const started: string[] = [];
+    const voice = remoteVoice('gptsovits:voice', {
+      warmed: false,
+      prewarm,
+      synthesize: async (text) => {
+        started.push(text);
+        return { audio: new Uint8Array([1]), contentType: 'audio/wav' };
+      },
+      onTrouble: () => undefined,
+    });
+    await voice.prewarm?.();
+    expect(prewarm).toHaveBeenCalledOnce();
+    voice.prepare!(['第一句']);
+    await vi.advanceTimersByTimeAsync(280);
+    expect(started).toEqual(['第一句']);
+    voice.dispose?.();
+  });
+
+  it('prefetch gate skips closed, muted, and self-reading lessons', () => {
+    const prepare = vi.fn();
+    const voice: Voice = { silent: false, prepare, speak: () => () => undefined };
+    prefetchVoice(voice, ['第一句', '第二句'], { lessonOpen: false });
+    prefetchVoice(voice, ['第一句', '第二句'], { muted: true });
+    prefetchVoice(voice, ['第一句', '第二句'], { selfReading: true });
+    prefetchVoice(voice, ['第一句', '第二句', '第三句'], { resumeAt: 1 });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(prepare).toHaveBeenCalledWith(['第二句', '第三句']);
+  });
+
+  it('pausing and resuming a clip does not start a second progress loop', async () => {
+    vi.useFakeTimers();
+    const wav = encodePcm16Wav(new Float32Array(800));
+    const { played, FakeAudio } = fakeAudioClass();
+    vi.stubGlobal('Audio', FakeAudio);
+    stubObjectUrls(vi.fn(() => 'blob:single-loop'), vi.fn());
+    const progress = vi.fn();
+    const voice = remoteVoice('deepseek:stella', {
+      synthesize: async () => ({ audio: wav, contentType: 'audio/wav' }),
+      onTrouble: () => undefined,
+    });
+    voice.speak('进度只跟一次', { rate: 1, onStart: () => undefined, onProgress: progress, onEnd: () => undefined, onFail: () => undefined });
+    await vi.advanceTimersByTimeAsync(0);
+    played[0]!.onplaying!();
+    await vi.advanceTimersByTimeAsync(250);
+    const once = progress.mock.calls.length;
+    played[0]!.onplaying?.();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(progress.mock.calls.length).toBe(once + 1);
     voice.dispose?.();
   });
 

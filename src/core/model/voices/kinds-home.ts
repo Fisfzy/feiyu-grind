@@ -9,7 +9,7 @@ const FIRST = '默认的=default'
 
 export const HOME_KINDS: readonly VoiceKind[] = [
   {
-    id: 'edge', name: { zh: 'Edge 语音（openai-edge-tts）', en: 'Edge voices (openai-edge-tts)' }, where: 'home', base: base(5050, '/v1'), key: 'maybe', lists: true, docs: 'https://github.com/travisvn/openai-edge-tts',
+    id: 'edge', name: { zh: 'Edge 语音（openai-edge-tts）', en: 'Edge voices (openai-edge-tts)' }, where: 'home', relay: true, base: base(5050, '/v1'), key: 'maybe', lists: true, docs: 'https://github.com/travisvn/openai-edge-tts',
     models: [], formats: ['mp3'], most: 1000, voices: some(EDGE_VOICES),
     note: {
       zh: '微软没有给 Edge 的声音开接口，要先在电脑上装 openai-edge-tts 来转。Key 没改过就是 your_api_key_here。它有时会被微软挡住，想稳就用「微软 Azure 语音」，是同一批声音，也有免费额度。',
@@ -59,7 +59,7 @@ export const HOME_KINDS: readonly VoiceKind[] = [
   { id: 'mlx', name: { zh: 'mlx-audio（苹果电脑）', en: 'mlx-audio (Mac)' }, where: 'home', base: base(8000, '/v1'), key: 'none', lists: true, docs: 'https://github.com/Blaizzy/mlx-audio', models: ['mlx-community/Kokoro-82M-bf16'], formats: ['mp3'], most: 500, fields: [LANG], voices: some(KOKORO_VOICES) },
   { id: 'ollama', name: { zh: 'Ollama', en: 'Ollama' }, where: 'home', base: base(11434, '/v1'), key: 'none', docs: 'https://github.com/ollama/ollama', models: ['phonon'], formats: ['wav'], most: 1000, voices: some('Zoey|Easton|Freya'), note: { zh: '只会英语。', en: 'English only.' } },
   {
-    id: 'android', name: { zh: '安卓手机（TTS Server）', en: 'Android phone (TTS Server)' }, where: 'home', base: 'http://192.168.1.2:1221', key: 'none', docs: 'https://github.com/jing332/tts-server-android', models: [], formats: ['wav'], most: 500, voices: some(FIRST),
+    id: 'android', name: { zh: '安卓手机（TTS Server）', en: 'Android phone (TTS Server)' }, where: 'home', relay: true, base: 'http://192.168.1.2:1221', key: 'none', docs: 'https://github.com/jing332/tts-server-android', models: [], formats: ['wav'], most: 500, voices: some(FIRST),
     fields: [{ id: 'engine', name: { zh: '语音引擎', en: 'Engine' }, hint: 'com.github.jing332.tts_server_android' }], note: { zh: '手机和电脑连同一个网，地址换成手机上显示的。', en: 'Put the phone on the same network and use the address it shows.' },
   },
   { id: 'marytts', name: { zh: 'MaryTTS', en: 'MaryTTS' }, where: 'home', base: base(59125), key: 'none', docs: 'https://github.com/marytts/marytts', models: [], formats: ['wav'], most: 500, voices: some('cmu-slt-hsmm'), fields: [{ id: 'locale', name: { zh: '念哪种话', en: 'Locale' }, start: 'en_US', hint: 'en_US' }] },

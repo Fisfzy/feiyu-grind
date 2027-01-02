@@ -208,6 +208,16 @@ export class GptSovitsRuntime {
     this.touch(config.idleMinutes);
   }
 
+  /** Start GPT-SoVITS and load the selected voice without synthesizing audio. */
+  async prewarm(config: GptSovitsConfig, voice?: GptSovitsVoice): Promise<void> {
+    await this.prepare(config, voice);
+  }
+
+  /** Alias used by classroom integrations that call all voice warm-up hooks alike. */
+  async warmUp(config: GptSovitsConfig, voice?: GptSovitsVoice): Promise<void> {
+    await this.prewarm(config, voice);
+  }
+
   async ensureRunning(config: GptSovitsConfig): Promise<void> {
     if (this.#disposed) throw new GptSovitsError('cancelled');
     if (!isAllowedTtsUrl(config.baseUrl)) throw new GptSovitsError('not-configured', 'invalid GPT-SoVITS baseUrl');

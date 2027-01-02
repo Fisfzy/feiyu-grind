@@ -140,6 +140,7 @@ export class SpokenRetellComponent extends Component {
         if (gap) {
           if (gap.shown && state.hearing?.id !== gap.id) this.options.locateAt?.(gap.shown.at);
           session.hear(gap);
+          session.prefetchGap(gap);
         }
         break;
       }
